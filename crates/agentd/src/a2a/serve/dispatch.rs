@@ -131,47 +131,31 @@ fn echoed(mut resp: Response, active: Active) -> Response {
     resp
 }
 
-/// One POST, through the listener's gates and then the SDK.
+/// Who is calling — the listener's one answer, for `POST /` and the AG-UI
+/// door alike (RFC 0059 §4.1), so a caller is exactly as able through one as
+/// through the other.
 ///
-/// The gates run in a fixed order, and each refusal is final and plain JSON
-/// (no SSE response is ever written for a refusal):
-///
-/// 1. the browser origin; the source's failure limit (for a bearer);
-/// 2. the content type — before a byte of the body means anything;
-/// 3. who is calling, from the headers and the connection alone;
-/// 4. the caller's rate;
-/// 5. the extensions: what the `A2A-Extensions` header activates for the
-///    method, and the refusal of an extension method whose extension it does
-///    not;
-/// 6. the method's authorization, the extended card's credential, and — of a
-///    send or an operator method — the reach of the caller (an instance
-///    child's channel, an inbound token's scopes, the op's floor and grants)
-///    to the op its command DataPart or its method names;
-/// 7. the answer: the SDK's router over agentd's handler — or, for agentd's
-///    own extension methods, the feed or the operator method's op —
-///    echoing the extensions it was given under.
-///
-/// The order is the point. Nothing that costs the runtime anything runs before
-/// the caller is known, and a method that is no route is the SDK's `-32601`
-/// for an operator and a stranger alike, before any authorization could make
-/// the two answers differ. The gates read the request's `id`, `method` and a
-/// send's command DataPart ([`Peek`]) and nothing else of it: a malformed
-/// envelope, a wrong `A2A-Version` or bad params are the SDK's to refuse.
-async fn dispatch(
-    app: Arc<App>,
-    peer_id: PeerId,
-    peer: Peer,
-    #[cfg_attr(not(feature = "oauth"), allow(unused_mut))] mut headers: HeaderMap,
-    body: Bytes,
-    version: Result<(), String>,
-) -> Response {
+/// In order, each refusal final and plain JSON: the browser origin; the
+/// source's failure limit (for a bearer); with `json`, the content type —
+/// before a byte of the body means anything; an inbound access token's
+/// check; the resolver's naming of the caller from the headers and the
+/// connection alone. A caller an inbound token named is kept as an inbound
+/// session, and every header an issuer forwards is captured here and dropped
+/// from `headers` before anything else reads them.
+pub(super) async fn authenticate(
+    app: &Arc<App>,
+    peer_id: &PeerId,
+    peer: &Peer,
+    headers: &mut HeaderMap,
+    json: bool,
+) -> Result<Caller, Response> {
     // A browser page on an unexpected origin must not be able to drive this
     // endpoint through a victim's browser (DNS rebinding). Checked before the
     // body is even parsed, so an unauthorised origin reaches no dispatch logic
     // — and never counted as a failure: it guesses nothing, and counting it
     // would let any web page lock the operator's own console out.
     if let Err(refused) = cors::gate(&headers, &app.origins()) {
-        return refused.into_response();
+        return Err(refused.into_response());
     }
 
     // Authentication, from the headers and the connection alone: a caller
@@ -182,7 +166,7 @@ async fn dispatch(
     let resolver = app.bridge.resolver();
     let posture = resolver.posture();
     #[cfg_attr(not(feature = "oauth"), allow(unused_mut))]
-    let mut ev = evidence_of(&headers, &peer_id, &peer);
+    let mut ev = evidence_of(headers, peer_id, peer);
     let rm = app.resource_metadata.as_ref().map(|r| r.url.as_str());
     let source = peer.source();
     let sessions = app
@@ -211,7 +195,7 @@ async fn dispatch(
         && !live_session(token, sessions)
     {
         denied(
-            &app,
+            app,
             source,
             None,
             None,
@@ -220,19 +204,19 @@ async fn dispatch(
             "auth_failures_limited",
             429,
         );
-        return too_many(
+        return Err(too_many(
             Value::Null,
             &format!("too many failed authentications from this source: retry in about {retry}s"),
             retry,
-        );
+        ));
     }
 
     // The binding is JSON-RPC over `application/json`. Refused with an empty
     // 415 before anything is read as JSON: a `text/plain` POST is what a
     // browser may send cross-origin without a preflight, so a body that only
     // happens to parse is not a request this endpoint accepts.
-    if !is_json(&headers) {
-        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    if json && !is_json(headers) {
+        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response());
     }
 
     // An inbound access token (RFC 0044 §5.9): a bearer that is no session
@@ -276,7 +260,7 @@ async fn dispatch(
                 // Not a token of any issuer here: the bearer is just a bearer.
                 Err(crate::a2a::inbound::Refused::NotOurs(_)) => None,
                 Err(e) => {
-                    denied_token(&app, source, e.issuer(), e.why());
+                    denied_token(app, source, e.issuer(), e.why());
                     ev.token = Some(Err(e.why().to_string()));
                     None
                 }
@@ -293,8 +277,8 @@ async fn dispatch(
             // Refused only for being a browser: the same request without
             // `Origin` would have been the implicit operator.
             let browser = ev.origin && ev.local && posture.implicit_operator;
-            denied(&app, source, None, None, None, None, "unauthenticated", 401);
-            return challenge_at(false, false, browser, rm);
+            denied(app, source, None, None, None, None, "unauthenticated", 401);
+            return Err(challenge_at(false, false, browser, rm));
         }
         // A credential that failed: counted against its source, whose next
         // bearer, once it is over the limit, is refused unchecked (above).
@@ -302,12 +286,12 @@ async fn dispatch(
             if let Some(ip) = source {
                 app.failures.failed(ip);
             }
-            return if refused == Resolution::NoRole {
-                denied(&app, source, None, None, None, None, "no_role", 403);
+            return Err(if refused == Resolution::NoRole {
+                denied(app, source, None, None, None, None, "no_role", 403);
                 forbidden(Value::Null, "no role for this identity", false)
             } else {
                 denied(
-                    &app,
+                    app,
                     source,
                     None,
                     None,
@@ -317,7 +301,7 @@ async fn dispatch(
                     401,
                 );
                 challenge_at(true, is_session_token(&ev), false, rm)
-            };
+            });
         }
     };
     // The caller an inbound token named is kept as an inbound session for as
@@ -344,7 +328,7 @@ async fn dispatch(
                 .flatten(),
             forwarded: inbound
                 .issuer(&v.issuer)
-                .map(|cfg| forwarded_of(&app, cfg, &headers))
+                .map(|cfg| forwarded_of(app, cfg, headers))
                 .unwrap_or_default(),
             claims: v.claims.clone(),
         });
@@ -366,6 +350,117 @@ async fn dispatch(
     // rule's — can be anyone, so its refusals are logged like a stranger's.
     let unvouched =
         source.filter(|_| !matches!(via, Via::Bearer | Via::Session | Via::Cert | Via::Token));
+    Ok(Caller {
+        principal,
+        via,
+        ev,
+        resolver,
+        posture,
+        #[cfg(feature = "oauth")]
+        verified,
+        bearer_used,
+        unvouched,
+        source,
+        rm: rm.map(str::to_string),
+    })
+}
+
+/// A caller the listener named ([`authenticate`]), with what the gates after
+/// it read.
+pub(super) struct Caller {
+    pub principal: Principal,
+    pub via: Via,
+    /// What the request presented: a principal rule's `blocking_wait` reads it.
+    pub ev: crate::a2a::principals::Evidence,
+    /// The rules — and the posture — the caller was named under: one
+    /// snapshot for the whole request.
+    pub resolver: Arc<crate::a2a::Resolver>,
+    pub posture: crate::runtime::surface::auth::ListenerAuth,
+    /// The inbound access token the caller presented, as the verifier read it.
+    #[cfg(feature = "oauth")]
+    pub verified: Option<crate::a2a::inbound::Verified>,
+    /// The credential was a bearer: a refusal says the token lacks reach
+    /// rather than that it is bad.
+    pub bearer_used: bool,
+    /// The source, when the caller is one no credential named: its refusals
+    /// are logged bounded, like a stranger's.
+    pub unvouched: Option<std::net::IpAddr>,
+    pub source: Option<std::net::IpAddr>,
+    /// The protected-resource metadata URL a challenge names.
+    pub rm: Option<String>,
+}
+
+/// Admission: one token per request from a principal whose rule declares a
+/// rate. A refusal here is not a result — nothing reaches the runtime, so no
+/// task is created and nothing is charged.
+pub(super) fn admit(
+    app: &App,
+    caller: &Caller,
+    method: Option<&str>,
+    id: Value,
+) -> Result<(), Response> {
+    if let Err(retry) = app.rates.admit(&caller.principal) {
+        let rule = caller.resolver.rule_of(&caller.principal);
+        denied(
+            app,
+            caller.source,
+            Some(&caller.principal),
+            rule,
+            method,
+            None,
+            "rate_limited",
+            429,
+        );
+        return Err(too_many(
+            id,
+            &format!(
+                "rate limit for {}: retry in about {retry}s",
+                caller.principal.id
+            ),
+            retry,
+        ));
+    }
+    Ok(())
+}
+
+/// One POST, through the listener's gates and then the SDK.
+///
+/// The gates run in a fixed order, and each refusal is final and plain JSON
+/// (no SSE response is ever written for a refusal):
+///
+/// 1. the browser origin; the source's failure limit (for a bearer);
+/// 2. the content type — before a byte of the body means anything;
+/// 3. who is calling, from the headers and the connection alone;
+/// 4. the caller's rate;
+/// 5. the extensions: what the `A2A-Extensions` header activates for the
+///    method, and the refusal of an extension method whose extension it does
+///    not;
+/// 6. the method's authorization, the extended card's credential, and — of a
+///    send or an operator method — the reach of the caller (an instance
+///    child's channel, an inbound token's scopes, the op's floor and grants)
+///    to the op its command DataPart or its method names;
+/// 7. the answer: the SDK's router over agentd's handler — or, for agentd's
+///    own extension methods, the feed or the operator method's op —
+///    echoing the extensions it was given under.
+///
+/// The order is the point. Nothing that costs the runtime anything runs before
+/// the caller is known, and a method that is no route is the SDK's `-32601`
+/// for an operator and a stranger alike, before any authorization could make
+/// the two answers differ. The gates read the request's `id`, `method` and a
+/// send's command DataPart ([`Peek`]) and nothing else of it: a malformed
+/// envelope, a wrong `A2A-Version` or bad params are the SDK's to refuse.
+async fn dispatch(
+    app: Arc<App>,
+    peer_id: PeerId,
+    peer: Peer,
+    mut headers: HeaderMap,
+    body: Bytes,
+    version: Result<(), String>,
+) -> Response {
+    let caller = match authenticate(&app, &peer_id, &peer, &mut headers, true).await {
+        Ok(caller) => caller,
+        Err(refused) => return refused,
+    };
 
     // What the host reads of the request before the SDK does — its `id`,
     // its `method` and, of a send, the command it carries — and nothing else.
@@ -374,27 +469,24 @@ async fn dispatch(
     let peeked = Peek::of(&body);
     let id = peeked.id.clone();
 
-    // Admission: one token per request from a principal whose rule declares a
-    // rate. A refusal here is not a result — nothing reaches the runtime, so
-    // no task is created and nothing is charged.
-    if let Err(retry) = app.rates.admit(&principal) {
-        let rule = resolver.rule_of(&principal);
-        denied(
-            &app,
-            source,
-            Some(&principal),
-            rule,
-            peeked.method.as_deref(),
-            None,
-            "rate_limited",
-            429,
-        );
-        return too_many(
-            id,
-            &format!("rate limit for {}: retry in about {retry}s", principal.id),
-            retry,
-        );
+    // Admission, from the caller's declared rate.
+    if let Err(refused) = admit(&app, &caller, peeked.method.as_deref(), id.clone()) {
+        return refused;
     }
+    let Caller {
+        principal,
+        via,
+        ev,
+        resolver,
+        posture,
+        #[cfg(feature = "oauth")]
+        verified,
+        bearer_used,
+        unvouched,
+        rm,
+        ..
+    } = caller;
+    let rm = rm.as_deref();
 
     // The route table, matched exactly. A name that is no route is the SDK's
     // to refuse (`-32601`), before any gate below could make an operator's

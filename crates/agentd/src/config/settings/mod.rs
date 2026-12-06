@@ -1306,6 +1306,9 @@ pub const OPERATOR_ONLY: &[&str] = &[
     "a2a.cors",
     "a2a.device_grant",
     "a2a.events",
+    // A second door into the same engine (RFC 0059 §7): who may come in, and
+    // where, is the deployment's.
+    "a2a.agui",
     "a2a.inbound_tokens",
     "a2a.introspection",
     "a2a.blocking_wait",
@@ -5427,6 +5430,9 @@ pub struct A2a {
     pub inbound_tokens: Vec<inbound::InboundIssuer>,
     pub events: A2aEvents,
     pub introspection: A2aIntrospection,
+    /// The AG-UI door (RFC 0059 §4): the same listener, its auth and its
+    /// engine, answering AG-UI 1.0 runs at `path`.
+    pub agui: A2aAgui,
     /// The longest a blocking `SendMessage` waits for its task to reach a
     /// terminal or interrupted state before answering with the task as it
     /// stands. Unset: as long as the task takes (A2A 1.0 §3.2.2 MUST).
@@ -5568,6 +5574,60 @@ pub struct A2aEvents {
     /// feed is built at boot, and a switch that could turn on without a feed
     /// to publish onto would report success and change nothing.
     pub enabled: bool,
+}
+
+/// The AG-UI door (RFC 0059 §4): `POST <path>` takes an AG-UI 1.0
+/// `RunAgentInput` and answers with its run as Server-Sent Events, and
+/// `GET <path>` the `AgentCapabilities` — on the A2A listener, behind its
+/// auth, reaching the same conversations, workflows and gates.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct A2aAgui {
+    /// Serve the door. Restart-only: the route is mounted with the listener.
+    pub enabled: bool,
+    /// Where it is served: an absolute path on the listener's origin.
+    pub path: String,
+}
+
+/// The AG-UI door's path when `a2a.agui.path` is unset.
+pub const DEFAULT_AGUI_PATH: &str = "/agui";
+
+impl Default for A2aAgui {
+    fn default() -> Self {
+        A2aAgui {
+            enabled: false,
+            path: DEFAULT_AGUI_PATH.to_string(),
+        }
+    }
+}
+
+/// Why `path` cannot be the AG-UI door's: the listener's own routes keep
+/// theirs, and a path is a plain absolute one.
+pub fn agui_path_error(path: &str) -> Option<String> {
+    let reserved = ["/.well-known/", "/oauth2/"];
+    if !path.starts_with('/') || path == "/" {
+        return Some(format!(
+            "a2a.agui.path {path:?} must be an absolute path other than / (POST / is the A2A endpoint)"
+        ));
+    }
+    if path.ends_with('/')
+        || path.contains("//")
+        || path.contains(['?', '#', '{', '}', '*', ' ', '%'])
+        || path.split('/').any(|s| s == "." || s == "..")
+    {
+        return Some(format!(
+            "a2a.agui.path {path:?} must be a plain path: no trailing slash, empty or dot segment, query, fragment, wildcard or escape"
+        ));
+    }
+    if let Some(r) = reserved
+        .iter()
+        .find(|r| path.starts_with(*r) || path == r.trim_end_matches('/'))
+    {
+        return Some(format!(
+            "a2a.agui.path {path:?} is under {r}, which the listener serves itself"
+        ));
+    }
+    None
 }
 
 /// Operator-grade introspection: transcripts, per-step run detail, the log
@@ -11339,6 +11399,7 @@ pub fn validate(loaded: &Loaded) -> Diagnostics {
         (!s.a2a.cors.origins.is_empty(), "a2a.cors.origins"),
         (s.a2a.events.enabled, "a2a.events.enabled"),
         (s.a2a.introspection.enabled, "a2a.introspection.enabled"),
+        (s.a2a.agui.enabled, "a2a.agui.enabled"),
         (s.a2a.device_grant.enabled, "a2a.device_grant.enabled"),
         (
             s.agent.ask_human_unowned == AskHumanUnowned::Gate,
@@ -11355,6 +11416,9 @@ pub fn validate(loaded: &Loaded) -> Diagnostics {
     if let Some(url) = &s.a2a.url
         && let Err(e) = validate_a2a_url(url)
     {
+        err(&mut d, e);
+    }
+    if let Some(e) = agui_path_error(&s.a2a.agui.path) {
         err(&mut d, e);
     }
     for o in &s.a2a.cors.origins {
@@ -12562,6 +12626,10 @@ pub const RESTART_ONLY_PATHS: &[&str] = &[
     // are read live — but a knob that reloads in one direction only is worse
     // than one that plainly refuses.)
     "a2a.events",
+    // The AG-UI route is mounted with the listener's router at start, like
+    // the feed's extension: a switch that turned it on at runtime would
+    // report success and serve nothing.
+    "a2a.agui",
     // `store.max_value_bytes` rides the `Policy` built once at startup and
     // handed to the `Durable` layer, which the reload does not rebuild — the
     // same shape as the rest of `store.*`. Listed rather than silently
@@ -13236,6 +13304,7 @@ mod tests {
             "a2a.device_grant",
             "a2a.events",
             "a2a.introspection",
+            "a2a.agui",
             "store.retention",
             "store.retention.tasks",
             "observability",
@@ -16586,6 +16655,10 @@ mod tests {
                 "a2a.introspection.enabled",
             ),
             (
+                "a2a:\n  agui: {enabled: true}\n".to_string(),
+                "a2a.agui.enabled",
+            ),
+            (
                 format!("a2a:\n{bearer}  device_grant: {{enabled: true}}\n"),
                 "a2a.device_grant.enabled",
             ),
@@ -17632,6 +17705,7 @@ mod tests {
                 "a2a:\n  introspection:\n    enabled: true",
                 "a2a.introspection.enabled",
             ),
+            ("a2a:\n  agui:\n    enabled: true", "a2a.agui.enabled"),
             (
                 "observability:\n  status_values: [secret_key]",
                 "observability.status_values",
@@ -17677,10 +17751,43 @@ mod tests {
     }
 
     #[test]
+    fn the_agui_path_is_a_plain_path_the_listener_does_not_serve_itself() {
+        assert_eq!(A2aAgui::default().path, "/agui");
+        assert!(!A2aAgui::default().enabled);
+        for ok in ["/agui", "/ui/agent", "/a-b_c.v1"] {
+            assert_eq!(super::agui_path_error(ok), None, "{ok}");
+        }
+        for bad in [
+            "",
+            "/",
+            "agui",
+            "/agui/",
+            "//agui",
+            "/a/../b",
+            "/agui?x=1",
+            "/agui#f",
+            "/{id}",
+            "/a%20b",
+            "/.well-known/agui",
+            "/oauth2/agui",
+            "/oauth2",
+        ] {
+            assert!(
+                super::agui_path_error(bad).is_some(),
+                "{bad:?} must be refused"
+            );
+        }
+        let e = load_errors(
+            "a2a:\n  listen: \"http://127.0.0.1:8420\"\n  agui: {enabled: true, path: /oauth2/x}\n",
+        );
+        assert!(e.contains("a2a.agui.path"), "{e}");
+    }
+
+    #[test]
     fn new_a2a_keys_are_classified_as_the_contract_says() {
         let reloadable = |p: &str| super::path_covered(p, RELOADABLE_PATHS);
         let restart = |p: &str| super::path_covered(p, RESTART_ONLY_PATHS);
-        for p in ["a2a.url", "a2a.device_grant", "a2a.events"] {
+        for p in ["a2a.url", "a2a.device_grant", "a2a.events", "a2a.agui"] {
             assert!(restart(p) && !reloadable(p), "{p} is restart-only");
         }
         for p in [

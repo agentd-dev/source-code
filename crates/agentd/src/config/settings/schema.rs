@@ -384,6 +384,11 @@ fn top_level_properties(
                     "enabled": { "type": "boolean", "description": "declare the events extension and serve its observation feed; requires a2a.listen; restart-only" } } },
                 "introspection": { "type": "object", "additionalProperties": false, "properties": {
                     "enabled": { "type": "boolean", "description": "serve the operator introspection ops (transcripts, run step detail, the log ring, audit records on the feed); requires a2a.listen; reloadable" } } },
+                "agui": { "type": "object", "additionalProperties": false,
+                    "description": "the AG-UI door (RFC 0059 §4): POST <path> takes an AG-UI 1.0 RunAgentInput and answers with the run as Server-Sent Events, GET <path> the AgentCapabilities; on this listener, behind its auth, reaching the same conversations, workflows and human gates as A2A. Operator-only, restart-only",
+                    "properties": {
+                    "enabled": { "type": "boolean", "description": "serve the door; requires a2a.listen" },
+                    "path": { "type": "string", "description": "where it is served: an absolute path other than /, not under /.well-known/ or /oauth2/ (default /agui)" } } },
                 "tls": { "type": "object", "additionalProperties": false, "properties": {
                     "cert": { "type": "string" }, "key": { "type": "string" }, "client_ca": { "type": "string" } } },
                 "bearer": secret,

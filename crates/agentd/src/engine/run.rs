@@ -382,6 +382,13 @@ pub struct RunState {
     /// outlives its session outlives its delegated authority too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The claims the inbound caller that started this run was verified
+    /// with, as its issuer's `claims` selects them (RFC 0058 §5): what its
+    /// templates read as `caller.<name>`. Context, never a credential —
+    /// copied at the start, so the run reads the same values to its end,
+    /// across a restart. Durable.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub caller: Map<String, Value>,
     /// What a firing of an `act_for` workflow acts with, when this run is
     /// one (RFC 0044 §5.12 E): its `session` is then the firing's own
     /// ([`UNATTENDED_SID_PREFIX`]), which every turn and child of its work
@@ -489,6 +496,7 @@ impl RunState {
             subagent: None,
             by_model: false,
             session: None,
+            caller: Map::new(),
             unattended: None,
             conversation: None,
             children: Vec::new(),
@@ -538,6 +546,11 @@ impl RunState {
             ),
         );
         d.insert("vars".into(), Value::Object(self.vars.clone()));
+        // Who started the run, and what its caller's verified token says
+        // (RFC 0058 §5): `caller.principal`, and `caller.<claim>`.
+        let mut caller = self.caller.clone();
+        caller.insert("principal".into(), json!(self.principal));
+        d.insert("caller".into(), Value::Object(caller));
         d.insert("env".into(), env);
         d.insert("memory".into(), memory);
         d

@@ -59,9 +59,15 @@ pub(crate) struct TurnLaunch {
 impl Runtime {
     // ---- prompt building -------------------------------------------------------
 
-    /// The base persona + instruction block.
-    pub(crate) fn system_prompt(&self, ctx: Option<&ContextState>, extra: Option<&str>) -> String {
-        self.system_prompt_named(ctx, extra, None)
+    /// The base persona + instruction block, for work whose caller is
+    /// `caller` (`{principal, <claim>…}`, RFC 0058 §5).
+    pub(crate) fn system_prompt(
+        &self,
+        ctx: Option<&ContextState>,
+        extra: Option<&str>,
+        caller: Value,
+    ) -> String {
+        self.system_prompt_named(ctx, extra, None, caller)
     }
 
     /// [`Runtime::system_prompt`] with an explicit template selection: a
@@ -74,8 +80,11 @@ impl Runtime {
         ctx: Option<&ContextState>,
         extra: Option<&str>,
         template: Option<&str>,
+        caller: Value,
     ) -> String {
-        let data = self.prompt_data(ctx, extra);
+        let mut data = self.prompt_data(ctx, extra);
+        // Last of all: who the work is for changes with every caller.
+        data.insert("caller".into(), caller);
         match self.resolve_prompt_template(template) {
             Ok(t) => match t.render(&data) {
                 Ok(s) => s,
@@ -460,8 +469,9 @@ impl Runtime {
         }
         job.knowledge_done = true;
         let (system, messages, est) = {
+            let caller = self.caller_of(job.principal.as_deref(), job.session.as_deref());
             let c = self.contexts.get(&ctx_id).expect("created above");
-            let sys = self.system_prompt(Some(c), job.knowledge.as_deref());
+            let sys = self.system_prompt(Some(c), job.knowledge.as_deref(), caller);
             let slice = c.slice();
             let est = c.est_tokens + crate::context::tokens::estimate(&sys) + COMPLETION_ALLOWANCE;
             (sys, slice, est)

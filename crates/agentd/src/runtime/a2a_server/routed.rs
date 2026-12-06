@@ -40,8 +40,13 @@ impl Route {
 /// What a `match` condition reads of `message`, from `principal`, and what
 /// the run it starts is handed: the message as the SDK parsed it (ProtoJSON),
 /// its text parts joined by a newline, its first DataPart's object, its
-/// metadata, and who sent it.
-pub(super) fn match_input(message: &Value, principal: &Principal) -> Value {
+/// metadata, and who sent it — its principal, its labels, and the `claims`
+/// its issuer selected from its verified token (RFC 0058 §5).
+pub(super) fn match_input(
+    message: &Value,
+    principal: &Principal,
+    claims: &Map<String, Value>,
+) -> Value {
     let parts = message["parts"]
         .as_array()
         .map(Vec::as_slice)
@@ -62,12 +67,15 @@ pub(super) fn match_input(message: &Value, principal: &Principal) -> Value {
         .filter(|m| m.is_object())
         .cloned()
         .unwrap_or_else(|| json!({}));
+    let mut caller = claims.clone();
+    caller.insert("principal".into(), json!(principal.id));
+    caller.insert("labels".into(), json!(principal.labels));
     json!({
         "message": message,
         "text": text,
         "data": data,
         "metadata": metadata,
-        "caller": {"principal": principal.id, "labels": principal.labels},
+        "caller": caller,
     })
 }
 
@@ -163,7 +171,14 @@ impl Runtime {
         if nodes.is_empty() {
             return Ok(None);
         }
-        let input = match_input(message, principal);
+        let claims = match self.caller_of(Some(&principal.id), principal.session.as_deref()) {
+            Value::Object(mut c) => {
+                c.remove("principal");
+                c
+            }
+            _ => Map::new(),
+        };
+        let input = match_input(message, principal, &claims);
         let vars: Vec<(&str, &Value)> = ["message", "text", "data", "metadata", "caller"]
             .into_iter()
             .map(|k| (k, &input[k]))
@@ -246,7 +261,7 @@ mod tests {
             {"text": "two"},
             {"data": {"second": true}},
         ], "metadata": {"tenant": "t1"}});
-        let got = match_input(&m, &who);
+        let got = match_input(&m, &who, &Map::new());
         assert_eq!(got["message"], m);
         assert_eq!(got["text"], "one\ntwo");
         assert_eq!(got["data"]["invocationType"], "ISSUE_ASSIGNMENT");
@@ -256,12 +271,21 @@ mod tests {
             got["caller"],
             json!({"principal": "agent:jira", "labels": {"team": "platform"}})
         );
+        // The claims its issuer selected sit beside them (RFC 0058 §5).
+        let mut claims = Map::new();
+        claims.insert("api_base".into(), json!("https://api.example/ex/1"));
+        let with = match_input(&m, &who, &claims);
+        assert_eq!(
+            with["caller"],
+            json!({"principal": "agent:jira", "labels": {"team": "platform"},
+                   "api_base": "https://api.example/ex/1"})
+        );
 
-        let bare = match_input(&json!({"parts": [{"text": "hi"}]}), &who);
+        let bare = match_input(&json!({"parts": [{"text": "hi"}]}), &who, &Map::new());
         assert_eq!(bare["data"], json!({}));
         assert_eq!(bare["metadata"], json!({}));
         // A first DataPart that is no object is no object to read.
-        let list = match_input(&json!({"parts": [{"data": [1, 2]}]}), &who);
+        let list = match_input(&json!({"parts": [{"data": [1, 2]}]}), &who, &Map::new());
         assert_eq!(list["data"], json!({}));
     }
 

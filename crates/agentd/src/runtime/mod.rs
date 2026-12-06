@@ -42,6 +42,7 @@ pub mod events;
 pub mod exec; // guarded local command runner behind the `exec` tool (default-OFF)
 #[cfg(feature = "xaa")]
 pub(crate) mod firings; // act_for firings, and the waits on a person no one else decides (RFC 0044 M4)
+pub(crate) mod forwarded; // a caller's forwarded credentials and claims, as its work spends and reads them (RFC 0058 §5)
 pub mod freshness; // §7.7 signed-instruction freshness watch: re-fetch + refuse-on-stale
 pub mod goal;
 pub mod http_node;

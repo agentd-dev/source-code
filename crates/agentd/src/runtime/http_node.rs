@@ -162,6 +162,28 @@ impl crate::runtime::reactor::Runtime {
                 return;
             }
         }
+        // A credential the run's caller forwarded (RFC 0058 §5): for that
+        // caller's work alone, to a URL the credential's `to` matches —
+        // refused here, before a byte is sent.
+        let forwarded = match entry.as_ref().and_then(|(_, e)| e.auth.as_ref()) {
+            Some(a) if a.kind == crate::config::settings::AuthKind::Forwarded => {
+                match self.forwarded_for_run(run_id, a, &url) {
+                    Ok(h) => Some(h),
+                    Err(e) => {
+                        self.finish_step_pub(
+                            run_id,
+                            step_id,
+                            StepStatus::Failed,
+                            None,
+                            Some(format!("http: {e}")),
+                            0,
+                        );
+                        return;
+                    }
+                }
+            }
+            _ => None,
+        };
         let mut headers: Vec<(String, String)> = spec
             .get("headers")
             .and_then(Value::as_object)
@@ -208,6 +230,12 @@ impl crate::runtime::reactor::Runtime {
                     return;
                 }
             }
+        }
+        // After the secret references resolved: a caller's value is sent as
+        // it came, never read as a reference to one of the operator's.
+        if let Some((h, v)) = forwarded {
+            headers.retain(|(k, _)| !k.eq_ignore_ascii_case(&h));
+            headers.push((h, v));
         }
         let query = spec
             .get("query")
@@ -320,12 +348,15 @@ impl crate::runtime::reactor::Runtime {
         // never holds the loop.
         #[cfg(feature = "oauth")]
         let credential = entry.as_ref().and_then(|(name, e)| {
-            e.auth.as_ref().map(|a| {
-                (
-                    format!("http:{name}"),
-                    self.settings.auth_spec_at(a, &e.endpoint, false),
-                )
-            })
+            e.auth
+                .as_ref()
+                .filter(|a| a.kind != crate::config::settings::AuthKind::Forwarded)
+                .map(|a| {
+                    (
+                        format!("http:{name}"),
+                        self.settings.auth_spec_at(a, &e.endpoint, false),
+                    )
+                })
         });
         let allow_private = spec
             .get("allow_private")

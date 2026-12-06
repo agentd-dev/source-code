@@ -963,6 +963,14 @@ impl Runtime {
                 asked: Default::default(),
             });
         }
+        // The claims its inbound caller was verified with, as the run reads
+        // them from now to its end (RFC 0058 §5).
+        if let Value::Object(mut c) =
+            self.caller_of(run.principal.as_deref(), run.session.as_deref())
+        {
+            c.remove("principal");
+            run.caller = c;
+        }
         run.subagent = ev
             .payload
             .get("subagent")
@@ -2992,7 +3000,19 @@ impl Runtime {
                     "your conclusion"
                 }
             ),
-            None => self.system_prompt_named(None, extra.as_deref(), step_template.as_deref()),
+            None => {
+                // The run's caller, as its templates read it.
+                let caller = self
+                    .runs
+                    .get(run_id)
+                    .map(|r| {
+                        let mut c = r.caller.clone();
+                        c.insert("principal".into(), json!(r.principal));
+                        Value::Object(c)
+                    })
+                    .unwrap_or_else(|| json!({"principal": null}));
+                self.system_prompt_named(None, extra.as_deref(), step_template.as_deref(), caller)
+            }
         };
         // The template places the skills itself; a step's own `system`, and
         // a tool-free step's, carry them after it — a `think` step, and each

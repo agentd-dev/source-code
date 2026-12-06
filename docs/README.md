@@ -134,6 +134,7 @@ or `2`, and calls no model.
 | Security reviewer | the containment model, the guarantees, the limits | [Security at a glance](security-overview.md), then [Security model](security.md) and [Harden a deployment](harden.md) |
 | Integrator embedding agentd | the Rust API and the extension points | [Embed agentd in Rust](embedding.md), [Build features and crates](features.md) |
 | Client developer | the A2A wire, the extensions, sign-in | [Build a client](build-a-client.md), [A2A API reference](a2a-reference.md), [A2A extensions](a2a-extensions.md) |
+| Platform integrator: a work platform calls your agent | signed per-request assertions, the tenant as the caller, the platform's timeouts | [Accept calls from a work platform](platform-callers.md), [A2A API reference](a2a-reference.md#listener-settings) |
 
 [Interoperability](interoperability.md) lists every protocol, provider and
 platform agentd works with. The [glossary](glossary.md) defines the terms

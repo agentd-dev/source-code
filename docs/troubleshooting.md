@@ -47,7 +47,7 @@ effective configuration shows which layer set each value.
 | `… carries an inline credential; use {{secret:NAME}}` | a credential written in a file; replace it with a secret reference |
 | `store.kind is none but the instance is long-lived` | a listener or long-lived trigger needs a durable store: set `store.kind`, or remove `store.kind: none` to get the local file store |
 | `a2a.listen is https:// but a2a.tls.cert / a2a.tls.key are not set` | add the certificate and key, or listen on loopback `http://` |
-| `a2a.listen on a non-loopback address needs client auth` | set `a2a.bearer` or `a2a.tls.client_ca` |
+| `a2a.listen on a non-loopback address needs client auth` | set `a2a.bearer`, `a2a.inbound_tokens` or `a2a.tls.client_ca` |
 | `a2a.listen binds a wildcard host … set a2a.url` | set `a2a.url` to the origin callers use |
 | `a2a.cors.origins: "…/": an origin has no path` | write origins as `scheme://host[:port]`, no trailing slash |
 | `a \`webhook\` node … is used but webhooks.listen is not set` | configure `webhooks.listen` |

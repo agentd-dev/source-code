@@ -7,6 +7,34 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 
 ## Unreleased
 
+- **Platform callers: signed invocation assertions.** A work platform that
+  calls a remote agent with a short-lived JWT it signs per request (an RFC
+  7523 §3 JWT assertion) is a caller: `a2a.inbound_tokens[]` takes
+  `profile: assertion`, with any StringOrURI `issuer`, a required pinned
+  `jwks_uri` on any origin and no metadata read, required `audiences` and
+  `tenant_claim`, `typ` absent or `JWT` (`at+jwt` refused unless listed),
+  `exp` required, and a lifetime of at most `max_token_age`; `clients`,
+  `scopes_to_skills` and `flow` are refused under it. The caller is
+  `user:assertion:<iss>#<tenant>/<subject>`, or with no person and
+  `require_user_token: false` the tenant, `agent:assertion:<iss>#<tenant>`.
+  The card declares the issuer as an HTTP bearer scheme with
+  `bearerFormat: JWT`; the RFC 9728 metadata never names it. A webhook's
+  `auth.jwt` takes one. `a2a.resource` is needed only beside an
+  access-token issuer. `subject_claim` and `tenant_claim` take an RFC 6901
+  JSON Pointer in every profile (RFC 0058).
+
+- **`A2A-Version` as a request parameter.** `POST /?A2A-Version=1.0` with no
+  header is read as the header (A2A 1.0 §3.6.1); a header and a parameter
+  that disagree are `-32009`.
+
+- **A principal rule's `blocking_wait`.** `a2a.principals[].blocking_wait`
+  sets how long a blocking `SendMessage` from the callers the rule names
+  waits before answering with the task as it stands, over
+  `a2a.blocking_wait`.
+
+- **Inbound tokens are client authentication.** A non-loopback A2A listener
+  loads with `a2a.inbound_tokens` and no `a2a.bearer` or client CA.
+
 - **A workflow calls a peer's operator methods.** An `a2a.send` whose
   `command` is an operator op calls `agentd.operator/<command>` on the peer
   with `args` as its params, and the step's output is the method's result —

@@ -1399,7 +1399,7 @@ The inbound webhook listener, for `webhook` start nodes and
 | `webhooks.default_auth.bearer` | secret | — | live · op | A static bearer. |
 | `webhooks.default_auth.header.name`, `.equals` | string, secret | — | live · op | A named header that must equal a secret. |
 | `webhooks.default_auth.none` | bool | `false` | live · op | No auth, loopback only. |
-| `webhooks.default_auth.jwt` | `{issuer, audience, max_lifetime?}` | — | live · op | A person's access token from the `a2a.inbound_tokens` issuer, for this webhook's own `audience` (never one an A2A token is issued for), living at most `max_lifetime` (`5m`, at most `15m`), its `jti` never taken twice: the run is that person's, as `a2a.principals` names them. Taken only by a node of the operator's own configuration that names no auth: never by a served document's workflow or one `workflow.create`/`update` stored. Needs `a2a` and `oauth`. |
+| `webhooks.default_auth.jwt` | `{issuer, audience, max_lifetime?}` | — | live · op | A person's access token from the `a2a.inbound_tokens` issuer — or a platform's signed invocation assertion from an `assertion` issuer — for this webhook's own `audience` (never one an A2A token is issued for), living at most `max_lifetime` (`5m`, at most `15m`), its `jti` never taken twice: the run is that person's (or the platform tenant's), as `a2a.principals` names them. Taken only by a node of the operator's own configuration that names no auth: never by a served document's workflow or one `workflow.create`/`update` stored. Needs `a2a` and `oauth`. |
 
 A non-loopback `webhooks.listen` needs auth on every route: a `default_auth`,
 or one on each `webhook` node. Paths under `/hooks/_` are agentd's own. A route
@@ -1432,15 +1432,15 @@ is [A2A API reference](a2a-reference.md).
 | `a2a.tls.cert`, `.key` | paths | — | restart · op | The listener's certificate and key. |
 | `a2a.tls.client_ca` | path | — | restart · op | Verify client certificates: every caller then needs one. |
 | `a2a.bearer` | secret | — | restart · op | A static operator bearer. |
-| `a2a.blocking_wait` | duration | unset | restart · op | The longest a blocking `SendMessage` waits for its task to finish or need input before answering with the task as it stands. Unset, it waits as long as the task takes, as A2A 1.0 §3.2.2 requires. |
+| `a2a.blocking_wait` | duration | unset | restart · op | The longest a blocking `SendMessage` waits for its task to finish or need input before answering with the task as it stands. Unset, it waits as long as the task takes, as A2A 1.0 §3.2.2 requires. A principal rule's `blocking_wait` overrides it for the callers it names. |
 | `a2a.cors.origins` | list of origins | `[]` | live · op | Browser origins admitted, matched exactly. `*` and paths are refused. A loopback UI must be listed too. |
 | `a2a.events.enabled` | bool | `false` | restart · op | Declare the events extension and serve the observation feed the display clients render. |
 | `a2a.introspection.enabled` | bool | `false` | live · op | Serve the operator introspection ops (transcripts, step detail, the log ring). `admin.set` can change it at runtime. |
 | `a2a.push.enabled` | bool | `false` | live · op | Accept push-notification configs and deliver task updates to them. |
 | `a2a.push.allow_private` | bool | `false` | live · op | Permit push targets on private or loopback addresses. |
 | `a2a.push.allow` | list of URLs | `[]` | live · op | Push targets agentd may deliver to beyond its peers. Under `security.egress: closed` a push target must match a peer's endpoint or an entry here (scheme, `host[:port]`, path prefix on a segment boundary). |
-| `a2a.resource` | URI | — | restart · op | The resource identifier enterprise access tokens are issued for (their `aud`), canonical, on the listener's origin; its RFC 9728 metadata is served under it. Needs `a2a.inbound_tokens`. |
-| `a2a.inbound_tokens[]` | list | `[]` | restart · op | The authorization servers whose JWT access tokens (RFC 9068) name a caller: `{issuer, name?, profile?, audiences?, jwks_uri?, algs?, typ?, subject_claim?, tenant_claim?, clients, require_user_token?, max_token_age?, max_chain_depth?, flow?, scopes_to_skills?}`. A TCP listener and `a2a.resource` only. Needs `a2a` and `oauth` ([Enterprise access tokens](a2a.md#enterprise-access-tokens); every field in the [A2A API reference](a2a-reference.md#listener-settings)). |
+| `a2a.resource` | URI | — | restart · op | The resource identifier enterprise access tokens are issued for (their `aud`), canonical, on the listener's origin; its RFC 9728 metadata is served under it. Needs an access-token issuer in `a2a.inbound_tokens`; refused when every issuer is an `assertion` issuer. |
+| `a2a.inbound_tokens[]` | list | `[]` | restart · op | The authorization servers whose JWT access tokens (RFC 9068) name a caller, and the platforms whose signed invocation assertions (RFC 7523 §3, `profile: assertion`) do: `{issuer, name?, profile?, audiences?, jwks_uri?, algs?, typ?, subject_claim?, tenant_claim?, clients?, require_user_token?, max_token_age?, max_chain_depth?, flow?, scopes_to_skills?}`. An access-token issuer needs `clients` and `a2a.resource`; an `assertion` issuer needs `jwks_uri`, `audiences` and `tenant_claim`, and refuses `clients`, `scopes_to_skills` and `flow`. `subject_claim` and `tenant_claim` take an RFC 6901 JSON Pointer. A TCP listener only; an issuer is the listener's client authentication. Needs `a2a` and `oauth` ([Enterprise access tokens](a2a.md#enterprise-access-tokens), [Platform callers](platform-callers.md); every field in the [A2A API reference](a2a-reference.md#listener-settings)). |
 
 With no credential at all, a loopback listener treats a local caller that
 presents nothing as the operator and warns at startup. Any credential
@@ -1459,7 +1459,7 @@ live · op.
 | `a2a.principals[].match.any` | bool | `false` | Names every caller left; cannot grant `operator`. |
 | `a2a.principals[].match.uid` | int | — | The unix listener's peer, by the uid the kernel names (`SO_PEERCRED`): the per-person operator `operator:<id>`. Alone in its `match`, with `role: operator` and an `id`, on a `unix://` listener. Needs `xaa`. |
 | `a2a.principals[].match.spki` | 64 lowercase hex | — | A verified client certificate's key, the SHA-256 of its SubjectPublicKeyInfo: the rule admits that key alone, beside any `san` or `sub`. Needs `a2a.tls.client_ca`. With an `id` and `idp_subject`, a certificate principal that delegates; an operator one is `operator:<id>`. |
-| `a2a.principals[].match.token_iss` | issuer | — | An enterprise access token from this `a2a.inbound_tokens` issuer; with `sub`, a glob over its subject. `role` `user` or `agent`, no `id` or `idp_subject`: the token names the person, `user:oidc:<iss>#<subject>` (`#<tenant>/<subject>` under `tenant_claim`). Without a rule, a token's caller is a `user`. The same rules name the person a webhook's `auth.jwt` token is. |
+| `a2a.principals[].match.token_iss` | issuer | — | An enterprise access token from this `a2a.inbound_tokens` issuer, or a signed invocation assertion from an `assertion` issuer; with `sub`, a glob over its subject. `role` `user` or `agent`, no `id` or `idp_subject`: the token names the person, `user:oidc:<iss>#<subject>` (`#<tenant>/<subject>` under `tenant_claim`; an assertion's `user:assertion:<iss>#<tenant>/<subject>`, or with no person the tenant, `agent:assertion:<iss>#<tenant>`). Without a rule, a token's caller is a `user`. The same rules name the person a webhook's `auth.jwt` token is. |
 | `a2a.principals[].idp_subject` | `{iss, sub}` | — | The one IdP identity this principal is, exact: required to delegate. On a `match.uid` rule, or a `match.spki` one with an `id`; `iss` is an `identity.providers` issuer. Several rules may each carry one, one per person. Needs `xaa`. |
 | `a2a.principals[].role` | `operator \| user \| agent \| anonymous` | required | The caller's role. |
 | `a2a.principals[].id` | string | derived | The principal id (`<role>:<id>`), unique across rules; `1..128` of `A-Z a-z 0-9 . _ @ : / + -`. Required on `bearer_ref` and `any` rules; a certificate rule without one is `<role>:cn=<CN>` or `<role>:san=<first SAN>`. |
@@ -1467,6 +1467,8 @@ live · op.
 | `a2a.principals[].labels` | map | `{}` | Operator-declared attributes carried into the run, the MCP `_meta` and the audit line. |
 | `a2a.principals[].quotas.rate` | rate | — | Arrival quota at the listener; operators are exempt. |
 | `a2a.principals[].quotas.budget` | budget | — | A token budget charged by the work done for this principal. |
+| `a2a.principals[].blocking_wait` | duration | `a2a.blocking_wait` | How long a blocking `SendMessage` from a caller this rule names waits before answering with the task as it stands, over `a2a.blocking_wait`; more than 0. |
+
 
 A rule matches only a caller that every field its `match` names admits:
 `san` and `sub` together admit a certificate both match, and `bearer_ref`
@@ -2051,7 +2053,7 @@ alone and exits 0 or 2.
 | instruction | `agent.instruction names 2 sources (text, file) — name exactly one` · `agent.instruction names no source — …` |
 | workflows | `workflow "w" step "s": unknown field "every" for kind "loop" (allowed: …)` · `workflows['w'] must have exactly one of file \| uri \| url \| steps (dir is a separate entry shape)` |
 | webhooks | `` a `webhook` node (start or wait) is used but webhooks.listen is not set — configure webhooks.listen (https://host:port) `` · `webhooks.listen on a non-loopback address needs auth: …` |
-| A2A listener | `a2a.listen is https:// but a2a.tls.cert / a2a.tls.key are not set` · `a2a.listen on a non-loopback address needs client auth: a2a.bearer or a2a.tls.client_ca (…)` · `a2a.listen binds a wildcard host (https://0.0.0.0:8443), which is no address a caller can reach: set a2a.url …` |
+| A2A listener | `a2a.listen is https:// but a2a.tls.cert / a2a.tls.key are not set` · `a2a.listen on a non-loopback address needs client auth: a2a.bearer, a2a.inbound_tokens or a2a.tls.client_ca (…)` · `a2a.listen binds a wildcard host (https://0.0.0.0:8443), which is no address a caller can reach: set a2a.url …` |
 | A2A origin | `a2a.url: "https://Desk.example.com:443/" is not in canonical form; write "https://desk.example.com" …` · `` a2a.cors.origins: `*` is not allowed; list each exact origin (a loopback UI origin must be listed too) `` · `a2a.events.enabled requires a2a.listen (it is served on the A2A listener)` |
 | principals | `a2a.principals[0]: match needs one of san \| sub \| bearer_ref \| any` · `a2a.principals[0]: a certificate rule (san \| sub) matches only a client certificate the listener verifies — set a2a.tls.client_ca, or match a bearer with bearer_ref` |
 | build features | `a2a.listen needs the a2a build feature, which this binary was built without — …` · `…: cron schedules require the 'cron' build feature` |

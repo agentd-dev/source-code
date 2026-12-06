@@ -400,6 +400,14 @@ export const DOCS = [
     "blurb": "Build your own client on A2A and the extensions agentd declares."
   },
   {
+    "slug": "platform-callers",
+    "file": "docs/platform-callers.md",
+    "title": "Accept calls from a work platform",
+    "group": "guides",
+    "section": "integrate",
+    "blurb": "Work platforms host other people's agents: they show a remote agent in their own UI and call it over A2A when a person assigns it work."
+  },
+  {
     "slug": "embedding",
     "file": "docs/embedding.md",
     "title": "Embed agentd in Rust",

@@ -14,7 +14,7 @@ build feature, which the release binaries and image include.
 
 | Route | Method | Served | What it is |
 |---|---|---|---|
-| `/` | `POST` | always | the JSON-RPC endpoint |
+| `/` | `POST` | always | the JSON-RPC endpoint; `?A2A-Version=` on its URL stands in for the header (see [Headers](#headers)) |
 | `/` | `OPTIONS` | always | the CORS preflight |
 | `/.well-known/agent-card.json` | `GET`, `HEAD`, `OPTIONS` | always | the public Agent Card |
 | `/oauth2/device_authorization` | `POST` | device grant on | RFC 8628 §3.1: a client asks for a code |
@@ -23,7 +23,7 @@ build feature, which the release binaries and image include.
 | `/.well-known/oauth-authorization-server` | `GET` | device grant on | RFC 8414 metadata; the issuer is the listener origin |
 | `/oauth2/device` | `GET` | device grant on | the default verification page: plain text telling the person how an operator approves |
 | `/oauth2/launch_authorization` | `POST` | `agentd ui` attached | a launched web UI tab asks the launcher's terminal to sign it in |
-| `/.well-known/oauth-protected-resource` | `GET` | `a2a.inbound_tokens` names an issuer | RFC 9728 metadata: the `resource` (`a2a.resource`), the `authorization_servers` (the issuers), `bearer_methods_supported: [header]`, and the `scopes_supported` the issuers map; under a resource with a path, at that path after the well-known prefix |
+| `/.well-known/oauth-protected-resource` | `GET` | `a2a.inbound_tokens` names an access-token issuer | RFC 9728 metadata: the `resource` (`a2a.resource`), the `authorization_servers` (the access-token issuers; never an `assertion` issuer), `bearer_methods_supported: [header]`, and the `scopes_supported` the issuers map; under a resource with a path, at that path after the well-known prefix |
 
 Every other path, and a route whose condition does not hold, is `404`.
 
@@ -58,7 +58,8 @@ may call none. The public card is not a method; it is the document at
 | Header | Direction | Rule |
 |---|---|---|
 | `Content-Type` | request | `application/json`, parameters allowed; anything else is `415` with an empty body |
-| `A2A-Version` | request | required on every `POST /`; `1.0` with any patch component (`1.0.3`); read from the header only, never the query string |
+| `A2A-Version` | request | required on every `POST /`; `1.0` with any patch component (`1.0.3`). A2A 1.0 §3.6.1 lets a client send it as a request parameter instead: `POST /?A2A-Version=1.0` with no header is read as the header. With both, they must agree, or the request is `-32009` |
+
 | `A2A-Extensions` | request | comma-separated extension URIs; may repeat; the first 32 tokens are considered, and a token over 512 bytes is ignored |
 | `A2A-Extensions` | response | the extensions this request activated; absent when none was |
 | `Authorization` | request | `Bearer <token>`, scheme case-insensitive |
@@ -126,7 +127,7 @@ and nothing else of it. An operator method's op is its method's own.
 | 5 | the caller's rate quota | `429`, `RATE_LIMITED` |
 | 6 | the extensions `A2A-Extensions` activates; an extension method needs its extension declared and activated | `-32601` |
 | 7 | the caller may call the method; the extended card needs a declared scheme's credential; a send's or an operator method's op is within the caller's reach (an instance child's reports, an inbound token's scopes, the op's floor and grants) | `403`; `401` |
-| 8 | the SDK: the body is JSON, the JSON-RPC envelope, `A2A-Version` (major 1; missing is 0.3), the method, the params | `-32700`, `-32600`, `-32009`, `-32601`, `-32602` |
+| 8 | the SDK: the body is JSON, the JSON-RPC envelope, `A2A-Version` (the header, or the `?A2A-Version=` parameter where there is no header; major 1; missing is 0.3; a header and a parameter that disagree are refused), the method, the params | `-32700`, `-32600`, `-32009`, `-32601`, `-32602` |
 | 9 | the answer: the runtime's, through the SDK — a send's message shape, the task it names and its command envelope are checked here; an operator method's params, by the runtime directly | see [Errors](#errors) |
 
 A method that is no route skips steps 6 and 7 and is the SDK's `-32601`, for
@@ -174,7 +175,7 @@ The two identity codes are agentd's, not the protocol's, so the listener's
 | `-32004` | 200 | | the extended card where no scheme is declared; a message to a terminal task; subscribing to a task that has ended |
 | `-32004` | 200 | `INTROSPECTION_DISABLED` | an introspection op while introspection is off |
 | `-32005` | 200 | | a raw or url part, or `acceptedOutputModes` excludes what a command answers with |
-| `-32009` | 200 | | `A2A-Version` missing (read as 0.3) or of another major than 1 |
+| `-32009` | 200 | | `A2A-Version` missing (read as 0.3) or of another major than 1, or a header and a `?A2A-Version=` parameter that disagree |
 | `-31401` | 401 | | who you are: no credential, or one that is invalid, expired or revoked |
 | `-31403` | 403 | | what you may do: a known principal whose role and grants do not reach the call |
 | `-31403` | 403 | `PERMISSION_DENIED` | the same, decided by the runtime: a workflow whose start does not admit the caller, an envelope its grants do not reach; with an access token, `WWW-Authenticate: Bearer error="insufficient_scope"` |
@@ -256,7 +257,9 @@ request; fields it does not define are ignored.
   requires, unless `configuration.returnImmediately` is set. The caller's own
   HTTP timeout is the only bound unless the operator sets
   `a2a.blocking_wait`, after which the send answers with the task as it
-  stands.
+  stands. A principal rule's own `blocking_wait` sets the wait for the
+  callers it names, over `a2a.blocking_wait`: a platform that gives up on a
+  send after a fixed time gets the task before then, and polls `GetTask`.
 - **Inline push config.** A push config sent with the message is checked like
   a registration and attached only once the message is accepted.
 - **While draining**, a send is `-32603` with reason `DRAINING`.
@@ -380,7 +383,7 @@ the listener enforces:
 | `a2a.bearer` or a `bearer_ref` rule | `bearer` | `{bearer}` |
 | `a2a.device_grant.enabled` | `bearer`, `device_code` (OAuth 2.0 device flow) | `{bearer}`, `{device_code}` |
 | `a2a.tls.client_ca` | `mtls`, plus `bearer` when one is configured | `{mtls}`, plus `{mtls, bearer}` |
-| `a2a.inbound_tokens` | one `oauth2` scheme per issuer, named `enterprise`, `enterprise-2`, … or by its `name` | `{<scheme>: [its scopes]}`, or `{mtls, <scheme>}` beside a client CA |
+| `a2a.inbound_tokens` | one `oauth2` scheme per access-token issuer, and one HTTP `Bearer` scheme with `bearerFormat: JWT` per `assertion` issuer, named `enterprise`, `enterprise-2`, … or by its `name` | `{<scheme>: [its scopes]}`, or `{mtls, <scheme>}` beside a client CA |
 
 An `any` rule adds the empty alternative `{}` on a listener without a client
 CA. The `device_code` scheme's flow names `<origin>/oauth2/device_authorization`
@@ -395,6 +398,11 @@ An issuer's `oauth2` scheme names the metadata document it was read from as
 declared once the issuer's metadata and key set are loaded — the moment its
 tokens can be checked — so the card never declares a scheme the listener
 cannot verify.
+
+An `assertion` issuer is declared as an `HTTPAuthSecurityScheme` (`scheme:
+Bearer`, `bearerFormat: JWT`) under its `name`, once its pinned key set is
+loaded: a platform signs its own assertions, so there is no flow to declare
+and no metadata to name.
 
 **The extended card.** `GetExtendedAgentCard` adds a `workflow:<name>` skill
 for each workflow the caller may run and narrows each extension's params to
@@ -412,6 +420,7 @@ before its body is read.
 | 2 | a bearer starting `agentd_at_` | the session's principal; unknown, expired or revoked is `401` |
 | 2 | any other bearer, on a listener with a bearer mechanism | `a2a.bearer` is `operator`; a `bearer_ref` rule is its principal; neither is `401` |
 | 2 | a JWT access token from an `a2a.inbound_tokens` issuer, after every static bearer | the first `token_iss` rule it matches; else the person, `user:oidc:<iss>#<subject>`; a client's own token, where `require_user_token: false`, `agent:oidc:<iss>#<client>`; a token that fails a check is `401` |
+| 2 | a signed invocation assertion from an `assertion` issuer, after every static bearer | the first `token_iss` rule it matches; else the person its subject claim names, `user:assertion:<iss>#<tenant>/<subject>`; with no person, where `require_user_token: false`, the tenant itself, `agent:assertion:<iss>#<tenant>`; an assertion that fails a check is `401` |
 | 3 | a verified client certificate | the first `san`, `sub` or `any` rule it matches; `operator` while no rule exists; else `403` |
 | 4 | none of the above, and an `any` rule exists | that rule's principal |
 | 5 | nothing presented, a loopback peer, a loopback-bound listener with no mechanism, no `Origin` | `operator` (the implicit operator) |
@@ -425,7 +434,7 @@ bearer is resolved before any certificate rule.
 | Key | Rule |
 |---|---|
 | `match` | exactly one of `san`, `sub`, `bearer_ref`, `any`, `token_iss` |
-| `match.token_iss` | an `a2a.inbound_tokens` issuer, exactly; with `sub`, a glob over the token's subject; `role` `user` or `agent`, and no `id` or `idp_subject` — the token names the person |
+| `match.token_iss` | an `a2a.inbound_tokens` issuer, exactly, an `assertion` issuer included; with `sub`, a glob over the token's subject; `role` `user` or `agent`, and no `id` or `idp_subject` — the token names the person |
 | `match.san` | a glob over the certificate's SANs and subject CN; a SPIFFE X.509-SVID's `spiffe://…` arrives as a URI SAN; needs `a2a.tls.client_ca` |
 | `match.sub` | the subject CN, exactly; needs `a2a.tls.client_ca` |
 | `match.bearer_ref` | a secret reference, compared in constant time; may not equal `a2a.bearer` or another rule's secret, or start with `agentd_at_` |
@@ -436,6 +445,7 @@ bearer is resolved before any certificate rule.
 | `labels` | attributes carried into the run, the MCP request metadata and the audit line |
 | `quotas.rate` | `<burst>/<window>`, for example `20/1s` or `30/1m`; operators are exempt |
 | `quotas.budget` | a token budget scoped to the principal ([Control spend with budgets](budgets.md)) |
+| `blocking_wait` | how long a blocking `SendMessage` from a caller this rule names waits before answering with the task as it stands; over `a2a.blocking_wait` for them; more than 0 |
 
 Certificate rules are first-match-wins, in the order written, and are not
 ranked by specificity: a broad rule placed early shadows every rule after it.
@@ -785,8 +795,9 @@ path is also a flag (`--a2a-<path>`) and an environment variable
 | `a2a.push.allow_private` | `false` | reload | permit private and loopback webhook targets |
 | `a2a.push.allow` | `[]` | reload | push targets admitted under `security.egress: closed` beyond the peers' endpoints |
 | `a2a.peers` | `[]` | reload | agents this instance dials |
-| `a2a.resource` | none | restart | the resource identifier inbound access tokens are issued for, their `aud`: a canonical URI on the listener's origin; needs `a2a.inbound_tokens` |
-| `a2a.inbound_tokens` | `[]` | restart | the enterprise authorization servers whose JWT access tokens (RFC 9068) name a caller; needs a TCP listener and `a2a.resource`, and the `a2a` and `oauth` features |
+| `a2a.blocking_wait` | none | restart | the longest a blocking `SendMessage` waits before answering with the task as it stands; a principal rule's `blocking_wait` overrides it for its callers |
+| `a2a.resource` | none | restart | the resource identifier inbound access tokens are issued for, their `aud`: a canonical URI on the listener's origin; needs an access-token issuer in `a2a.inbound_tokens` |
+| `a2a.inbound_tokens` | `[]` | restart | the enterprise authorization servers whose JWT access tokens (RFC 9068) name a caller, and the platforms whose signed invocation assertions (RFC 7523 §3) do; needs a TCP listener, `a2a.resource` beside an access-token issuer, and the `a2a` and `oauth` features; counts as the listener's client authentication |
 
 A rotated certificate is served on the next connection without a restart; a
 bad intermediate write keeps the last good identity. Whether client
@@ -807,25 +818,33 @@ certificates are required is fixed at startup.
 `security.tls_ca` adds a trust anchor for every outbound TLS connection,
 peers included.
 
-**Inbound token issuers** (`a2a.inbound_tokens[]`):
+**Inbound token issuers** (`a2a.inbound_tokens[]`). The `generic` and `okta`
+profiles take an authorization server's access tokens (RFC 9068); the
+`assertion` profile takes a platform's signed invocation assertions, JWT
+assertions in the sense of RFC 7523 §3 ([Platform callers](platform-callers.md)):
 
-| Key | Default | Rule |
+| Key | Access-token profiles | `profile: assertion` |
 |---|---|---|
-| `issuer` | required | the issuer, `https://` (`http://` to a loopback host); every token's `iss` and the metadata's `issuer` equal it byte for byte; unique |
-| `name` | `enterprise`, `enterprise-<n>` | the card's scheme name |
-| `profile` | `generic` | `generic`: RFC 9068 — `typ: at+jwt`, the person in `sub`, the client in `client_id`, the scopes in `scope`; `okta`: an Okta custom authorization server — no `typ` or `at+jwt`, the person in `uid`, the client in `cid`, the scopes in `scp` |
-| `audiences` | `[a2a.resource]` | the `aud` values a token may carry; none may be a client |
-| `jwks_uri` | the metadata's | the key set, on the issuer's origin; under `okta`, a custom server's `{issuer}/v1/keys` |
-| `algs` | `[RS256, ES256]` | the algorithms a token may be signed with, of `RS256`, `ES256`, `EdDSA`; `none` and `HS*` are refused |
-| `typ` | the profile's | `none`, or the values a token's `typ` may take beside `at+jwt` |
-| `subject_claim` | the profile's | the claim that names the person |
-| `tenant_claim` | none | the claim that names a multi-tenant issuer's tenant, put into the principal — `user:oidc:<iss>#<tenant>/<subject>`, so one subject in two tenants is two people; a token without it is refused |
-| `clients` | required | the front-end clients (`azp`, `cid` or `client_id`) that may call |
-| `require_user_token` | `true` | refuse a token issued to a client alone; `false` names it an agent |
-| `max_token_age` | `1h` | how old a token may be by its `iat`, at most `24h` |
-| `max_chain_depth` | `4` | how deep its `act` chain may nest, at most `16`; deeper is refused |
-| `flow` | `authorization_code` | the flow the card declares: `authorization_code` or `device_code` |
-| `scopes_to_skills` | `{}` | each scope's skills: `conversation`, `workflow:<name glob>`, `command:<op>`; empty, the scopes narrow nothing |
+| `issuer` | required: `https://` (`http://` to a loopback host); every token's `iss` and the metadata's `issuer` equal it byte for byte; unique | required: any StringOrURI (RFC 7519 §2), every token's `iss` equal to it byte for byte; unique; no metadata is read |
+| `name` | the card's scheme name; default `enterprise`, `enterprise-<n>` | the same |
+| `profile` | `generic` (default): RFC 9068 — `typ: at+jwt`, the person in `sub`, the client in `client_id`, the scopes in `scope`; `okta`: an Okta custom authorization server — no `typ` or `at+jwt`, the person in `uid`, the client in `cid`, the scopes in `scp` | `assertion` |
+| `audiences` | the `aud` values a token may carry; default `[a2a.resource]`; none may be a client | required, each a StringOrURI; `a2a.resource` is not used |
+| `jwks_uri` | the key set, on the issuer's origin; default the metadata's; under `okta`, a custom server's `{issuer}/v1/keys` | required: `https://` (`http://` to a loopback host), on any origin, pinned |
+| `algs` | the algorithms a token may be signed with, of `RS256`, `ES256`, `EdDSA`; default `[RS256, ES256]`; `none` and `HS*` are refused | the same |
+| `typ` | `none`, or the values a token's `typ` may take beside `at+jwt`; default the profile's | default: absent or `JWT`, and `at+jwt` is refused; `none`: absent only; or the values listed, `at+jwt` only when listed |
+| `subject_claim` | the claim that names the person, a name or an RFC 6901 JSON Pointer; default the profile's | default `/sub`; a claim that is present must be a non-empty string; absent, the tenant is the caller or the token is refused |
+| `tenant_claim` | the claim that names a multi-tenant issuer's tenant, a name or a JSON Pointer, put into the principal — `user:oidc:<iss>#<tenant>/<subject>`, so one subject in two tenants is two people; a token without it is refused | required; a non-empty string; a token without it is refused |
+| `clients` | required: the front-end clients (`azp`, `cid` or `client_id`) that may call | refused: an assertion names no client |
+| `require_user_token` | default `true`: refuse a token issued to a client alone; `false` names it an agent | default `true`: refuse an assertion that names no person; `false` names the tenant, an agent |
+| `max_token_age` | how old a token may be by its `iat` (required); default `1h`, at most `24h` | how long an assertion may live, `exp − iat`, or `exp − now` without `iat`; default `1h`, at most `24h`; `exp` required, `iat` and `nbf` checked when present |
+| `max_chain_depth` | how deep its `act` chain may nest; default `4`, at most `16`; deeper is refused | the same |
+| `flow` | the flow the card declares: `authorization_code` (default) or `device_code` | refused: there is no flow |
+| `scopes_to_skills` | each scope's skills: `conversation`, `workflow:<name glob>`, `command:<op>`; empty, the scopes narrow nothing | refused: an assertion carries no scope; narrow its callers with a principal rule's `grants` |
+
+In every profile `alg: none`, an HMAC algorithm and a `crit` header are
+refused, and `jku`, `x5u`, `jwk` and `x5c` in a token's header are never
+read. A claim pointer starts with `/` and escapes `~` as `~0` and `/` as `~1`:
+`/app/installationId` reads `{"app": {"installationId": …}}`.
 
 ## Load-time refusals
 
@@ -834,7 +853,7 @@ The load refuses these with exit code 2, before anything starts.
 | Refused | Why |
 |---|---|
 | `https://` listener without `a2a.tls.cert` and `a2a.tls.key` | nothing to serve TLS with |
-| non-loopback bind without `a2a.bearer` or `a2a.tls.client_ca` | no open control plane |
+| non-loopback bind without `a2a.bearer`, `a2a.inbound_tokens` or `a2a.tls.client_ca` | no open control plane |
 | `http://` on a non-loopback bind | plaintext is loopback only |
 | wildcard bind (`0.0.0.0`, `::`) without `a2a.url` | no address a caller can dial |
 | `a2a.url` not a canonical origin | the card and the OAuth issuer live at the origin root |
@@ -855,9 +874,13 @@ The load refuses these with exit code 2, before anything starts.
 | a malformed `quotas.rate` | |
 | a duplicate peer name, a bad peer endpoint, `client_cert` without `client_key`, `auth.kind: aws` on a peer | |
 | a workflow command that names a built-in op | it would shadow the operator's control |
-| `a2a.inbound_tokens` on a unix listener, or without `a2a.resource` | a token is presented over HTTP, for one resource |
-| `a2a.resource` not canonical, or off the listener's origin | its metadata is served there |
-| an issuer not `https://`, listed twice, with no `clients`, an audience that is a client, `none` or `HS*` among its `algs`, or a `jwks_uri` off its origin | each would let a token through that names nobody this agent should trust |
+| `a2a.inbound_tokens` on a unix listener, or an access-token issuer without `a2a.resource` | a token is presented over HTTP, for one resource |
+| `a2a.resource` not canonical, or off the listener's origin, or with only `assertion` issuers | its metadata is served there, and names authorization servers |
+| an access-token issuer not `https://`, listed twice, with no `clients`, an audience that is a client, `none` or `HS*` among its `algs`, or a `jwks_uri` off its origin | each would let a token through that names nobody this agent should trust |
+| an `assertion` issuer that is no StringOrURI, without `jwks_uri` (or with one not `https://`), `audiences` or `tenant_claim`, or with `clients`, `scopes_to_skills` or `flow` | an assertion is no access token: its keys are pinned, its audience named, its tenant read, and no client or scope is |
+| a `subject_claim` or `tenant_claim` that is empty or a malformed JSON Pointer | a claim must name one value |
+| an `identity.providers.*.equivalent_issuers` entry naming an `assertion` issuer | an assertion's subject is the platform's, never an identity provider's |
+| a principal rule's `blocking_wait` of 0 | a caller that wants no wait sends `returnImmediately` |
 | a `token_iss` rule naming no issuer, with other evidence, an `id` or an `idp_subject`, or a role other than `user` or `agent` | the token names the person |
 | `a2a.resource`, `a2a.inbound_tokens`, `match.token_iss` or a webhook's `auth.jwt` in a build without `a2a` and `oauth` | nothing could check a token |
 
@@ -865,7 +888,7 @@ The load refuses these with exit code 2, before anything starts.
 
 | What | Value |
 |---|---|
-| Blocking `SendMessage` wait | until the task is terminal or interrupted; `a2a.blocking_wait` caps it (unset by default) |
+| Blocking `SendMessage` wait | until the task is terminal or interrupted; `a2a.blocking_wait` caps it (unset by default), and a principal rule's `blocking_wait` sets it for its callers |
 | A unary request's wait on the runtime | 120 s |
 | Card build | 5 s, then `503` with `Retry-After: 5` |
 | Card caching | `Cache-Control: public, max-age=60`, with an `ETag` |
@@ -895,6 +918,8 @@ The load refuses these with exit code 2, before anything starts.
 | Peer stream | given up after 45 s without a byte, or at the step's timeout; its task is then polled |
 | Peer task in `AUTH_REQUIRED` | polled once a second; followed `auth_timeout` (default 1 h) past the step's timeout |
 | Inbound token | 16 KiB; times checked with 60 s of skew |
+| Invocation assertion lifetime | `max_token_age`: default 1 h, at most 24 h; an assertion's expiry does not cut the answer to the request it was presented with |
+
 | An issuer's key set | kept an hour; read again when a token names a key it lacks, at most every 30 s |
 | Inbound sessions | 4096, each kept an hour past its token's expiry |
 | A webhook's token | lives at most `max_lifetime` (5 min, at most 15 min); 65 536 `jti`s remembered until they expire |

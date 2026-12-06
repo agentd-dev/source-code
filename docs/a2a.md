@@ -145,7 +145,7 @@ kind of evidence decides only for itself.
 | 1 | a unix-socket peer with the daemon's own uid, or root | the operator |
 | 2 | a session token the listener issued | that session's principal, or `401` |
 | 2 | any other bearer, on a listener that checks bearers | the operator for the operator bearer, a matching bearer rule's principal, or `401` |
-| 2 | an enterprise access token, after every static bearer | the person it names, or `401` ([Enterprise access tokens](#enterprise-access-tokens)) |
+| 2 | an enterprise access token or a platform's signed assertion, after every static bearer | the person it names (an assertion with no person: its tenant), or `401` ([Enterprise access tokens](#enterprise-access-tokens)) |
 | 3 | a verified client certificate | the first certificate rule it matches; the operator while no rule exists; else `403` |
 | 4 | none of the above, and an `any` rule exists | that rule's principal |
 | 5 | nothing, from this host, on a loopback listener with nothing configured, and no `Origin` | the operator |
@@ -394,6 +394,45 @@ never forwards the token to a peer, an MCP server or a model. Where an MCP
 server sits behind the same authorization server, the token may be
 exchanged there for one that server takes, and sent nowhere else
 ([The same-domain exchange](authentication.md#the-same-domain-exchange)).
+
+**Signed invocation assertions.** A work platform that hosts other
+people's agents calls the listener itself: it signs a short-lived JWT for
+each request, a JWT assertion in the sense of RFC 7523 §3, and presents it
+as the bearer. Such a token is no access token — its issuer may be no URL,
+it publishes no metadata, its keys sit on another origin, and it names no
+client and no scope — so it has a profile of its own, `profile: assertion`:
+
+```yaml
+# fragment: beside agent, intelligence and an a2a.listen
+a2a:
+  inbound_tokens:
+    - name: platform
+      profile: assertion
+      issuer: platform/invocation-token          # any StringOrURI
+      jwks_uri: https://keys.platform.example/.well-known/jwks.json
+      audiences: ["urn:platform:app:8db3"]
+      tenant_claim: /app/installationId          # RFC 6901 JSON Pointer
+      subject_claim: /principal
+      require_user_token: false                  # no person: the tenant is the caller
+      max_token_age: 5m
+  principals:
+    - match: {token_iss: platform/invocation-token}
+      role: agent
+      blocking_wait: 45s
+```
+
+The same algorithm, key and signature rules hold. Then the `typ` is absent
+or `JWT` (an `at+jwt` is an access token and is refused), the `aud` is one
+of the issuer's own `audiences`, `exp` is required, and the assertion lives
+no longer than `max_token_age`. The caller is the person the subject claim
+names in the platform's tenant, `user:assertion:<iss>#<tenant>/<subject>`,
+or with no person and `require_user_token: false` the tenant itself,
+`agent:assertion:<iss>#<tenant>`, so every request one tenant's platform
+makes shares its tasks. The card declares the issuer as an HTTP bearer
+scheme whose format is JWT, and the RFC 9728 metadata never names it. An
+assertion proves the request it came with, so its expiry does not cut that
+request's answer or its stream. [Platform callers](platform-callers.md)
+walks through it.
 
 ### The launch grant
 

@@ -1026,6 +1026,13 @@
     "Principal": {
       "additionalProperties": false,
       "properties": {
+        "blocking_wait": {
+          "description": "the longest a blocking SendMessage from a caller this rule names waits for its task to finish or need input, then answers with the task as it stands (RFC 0058 §4.2): overrides a2a.blocking_wait for them. More than 0",
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
         "grants": {
           "items": {
             "type": "string"
@@ -3200,7 +3207,7 @@
           "type": "object"
         },
         "inbound_tokens": {
-          "description": "the enterprise authorization servers whose JWT access tokens (RFC 9068) name a caller (RFC 0044 §5.9; needs the a2a and oauth features). Each issuer is pinned: keys only from its own key set, an asymmetric allow-list of algorithms, a profile's typ, the listed clients alone; a token passes as user:oidc:<iss>#<subject>, and one issued to a client alone never names a user. The card declares an oauth2 scheme per issuer whose metadata and keys are loaded. Restart-only",
+          "description": "the enterprise authorization servers whose JWT access tokens (RFC 9068) name a caller (RFC 0044 §5.9), and the platforms whose signed invocation assertions do (profile: assertion, RFC 0058 §3); needs the a2a and oauth features. Each issuer is pinned: keys only from its own key set, an asymmetric allow-list of algorithms, a profile's typ; an access token passes as user:oidc:<iss>#<subject> from the listed clients alone, and one issued to a client alone never names a user; an assertion passes as user:assertion:<iss>#<tenant>/<subject>, or with no person agent:assertion:<iss>#<tenant>. The card declares an oauth2 scheme per authorization server whose metadata and keys are loaded, and an HTTP bearer scheme (bearerFormat JWT) per assertion issuer whose keys are. Restart-only",
           "items": {
             "additionalProperties": false,
             "properties": {
@@ -3216,32 +3223,32 @@
                 "type": "array"
               },
               "audiences": {
-                "description": "the aud values a token may carry; default [a2a.resource]. Never a client id",
+                "description": "the aud values a token may carry; default [a2a.resource]. Never a client id. Required under assertion: each a StringOrURI, a2a.resource not used",
                 "items": {
                   "type": "string"
                 },
                 "type": "array"
               },
               "clients": {
-                "description": "the front-end clients (azp, cid or client_id) that may call; a token from any other is refused",
+                "description": "the front-end clients (azp, cid or client_id) that may call; a token from any other is refused. Required, except under assertion, where it is refused",
                 "items": {
                   "type": "string"
                 },
                 "type": "array"
               },
               "flow": {
-                "description": "the flow the card declares for getting a token here, from the issuer's metadata; default authorization_code (with PKCE)",
+                "description": "the flow the card declares for getting a token here, from the issuer's metadata; default authorization_code (with PKCE). Refused under assertion",
                 "enum": [
                   "authorization_code",
                   "device_code"
                 ]
               },
               "issuer": {
-                "description": "the issuer, pinned: its metadata's issuer and every token's iss must equal it byte for byte (https; plain http only to a loopback host)",
+                "description": "the issuer, pinned: every token's iss must equal it byte for byte, and an authorization server's metadata's issuer too (https; plain http only to a loopback host). An assertion issuer's is any StringOrURI (RFC 7519 §2), such as forge/invocation-token",
                 "type": "string"
               },
               "jwks_uri": {
-                "description": "the key set, pinned on the issuer's origin; default the issuer's metadata's jwks_uri. jku, x5u and keys embedded in a token are never read",
+                "description": "the key set, pinned on the issuer's origin; default the issuer's metadata's jwks_uri. Required under assertion, https (plain http only to a loopback host) on any origin, and no metadata is read. jku, x5u and keys embedded in a token are never read",
                 "type": "string"
               },
               "max_chain_depth": {
@@ -3262,14 +3269,15 @@
                 "type": "string"
               },
               "profile": {
-                "description": "generic (default, RFC 9068): typ at+jwt, sub, client_id, scope; okta (a custom authorization server): no typ or at+jwt, the person in uid, the client in cid, the scopes in scp, keys at {issuer}/v1/keys",
+                "description": "generic (default, RFC 9068): typ at+jwt, sub, client_id, scope; okta (a custom authorization server): no typ or at+jwt, the person in uid, the client in cid, the scopes in scp, keys at {issuer}/v1/keys; assertion (a platform's per-request JWT, RFC 7523 §3): jwks_uri, audiences and tenant_claim required, no metadata read, typ absent or JWT, exp required, lifetime at most max_token_age, no client or scope read — clients, scopes_to_skills and flow are refused",
                 "enum": [
                   "generic",
-                  "okta"
+                  "okta",
+                  "assertion"
                 ]
               },
               "require_user_token": {
-                "description": "refuse a token issued to a client alone (default true); false names such a caller an agent, never a user",
+                "description": "refuse a token issued to a client alone, or an assertion that names no person (default true); false names such a caller an agent — the client, or the assertion's tenant — never a user",
                 "type": "boolean"
               },
               "scopes_to_skills": {
@@ -3279,19 +3287,19 @@
                   },
                   "type": "array"
                 },
-                "description": "what each scope lets its holder use: conversation, workflow:<name glob>, command:<op>. A call no scope of the token covers is a 403 insufficient_scope naming the scopes that would; empty, the scopes narrow nothing",
+                "description": "what each scope lets its holder use: conversation, workflow:<name glob>, command:<op>. A call no scope of the token covers is a 403 insufficient_scope naming the scopes that would; empty, the scopes narrow nothing. Refused under assertion",
                 "type": "object"
               },
               "subject_claim": {
-                "description": "the claim naming the person; default sub (generic), uid (okta)",
+                "description": "the claim naming the person: a top-level claim name, or an RFC 6901 JSON Pointer into nested claims (`/app/installationId`; `~1` for `/`, `~0` for `~`) that must resolve to a non-empty string; default sub (generic), uid (okta), /sub (assertion). Under assertion a token without it names the tenant (require_user_token false) or is refused",
                 "type": "string"
               },
               "tenant_claim": {
-                "description": "the claim naming a multi-tenant issuer's tenant, put into the principal: user:oidc:<iss>#<tenant>/<subject>, so one subject in two tenants is two people",
+                "description": "the claim naming a multi-tenant issuer's tenant: a top-level claim name, or an RFC 6901 JSON Pointer into nested claims (`/app/installationId`; `~1` for `/`, `~0` for `~`) that must resolve to a non-empty string. Put into the principal (user:oidc:<iss>#<tenant>/<subject>), so one subject in two tenants is two people. Required under assertion",
                 "type": "string"
               },
               "typ": {
-                "description": "the JOSE typ a token may carry: none (no typ, or at+jwt), or the values listed (with at+jwt); default at+jwt (generic) or none (okta)",
+                "description": "the JOSE typ a token may carry: none (no typ, or at+jwt; under assertion, no typ alone), or the values listed (with at+jwt, except under assertion); default at+jwt (generic), none (okta), absent or JWT (assertion: at+jwt is refused unless listed)",
                 "oneOf": [
                   {
                     "enum": [
@@ -3308,8 +3316,7 @@
               }
             },
             "required": [
-              "issuer",
-              "clients"
+              "issuer"
             ],
             "type": "object"
           },

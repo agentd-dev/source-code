@@ -100,6 +100,7 @@ skip.
 | `extensions/method-requires-activation` | a method an extension declares is -32601 EXTENSION_NOT_ACTIVATED unless the header names that extension's URI exactly — naming the others or a look-alike does not — and is served once it does |
 | `extensions/send-results-are-task-or-message` | every SendMessage result is exactly a task or a message, and every SendStreamingMessage frame exactly one of task, message, statusUpdate, artifactUpdate — for a conversation turn, a read command and a task command; a read streams as one message frame |
 | `extensions/no-bare-agentd-metadata` | every metadata key in every reply is the URI of an extension the card declares; task annotations appear under theirs exactly when that extension is activated |
+| `extensions/structured-input-validation-loop` | the card declares A2A Structured Input (jsonschema_draft 2020-12, not required); a human gate's input-required status carries one input_schema part with an id; a structured_input answer tagged with another id is asked again without a validation_error, data that does not validate is asked again under the same id with a validation_error in the Basic output format, and a valid answer resumes the run with its data |
 
 ### `auth`
 

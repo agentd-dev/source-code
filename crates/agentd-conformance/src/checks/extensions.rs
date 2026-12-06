@@ -47,7 +47,155 @@ pub fn checks() -> Vec<Check> {
             desc: "every metadata key in every reply is the URI of an extension the card declares; task annotations appear under theirs exactly when that extension is activated",
             run: no_bare_metadata,
         },
+        Check {
+            id: "extensions/structured-input-validation-loop",
+            category: Category::Extensions,
+            desc: "the card declares A2A Structured Input (jsonschema_draft 2020-12, not required); a human gate's input-required status carries one input_schema part with an id; a structured_input answer tagged with another id is asked again without a validation_error, data that does not validate is asked again under the same id with a validation_error in the Basic output format, and a valid answer resumes the run with its data",
+            run: structured_input_validation_loop,
+        },
     ]
+}
+
+/// A2A Structured Input's URI: the A2A project's, the one name its spec
+/// accepts.
+const STRUCTURED_INPUT: &str =
+    "https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1";
+
+fn structured_input_validation_loop(h: &Harness) -> Outcome {
+    let tmp = h.tempdir();
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let cfg = write_file(
+        &tmp,
+        "agentd.yaml",
+        &format!(
+            "\
+             agent:\n  name: si-conf\n  instruction: test\n  preflight: never\n\
+             intelligence:\n  endpoints: http://127.0.0.1:1/v1\n  model: mock\n\
+             store:\n  kind: memory\n\
+             a2a:\n  listen: http://127.0.0.1:{port}\n\
+             lifecycle:\n  run_until: drained\n\
+             workflows:\n  - name: approve\n    steps:\n      s: {{kind: manual}}\n      \
+             gate: {{kind: human, question: \"Approve?\", depends_on: [s], schema: {{type: object, properties: {{ok: {{type: boolean}}, by: {{type: string}}}}, required: [ok, by]}}}}\n      \
+             f: {{kind: finish, depends_on: [gate], output: \"ok={{{{ steps.gate.output.ok }}}} by={{{{ steps.gate.output.by }}}}\"}}\n"
+        ),
+    );
+    let _daemon = h.spawn(&["--config", &cfg]);
+    wait_ready(&addr);
+    let addr = addr.as_str();
+
+    let card = get_card(addr);
+    let Some(ext) = card["capabilities"]["extensions"]
+        .as_array()
+        .and_then(|a| a.iter().find(|e| e["uri"] == STRUCTURED_INPUT))
+    else {
+        return Outcome::fail(format!(
+            "the card does not declare {STRUCTURED_INPUT}: {card}"
+        ));
+    };
+    if ext["params"]["jsonschema_draft"] != "2020-12" || ext["required"] == true {
+        return Outcome::fail(format!(
+            "the declaration names jsonschema_draft 2020-12 and is not required: {ext}"
+        ));
+    }
+
+    let started = send_command(addr, 1, "workflow.run", &json!({"workflow": "approve"}));
+    let Some(task) = crate::checks::util::task_of(&started)["id"]
+        .as_str()
+        .map(str::to_string)
+    else {
+        return Outcome::fail(format!("workflow.run answered with no task: {started}"));
+    };
+    let get = |id: i64| crate::checks::util::rpc(addr, id, "GetTask", json!({"id": task}));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let gate = loop {
+        let t = get(2);
+        if t["status"]["state"] == "TASK_STATE_INPUT_REQUIRED" {
+            break t;
+        }
+        if std::time::Instant::now() > deadline {
+            return Outcome::fail(format!("the gate never opened: {t}"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    };
+    let tagged = |t: &Value, kind: &str| -> Vec<Value> {
+        t["status"]["message"]["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| p["metadata"][STRUCTURED_INPUT]["type"] == kind)
+            .cloned()
+            .collect()
+    };
+    let schemas = tagged(&gate, "input_schema");
+    if schemas.len() != 1 || schemas[0]["data"]["required"] != json!(["ok", "by"]) {
+        return Outcome::fail(format!(
+            "one input_schema part carrying the gate's schema: {gate}"
+        ));
+    }
+    let Some(id) = schemas[0]["metadata"][STRUCTURED_INPUT]["id"]
+        .as_str()
+        .map(str::to_string)
+    else {
+        return Outcome::fail(format!("the input request carries an id: {gate}"));
+    };
+    let answer = |rid: i64, req: &str, data: Value| -> Value {
+        let params = json!({
+            "message": {
+                "role": "ROLE_USER",
+                "messageId": crate::checks::util::message_id(),
+                "taskId": task,
+                "extensions": [STRUCTURED_INPUT],
+                "parts": [{"data": data, "metadata": {STRUCTURED_INPUT: {"type": "structured_input", "id": req}}}],
+            },
+            "configuration": {"returnImmediately": true},
+        });
+        let r = crate::checks::util::rpc(addr, rid, "SendMessage", params);
+        r.get("task").cloned().unwrap_or(r)
+    };
+
+    let wrong = answer(3, "not-this-one", json!({"ok": true, "by": "conformance"}));
+    if wrong["status"]["state"] != "TASK_STATE_INPUT_REQUIRED"
+        || !tagged(&wrong, "validation_error").is_empty()
+        || tagged(&wrong, "input_schema")
+            .first()
+            .map(|p| &p["metadata"][STRUCTURED_INPUT]["id"])
+            != Some(&json!(id))
+    {
+        return Outcome::fail(format!(
+            "an answer for another request is asked again, same id, no validation_error: {wrong}"
+        ));
+    }
+    let invalid = answer(4, &id, json!({"ok": true}));
+    let errors = tagged(&invalid, "validation_error");
+    if invalid["status"]["state"] != "TASK_STATE_INPUT_REQUIRED"
+        || tagged(&invalid, "input_schema")
+            .first()
+            .map(|p| &p["metadata"][STRUCTURED_INPUT]["id"])
+            != Some(&json!(id))
+        || errors.len() != 1
+        || errors[0]["data"]["valid"] != false
+        || errors[0]["data"]["errors"][0]["keywordLocation"] != "/required"
+        || errors[0]["data"]["errors"][0]["instanceLocation"] != ""
+    {
+        return Outcome::fail(format!(
+            "invalid data is asked again under the same id with a Basic-output validation_error: {invalid}"
+        ));
+    }
+    answer(5, &id, json!({"ok": true, "by": "conformance"}));
+    loop {
+        let t = get(6);
+        if t["status"]["state"] == "TASK_STATE_COMPLETED" {
+            return Outcome::require(
+                t.to_string().contains("ok=true by=conformance"),
+                format!("the run resumes with the answer's data: {t}"),
+            );
+        }
+        if std::time::Instant::now() > deadline {
+            return Outcome::fail(format!("the run never completed after a valid answer: {t}"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
 }
 
 /// A booted daemon and what it runs on; everything stops on drop.

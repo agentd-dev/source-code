@@ -839,6 +839,13 @@ impl SendMessage {
         )
     }
 
+    /// A core A2A message of exactly `parts` — the Structured Input parts a
+    /// client tags its answers with, say. Never a command: use
+    /// [`Self::command`] for that.
+    pub fn parts(parts: Value) -> Self {
+        Self::of(parts, false)
+    }
+
     /// A command: `op` with `args` merged beside it.
     pub fn command(op: &str, args: Value) -> Self {
         let mut data = json!({"op": op});

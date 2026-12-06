@@ -18,7 +18,8 @@ only when the card declares them:
 |---|---|---|
 | Discover the agent | `GET /.well-known/agent-card.json`, then `GetExtendedAgentCard` with a credential | core A2A |
 | Converse | `SendMessage`, `SendStreamingMessage`, `GetTask`, `ListTasks`, `CancelTask`, `SubscribeToTask` | core A2A |
-| Know a task's link, owner and answer schema | task metadata under the task-annotations URI | [task-annotations](https://agentd.dev/a2a/ext/task-annotations) |
+| Know a task's link and owner | task metadata under the task-annotations URI | [task-annotations](https://agentd.dev/a2a/ext/task-annotations) |
+| Ask a gate's question as a form, and answer it with data | the `input_schema` part of an input-required status; a `structured_input` part back | [A2A Structured Input](a2a-extensions.md#structured-input) |
 | Run work (start and signal workflows, talk to subagents) | one DataPart `{"agentd": {"op": …}}` on `SendMessage` | [command](https://agentd.dev/a2a/ext/command) |
 | Read state and operate (status, reads, pause, sign-in admin) | the method `agentd.operator/<op>` | [operator](https://agentd.dev/a2a/ext/operator) |
 | Watch the whole instance live | `agentd.events/SubscribeToEvents` | [events](https://agentd.dev/a2a/ext/events) |

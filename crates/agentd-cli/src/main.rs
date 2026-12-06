@@ -567,7 +567,7 @@ fn run(args: &[String], env: &[(String, String)]) -> i32 {
                     exit::SUCCESS
                 }
                 None => {
-                    let known: Vec<&str> = Ext::ALL.iter().map(|e| e.name()).collect();
+                    let known: Vec<&str> = Ext::PUBLISHED.iter().map(|e| e.name()).collect();
                     eprintln!(
                         "agentd: no extension is called {name:?}; the extensions with a schema are {}",
                         known.join(", ")

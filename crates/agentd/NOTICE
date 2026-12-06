@@ -33,3 +33,21 @@ The schemas are read as data by the fake Company the tests run against
 debug builds and builds with `internal-mocks`, and only with `oauth` (and the
 default `tls`). No release binary carries them. The pages are test input: the
 conformance suite holds the draft sentences its checks quote to them.
+
+AG-UI, the Agent-User Interaction Protocol (https://ag-ui.com), whose
+repository is https://github.com/ag-ui-protocol/ag-ui.
+
+`tests/ag-ui/vendor/**`
+   The 1.0 specification agentd's AG-UI door is built against, copied
+   verbatim at commit 5134ca206a97de2ca979fc176f33205f021d4be9 (2026-12-04),
+   which `tests/ag-ui/vendor/PIN` names with the upstream path of every file:
+   the protocol's JSON Schema (`schema.json`, from `spec/1.0/schema.json`)
+   and its conformance streams and their README (`conformance/`, from
+   `spec/1.0/conformance/`). The files are unmodified.
+   Licence: **MIT**. The full text, with its copyright notice, is at
+   `tests/ag-ui/vendor/LICENSE`, copied alongside the files as that licence
+   requires.
+
+The schema and the streams are test input only: agentd's tests validate every
+event the door emits against the schema and replay the streams through the
+stream-order check (`src/a2a/agui/verify.rs`). No binary carries them.

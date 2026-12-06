@@ -1,0 +1,12 @@
+AG-UI (Agent-User Interaction Protocol) 1.0
+upstream: https://github.com/ag-ui-protocol/ag-ui
+commit:   5134ca206a97de2ca979fc176f33205f021d4be9 (2026-12-04)
+licence:  MIT (LICENSE, copied from the repository root)
+
+Copied verbatim, unmodified:
+
+  schema.json                       <- spec/1.0/schema.json
+  conformance/README.md             <- spec/1.0/conformance/README.md
+  conformance/streams/*.json        <- spec/1.0/conformance/streams/*.json
+  conformance/streams/MANIFEST.txt  <- spec/1.0/conformance/streams/MANIFEST.txt
+  LICENSE                           <- LICENSE

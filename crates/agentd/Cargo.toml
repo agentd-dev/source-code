@@ -3,7 +3,9 @@
 # kit's JSON Schemas and three pages, Apache-2.0, verbatim, with the upstream
 # LICENSE alongside. The package ships it, and NOTICE with it; the fake Company
 # reads the schemas as data in debug and `internal-mocks` builds with `oauth`
-# (and the default `tls`) only.
+# (and the default `tls`) only. `tests/ag-ui/vendor/**` is AG-UI 1.0's JSON
+# Schema and conformance streams at the commit its PIN names, MIT, verbatim, with
+# the upstream LICENSE alongside: test input, read by the tests alone.
 [package]
 name = "agentd-core"
 version = "1.31.0"

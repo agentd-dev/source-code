@@ -5,6 +5,10 @@
 //! the command/NL/gate routing into the runtime — lives in the runtime, so
 //! this module stays a pure model of who may call what and what a task is.
 
+/// The AG-UI 1.0 wire (RFC 0059 §4): the run input, the events, the
+/// stream-order check.
+#[cfg(feature = "a2a")]
+pub mod agui;
 /// An instance child's own channel to its parent, handed over at spawn.
 /// Always compiled, so the instance tier makes one with or without a
 /// listener of its own.

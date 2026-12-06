@@ -1,6 +1,6 @@
 # RFC 0059: Agent ↔ user — A2A Structured Input, an AG-UI door, A2UI surfaces
 
-**Status:** Accepted 2026-12-06. The user took the recommendation on D1–D4 (§10): build Structured Input now, agentd owns AG-UI threads, agentd's own UIs render A2UI (P4), and frontend tools and shared state are in scope (P4). P1 built 2026-12-06 (§3, docs, e2e, conformance).
+**Status:** Accepted 2026-12-06. The user took the recommendation on D1–D4 (§10): build Structured Input now, agentd owns AG-UI threads, agentd's own UIs render A2UI (P4), and frontend tools and shared state are in scope (P4). P1 built 2026-12-06 (§3, docs, e2e, conformance). P2 built 2026-12-06 (§4.1–4.3, §4.5; `docs/ag-ui.md`).
 **Author:** Andrii Tsok (drafted with Claude)
 **Date:** 2026-12-06
 **Builds on:** RFC 0032/0043 (interface, principals, sessions), RFC 0054
@@ -157,6 +157,28 @@ With the decisions the section left open:
   function both routes call. Malformed or refused input is an HTTP error
   with no stream (spec).
 
+As built (P2):
+
+- `authenticate()` in `a2a/serve/dispatch.rs` is the origin gate, the
+  failure limit, the content type, the inbound-token check, the resolver,
+  the inbound session and the forwarded credentials; `admit()` the rate.
+  `POST /` and the door call both. An AG-UI run is `SendStreamingMessage`
+  for the method gate, and an instance child's channel is refused it.
+- The door changes nothing itself: a new message is a `SendMessage` the
+  listener makes as the caller (new task, `contextId` = `threadId`), a
+  resume entry one on the gate's task, so token scopes, routed `match`
+  grants and a gate's addressee are judged by the runtime exactly as for
+  A2A. Two loop reads, not audited, serve the stream: the thread (held
+  message ids, open gates) and the view (the tasks, the transcript since
+  the run began, a routed run's steps, the subagents).
+- Refusals: `400` malformed input (with the processing model: unknown
+  members stripped and logged as `agui.input.stripped`), a major version
+  other than 1, a resolved entry without a payload; `401`/`403`/`429` as
+  `POST /`; `404` the runtime's not-found; `409` a settled task; `415`.
+- `GET` is authenticated like a run. The door's path is refused under
+  `/.well-known/` and `/oauth2/`, and a path another route holds is not
+  mounted (`a2a.agui.refused`).
+
 ### 4.2 Mapping
 
 | AG-UI | agentd |
@@ -188,6 +210,41 @@ Events agentd emits, each only when it has the data:
 - Ordering is the spec's: everything opened is closed before
   `RUN_FINISHED`; a cancelled run ends `{type: "cancelled"}`.
 
+As built (P2), with what the section left open:
+
+- **Reconciliation.** The run's input is the user messages after the last
+  message agentd holds (an A2A task's inbound `messageId`) or after the
+  last message that is not a user's; they go as one message under the last
+  one's id, so the next run finds it held. Earlier client history agentd
+  never held is not replayed. A run with nothing new starts and finishes.
+- **No `MESSAGES_SNAPSHOT`.** A snapshot declares the complete set and drops
+  what the consumer holds outside it; agentd's transcript is compactable
+  and keeps no per-message ids for tool calls, so it cannot declare that
+  set without deleting the client's material. Only new material streams.
+- **`context[]`** rides as a second text part of the message, introduced as
+  information the application supplied, not instructions — not prompt
+  template data. `forwardedProps`, `parentRunId`, `threadId` and `runId`
+  ride in the message's `metadata.agui`; `state` and `tools` are parsed and
+  kept for P4.
+- **Text and tools** come from the turn's transcript (agentd's messages
+  since the run began, by timestamp), which a turn writes when it ends, so a
+  turn's tool calls are told then. Message ids are `<runId>.m<n>`; a tool
+  call keeps its provider id; a result is told only for a call this run
+  told. A routed run's string output is a text message, any other output
+  `RUN_FINISHED.result`.
+- **Steps** are a routed run's steps, by id, in the order they started; one
+  that ended before the run began is not told again; one still running or
+  suspended is closed before the terminal event.
+- **Subagents** are those the thread's turns or the followed runs spawned
+  since the run began (`name` is the template); one still working at the
+  end is closed with the `suspended` outcome.
+- **Not emitted:** `REASONING_*` (the transcript keeps no reasoning), `usage`
+  (no per-run accounting by provider and model exists to report without
+  inventing counts), `ACTIVITY_*` (P3). A peer's delegated work is told as
+  the tool call it is.
+- **Failures** after the stream opens are `RUN_ERROR` with `code`
+  `failed`, `rejected` or `unauthenticated` (a session revoked mid-run).
+
 ### 4.3 Human gates are interrupts
 
 A run that reaches a human gate closes what it opened and ends with
@@ -201,6 +258,21 @@ timeout. The client resumes with a new run on the same thread whose
 deny path. A gate left uncovered is re-raised, never treated as
 success (spec MUST). Consent gates (operator-only) are not resumable
 over AG-UI and say so in `message`.
+
+As built (P2): the interrupt `id` is the gate's A2A task id (Structured
+Input's gate id, §3, may replace it). `reason` is `approval` for a policy,
+Company or consent gate, `payment`, `sign_in` (an `AUTH_REQUIRED` task or
+an MCP sign-in), else `input_required`. A run ends with every gate open on
+the thread, so an uncovered one is raised again; a new user message sent
+while a gate stands is not taken (agentd does not hold it, so the client
+sends it again). `resolved` sends the payload as the answer — a string as
+it is, any other value as JSON — and a refused answer re-asks, so the run
+ends with the same interrupt and the reason in `message`; a sign-in's
+`resolved` needs no payload. `cancelled` answers a policy gate `deny`,
+`cancel` an MCP sign-in, and cancels any other gate's task (the run ends
+`cancelled`). An entry naming no open gate is skipped and logged
+(`agui.resume.unknown`). `human.rs` is unchanged: the door answers gates
+the way an A2A caller does.
 
 ### 4.4 Frontend tools and shared state (phase P4)
 
@@ -219,6 +291,10 @@ No new start node: an AG-UI run becomes the same core message an A2A
 send is, so `a2a` start nodes and `match:` (RFC 0058 §6) route it;
 `trigger.transport` is `"agui"`. A routed workflow's steps stream as
 `STEP_*`, its `human` nodes are interrupts, its `ui` nodes paint surfaces.
+
+As built (P2): `transport` is a field of a `match` start's output
+(`steps.<start>.output.transport`) and a variable its condition reads,
+`agui` or `a2a`; only the listener sets it, never a message.
 
 ## 5. A2UI
 

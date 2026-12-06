@@ -110,6 +110,23 @@ agentd's outbound client run against that SDK's official sample server.
 `-32601`); the gRPC and HTTP+JSON bindings.
 [A2A API reference](a2a-reference.md) has the methods, errors and limits.
 
+## AG-UI
+
+agentd serves AG-UI (the Agent-User Interaction Protocol) beside A2A, on the
+same listener and behind the same caller check, when `a2a.agui.enabled`:
+[Drive agentd from an AG-UI frontend](ag-ui.md).
+
+| | Support |
+|---|---|
+| Version | **AG-UI 1.0**; `RUN_STARTED` declares `1.0`. A newer `1.x` is served, another major version refused. |
+| Transport | the HTTP + SSE binding: `POST` a `RunAgentInput`, a `text/event-stream` answer. The protobuf binding is not offered. |
+| Implementation | agentd's own: AG-UI has no official Rust SDK. The tests validate every event against the protocol's JSON Schema and hold every stream to an order check proven against the protocol's conformance streams. |
+| Threads | `threadId` is the conversation; agentd holds the history and reconciles a client's messages by id. |
+| Events | text messages, tool calls with their results, steps, subagents, `RUN_FINISHED` with the success, interrupt and cancelled outcomes, `RUN_ERROR`. |
+| Human in the loop | every agentd gate is an interrupt; `resume[]` answers or abandons it. |
+| Capabilities | `AgentCapabilities` at `GET` on the door's path. |
+| Not yet | frontend tools, shared state and A2UI surfaces (RFC 0059 P3, P4), `MESSAGES_SNAPSHOT`, token usage. |
+
 ## Personal Agent Protocol
 
 The Personal Agent Protocol is how a company publishes what an agent acting

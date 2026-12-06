@@ -408,6 +408,14 @@ export const DOCS = [
     "blurb": "Work platforms host other people's agents: they show a remote agent in their own UI and call it over A2A when a person assigns it work."
   },
   {
+    "slug": "ag-ui",
+    "file": "docs/ag-ui.md",
+    "title": "Drive agentd from an AG-UI frontend",
+    "group": "guides",
+    "section": "integrate",
+    "blurb": "AG-UI (the Agent-User Interaction Protocol) is how a web frontend talks to an agent: one request in, one stream of typed events out."
+  },
+  {
     "slug": "embedding",
     "file": "docs/embedding.md",
     "title": "Embed agentd in Rust",

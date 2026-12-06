@@ -260,7 +260,7 @@ plain message its `match` condition holds for.
 - **Output:** `{command, args, text, parts, principal, role, conversation,
   task, message_id}`; `args` is the typed payload without its `op`. A
   `match` start's output is `{message, text, data, metadata, caller,
-  conversation, task}` instead.
+  transport, conversation, task}` instead.
 - Declaring `command` registers it on the listener, and the extended agent
   card lists it for callers who may fire it. A built-in op name is refused.
   With neither `command` nor `match`, the start takes any plain message the
@@ -270,9 +270,10 @@ plain message its `match` condition holds for.
   It reads `message` (the message in its ProtoJSON shape, as the A2A SDK
   parsed it), `text` (its text parts joined by a newline), `data` (its
   first DataPart's object, or `{}`), `metadata` (the message's metadata, or
-  `{}`) and `caller` (`{principal, labels}`: the principal's id and its
+  `{}`), `caller` (`{principal, labels}`: the principal's id and its
   labels, and beside them each claim the caller's issuer names in `claims`,
-  by its name). The condition compiles at load, so a bad one refuses the
+  by its name) and `transport` (`agui` for a run of the
+  [AG-UI door](ag-ui.md#workflows), else `a2a`). The condition compiles at load, so a bad one refuses the
   configuration; it needs the `cel` build feature, as every CEL field does.
   `match` excludes `command` and `schema`.
 - A new plain message is offered to the `match` starts in declaration

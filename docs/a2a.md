@@ -73,6 +73,12 @@ activates per request:
 A client that activates none of them still gets the whole core protocol.
 [A2A extensions](a2a-extensions.md) describes each one.
 
+The listener has a second door for web frontends: with `a2a.agui.enabled`
+it answers AG-UI 1.0 at `/agui`, behind the same caller check, into the
+same conversations, workflows and human gates. The card does not list it:
+it is another protocol, not an A2A extension.
+[Drive agentd from an AG-UI frontend](ag-ui.md) covers it.
+
 ## The card is a contract
 
 An A2A agent describes itself in an Agent Card, a public JSON document served

@@ -1,0 +1,264 @@
+# Drive agentd from an AG-UI frontend
+
+AG-UI (the Agent-User Interaction Protocol) is how a web frontend talks to an
+agent: one request in, one stream of typed events out. With `a2a.agui`
+enabled, agentd answers AG-UI 1.0 on its A2A listener, so any AG-UI client
+(CopilotKit and others) can run agentd: chat with it, watch its tool calls
+and workflow steps, and answer the questions it stops to ask. This page shows
+how to turn the door on, what a run streams, how a human gate becomes an
+interrupt and is resumed, and how a workflow takes an AG-UI run.
+
+The door is a second way into the same engine. An AG-UI run reaches the same
+conversations, the same principal rules, the same workflow routing and the
+same human gates as an A2A message.
+
+## Turn it on
+
+`a2a.agui` serves the door on the A2A listener, at `/agui` unless `path`
+says otherwise. It needs `a2a.listen`, only the operator's configuration can
+set it (a served instruction document cannot), and it takes effect at
+restart.
+
+```yaml
+agent:
+  name: helper
+  instruction: You help the people who use our web app.
+intelligence:
+  endpoints: https://api.openai.com/v1/chat/completions
+  model: gpt-5.1
+  token: "{{secret:OPENAI_API_KEY}}"
+a2a:
+  listen: http://127.0.0.1:8420
+  agui: {enabled: true, path: /agui}
+  cors: {origins: ["http://localhost:3000"]}
+  principals:
+    - id: web
+      match: {bearer_ref: "{{secret:WEB_APP_TOKEN}}"}
+      role: user
+```
+
+A browser frontend on another origin needs that origin in `a2a.cors.origins`,
+exactly as an A2A browser client does.
+
+## The endpoint
+
+| Request | Answer |
+|---|---|
+| `POST /agui`, `Content-Type: application/json`, body a `RunAgentInput` | `200 text/event-stream`: the run's events |
+| `GET /agui` | `200 application/json`: the `AgentCapabilities` declaration |
+| `OPTIONS /agui` | the CORS preflight, as on `POST /` |
+
+The stream follows the AG-UI HTTP + SSE binding: one event as JSON on each
+`data:` line, LF line endings, `: keep-alive` comments while the work is
+quiet, and the connection closed after the run's terminal event. Protobuf is
+not offered.
+
+```bash
+curl -N http://127.0.0.1:8420/agui \
+  -H "Authorization: Bearer $WEB_APP_TOKEN" \
+  -H "Content-Type: application/json" -H "Accept: text/event-stream" \
+  -d '{"threadId": "thread-1", "runId": "run-1", "protocolVersion": "1.0",
+       "messages": [{"id": "m-1", "role": "user", "content": "What can you do?"}]}'
+```
+
+```text
+data: {"type":"RUN_STARTED","threadId":"thread-1","runId":"run-1","protocolVersion":"1.0"}
+
+data: {"type":"TEXT_MESSAGE_START","messageId":"run-1.m1","role":"assistant"}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"run-1.m1","delta":"I can look things up and file tickets."}
+
+data: {"type":"TEXT_MESSAGE_END","messageId":"run-1.m1"}
+
+data: {"type":"RUN_FINISHED","threadId":"thread-1","runId":"run-1"}
+```
+
+`RUN_STARTED.protocolVersion` is the version agentd speaks, `1.0`, whatever
+the input declared. A newer `1.x` is served; a `2.x` is refused.
+
+## Who is calling
+
+The door has no authentication of its own: the A2A listener's is the only
+one. A caller presents what it would present to `POST /` (a bearer,
+a session from a device sign-in, an inbound access token or a platform's
+assertion, a client certificate) and is named by the same `a2a.principals`
+rules. An AG-UI run is a streaming send for the method gate, so a caller is
+exactly as able over AG-UI as over A2A: the same grants decide which
+workflows a routed run may start, an inbound token's scopes still decide
+whether a message may become a conversation turn, and a gate's addressee
+still decides who may answer it. [The A2A channel](a2a.md) covers each kind
+of caller.
+
+## Threads and history
+
+`threadId` is the conversation: the same id as an A2A `contextId`, and the
+caller's own, so two principals using one `threadId` hold two conversations.
+agentd keeps the thread's history; the client's `messages` are reconciled
+against it by id:
+
+- the user messages after the last message agentd already holds, or after
+  the last message that is not a user's, are the run's new input, sent as
+  one message;
+- everything before them is skipped, never said to the model twice;
+- a run whose messages agentd already holds brings nothing new: it starts
+  and finishes.
+
+agentd records a user message under the client's own `id`, so a client that
+sends the whole thread back each run is reconciled correctly.
+
+`context[]` entries are given to the model beside the new message, marked as
+information the application supplied rather than instructions. `state`,
+`tools` and `forwardedProps` are read and kept: `forwardedProps` travels with
+the run in the message's metadata (`metadata.agui.forwardedProps`, which a
+workflow's `match` can read), and the other two are not used yet. A media part
+in a user message is skipped, not refused.
+
+## What a run streams
+
+agentd does not stream tokens, so each message arrives whole: one
+`TEXT_MESSAGE_CONTENT` between its start and end. Events are sent as the work
+moves; a turn's tool calls are told when the turn ends.
+
+| agentd | AG-UI events |
+|---|---|
+| the agent's answer, and the text it writes beside a tool call | `TEXT_MESSAGE_START`, `TEXT_MESSAGE_CONTENT`, `TEXT_MESSAGE_END` (`role: assistant`) |
+| a tool call the agent made (MCP, built-in, code, a workflow as a tool, a peer) | `TOOL_CALL_START`, `TOOL_CALL_ARGS` (the whole argument JSON), `TOOL_CALL_END`, then `TOOL_CALL_RESULT` |
+| a step of a workflow the run started | `STEP_STARTED` when it runs, `STEP_FINISHED` when it ends; `stepName` is the step id |
+| a subagent the work spawned | `SUBAGENT_STARTED` (`name` is its template), `SUBAGENT_FINISHED` or `SUBAGENT_ERROR`; one still working when the run ends is closed with the `suspended` outcome |
+| a workflow's non-text output | `RUN_FINISHED.result` |
+| work that completed | `RUN_FINISHED` with no outcome |
+| a human gate | `RUN_FINISHED` with the interrupt outcome (below) |
+| work cancelled | `RUN_FINISHED` with `outcome: {type: cancelled}` |
+| work that failed or was refused | `RUN_ERROR`, `code` `failed` or `rejected` |
+
+Everything a run opens is closed before its terminal event, and an optional
+field with no value is absent, never `null`. agentd's transcript keeps no
+reasoning, so there are no `REASONING_*` events, and `usage` is not reported.
+
+## Human gates are interrupts
+
+A run whose work stops to ask a person ends with the interrupt outcome: an
+`ask_human` call, a workflow's `human` node, a `security.policies` approval,
+a sign-in or a payment approval. Each open gate on the thread is one
+interrupt.
+
+```json
+{"type": "RUN_FINISHED", "threadId": "thread-1", "runId": "run-1",
+ "outcome": {"type": "interrupt", "interrupts": [{
+   "id": "8f1c0c9e-3f7e-4f7a-9a51-2b2d3c1e5a10",
+   "reason": "input_required",
+   "message": "Which colour should the badge be?",
+   "responseSchema": {"type": "string", "enum": ["red", "blue"]},
+   "expiresAt": "2026-12-07T10:00:00.000Z"}]}}
+```
+
+| Field | What it is |
+|---|---|
+| `id` | the gate: the A2A task that waits on it |
+| `reason` | `input_required`, `approval` (a policy, Company or consent gate), `sign_in` or `payment` |
+| `message` | the question; for a sign-in, where to sign in |
+| `responseSchema` | the shape the answer must take, when the gate declares one |
+| `expiresAt` | when the gate times out |
+
+The next run on the thread answers in `resume[]`:
+
+```json
+{"threadId": "thread-1", "runId": "run-2", "protocolVersion": "1.0",
+ "messages": [{"id": "m-1", "role": "user", "content": "Set up the badge"}],
+ "resume": [{"interruptId": "8f1c0c9e-3f7e-4f7a-9a51-2b2d3c1e5a10",
+             "status": "resolved", "payload": "blue"}]}
+```
+
+- `status: resolved` answers the gate with `payload`: a string as it is, any
+  other value as its JSON. The gate holds it to its schema, as it holds an
+  A2A answer. A payload the schema refuses asks again: the run ends with the
+  same interrupt, its message naming why.
+- `status: cancelled` abandons the gate. A policy approval is denied; any
+  other gate's task is cancelled, and the run ends `cancelled`.
+- A sign-in is completed where the person signs in; its `resolved` entry
+  needs no payload.
+- A consent gate (RFC 0044) is answered only by the person it asks, outside
+  AG-UI. It is raised as an interrupt that says so, and a resume entry does
+  not answer it.
+- A gate left out of `resume[]` is raised again, never read as answered. A
+  new user message sent while a gate stands is not taken; send it again once
+  the gate is answered.
+- An entry naming no open gate is skipped and logged.
+
+## Workflows
+
+An AG-UI run is the same message an A2A send is, so the `a2a` start node's
+`match` routes it ([RFC 0058 routed messages](node-registry.md#a2a)). The
+start's output, and the condition, read `transport`: `agui` for a run that
+came through this door, `a2a` for one that did not. A routed run's steps
+stream as `STEP_*` events, its `human` nodes are interrupts, and its finish
+output is the run's answer.
+
+This workflow takes a release request from an AG-UI frontend, asks the
+person to approve it, and ships:
+
+```yaml
+agent:
+  name: releases
+  instruction: You help with releases.
+intelligence:
+  endpoints: https://api.openai.com/v1/chat/completions
+  model: gpt-5.1
+  token: "{{secret:OPENAI_API_KEY}}"
+a2a:
+  listen: http://127.0.0.1:8420
+  agui: {enabled: true}
+  principals:
+    - id: web
+      match: {bearer_ref: "{{secret:WEB_APP_TOKEN}}"}
+      role: user
+      grants: ["workflow.run:ship"]
+workflows:
+  - name: ship
+    steps:
+      start:
+        kind: a2a
+        match: 'transport == "agui" && text.startsWith("ship ")'
+      approve:
+        kind: human
+        depends_on: [start]
+        question: Ship this release?
+        schema: {type: string, enum: [ship, hold]}
+      done:
+        kind: finish
+        depends_on: [approve]
+        output: "{{ steps.approve.output }}: {{ steps.start.output.text }}"
+```
+
+A run with the message `ship v2.3` streams `STEP_STARTED start`,
+`STEP_FINISHED start`, `STEP_STARTED approve`, closes the open step and
+ends with an interrupt asking `Ship this release?`. The next run's
+`resume: [{interruptId, status: resolved, payload: "ship"}]` streams the
+rest: `approve` and `done`, then the text `ship: ship v2.3`. A message that
+matches no `match` start is a conversation turn, as over A2A. The same
+message sent over A2A does not start `ship`: its `transport` is `a2a`.
+
+## Refusals
+
+A request the door refuses gets an HTTP error and a JSON body, never a
+stream: the run did not start.
+
+| Status | When |
+|---|---|
+| `400` | the body is not a valid `RunAgentInput` (a required member missing, a member of the wrong type, a `null` where a value is omitted, an unknown `resume` status), a resolved entry without a payload, a `protocolVersion` of another major version, or a new message with no text |
+| `401` | no credential, or one the listener does not accept (with the `WWW-Authenticate` challenge `POST /` sends) |
+| `403` | the caller may not send messages, or the routed workflow or the conversation is beyond its grants or its token's scopes |
+| `404` | the door is not enabled |
+| `415` | the body is not `application/json` |
+| `429` | the caller's rate or the source's failed sign-ins are spent |
+
+Once the stream is open, a failure is `RUN_ERROR`. A member of the input
+agentd does not recognise is stripped and logged (`agui.input.stripped`), not
+refused.
+
+## Next steps
+
+- [Human in the loop](human-in-the-loop.md): who is asked, and the gate's
+  schema.
+- [The A2A channel](a2a.md): principals, tokens, CORS.
+- [Node registry: `a2a`](node-registry.md#a2a): `match` and its inputs.

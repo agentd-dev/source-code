@@ -36,6 +36,27 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   `input_schema` part; there is no second spelling.
 - The JSON Schema validator reports each violation's keyword location
   beside its instance location.
+- **The AG-UI door (RFC 0059 P2).** `a2a.agui: {enabled, path}` (default
+  off, `/agui`; operator-only, restart-only) serves AG-UI 1.0 on the A2A
+  listener: `POST <path>` takes a `RunAgentInput` and streams the run as
+  Server-Sent Events (one event per `data:` line, LF, `: keep-alive`, closed
+  after the terminal event), `GET <path>` answers `AgentCapabilities`. The
+  caller is named by the listener's own check, now one function both doors
+  call, so principals, inbound tokens and assertions, grants, token scopes
+  and routed `match` hold as over A2A; malformed or refused input is an HTTP
+  error with no stream. `threadId` is the conversation; agentd keeps the
+  history and reconciles the client's messages by id. A run streams text
+  messages, tool calls with their results, a routed workflow's steps and the
+  subagents its work spawned, and ends `RUN_FINISHED` (success, interrupt or
+  cancelled) or `RUN_ERROR`. Every human gate (`ask_human`, a `human` node, a
+  policy approval, a sign-in, a payment) ends the run with the interrupt
+  outcome, and the next run's `resume[]` answers it (held to the gate's
+  schema; a refused answer raises it again) or abandons it; a gate left
+  uncovered is raised again. A routed run's trigger and its `match` read
+  `transport` (`agui` or `a2a`). The AG-UI 1.0 schema and conformance
+  streams are vendored (MIT) for the tests, which validate every event and
+  hold every stream to the specification's order. Not yet: frontend tools,
+  shared state, A2UI (P3, P4).
 
 ## v1.31.0 — a work platform calls agentd as its remote agent
 

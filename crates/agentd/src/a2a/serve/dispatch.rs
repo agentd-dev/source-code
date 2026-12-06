@@ -660,15 +660,6 @@ impl Peek {
     fn op(&self) -> Option<String> {
         crate::runtime::a2a_server::command_op(&self.message)
     }
-
-    /// Whether the message names a task to continue. A blank id names
-    /// nothing — the handler reads it by the same rule.
-    #[cfg(feature = "oauth")]
-    fn names_a_task(&self) -> bool {
-        self.message["taskId"]
-            .as_str()
-            .is_some_and(|t| !t.trim().is_empty())
-    }
 }
 
 /// agentd's own extension methods, which the SDK correctly does not know:

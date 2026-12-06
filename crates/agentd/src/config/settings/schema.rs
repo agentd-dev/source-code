@@ -988,6 +988,8 @@ fn defs_properties(
                 "grants": { "type": "array", "items": { "type": "string" } },
                 "quotas": { "type": "object", "additionalProperties": false, "properties": {
                     "rate": { "type": "string", "description": "`<burst>/<per>s` arrival quota; operators are exempt" }, "budget": budget } },
+                "blocking_wait": { "type": ["string", "integer"], "description": "the longest a blocking SendMessage from a caller this rule names waits for its task to finish or need input, then answers with the task as it stands (RFC 0058 §4.2): overrides a2a.blocking_wait for them. More than 0" },
+
                 "labels": { "type": "object", "additionalProperties": { "type": "string" }, "description": "operator-declared attributes carried into the run, the MCP `_meta` and the audit line" } } }));
     m.insert("SubagentTemplate".to_string(), json!({ "type": "object", "additionalProperties": false, "required": ["instruction"],
                 "description": "an operator-declared subagent definition: `instruction` is a full instruction document — no config-defining directives = the flat worker; configuration (:::workflow, :::mcp, :::config) = an instance-tier child",

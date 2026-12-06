@@ -246,7 +246,11 @@ impl RequestHandler for RuntimePorts {
                 }
             }
         };
-        match self.blocking_wait {
+        // The caller's own rule decides first, then the listener's.
+        let cap = serving()
+            .and_then(|s| s.blocking_wait)
+            .or(self.blocking_wait);
+        match cap {
             Some(cap) => {
                 let _ = tokio::time::timeout(cap, settle).await;
             }
@@ -569,6 +573,9 @@ pub struct RequestScope {
     /// the task's, read from the first answer that names one — which the
     /// listener sends back as a response header.
     pub span: Arc<Mutex<Option<String>>>,
+    /// The `blocking_wait` of the principal rule that named the caller
+    /// (RFC 0058 §4.2): over `a2a.blocking_wait`, for this caller.
+    pub blocking_wait: Option<Duration>,
 }
 
 impl RequestScope {
@@ -581,7 +588,15 @@ impl RequestScope {
             active,
             trace: None,
             span: Arc::default(),
+            blocking_wait: None,
         }
+    }
+
+    /// This scope, for a caller whose principal rule caps a blocking
+    /// send's wait at `wait`.
+    pub fn with_blocking_wait(mut self, wait: Option<Duration>) -> RequestScope {
+        self.blocking_wait = wait;
+        self
     }
 
     /// This scope, for a request whose W3C headers named `trace`.
@@ -1108,6 +1123,26 @@ mod tests {
         })
         .await
         .expect("an answer at the cap");
+        let SendMessageResponse::Task(task) = answer else {
+            panic!("a task")
+        };
+        assert_eq!(task.status.state, TaskState::Working);
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        // A caller whose principal rule sets its own wait gets the task at
+        // that wait, whatever the listener's — and over an uncapped one.
+        let (ports, _streams) = ports_with(working);
+        let started = std::time::Instant::now();
+        let answer = with_request(
+            scope().with_blocking_wait(Some(Duration::from_millis(200))),
+            async {
+                ports
+                    .send_message(&ServiceParams::new(), send_request(None, false))
+                    .await
+            },
+        )
+        .await
+        .expect("an answer at the caller's cap");
         let SendMessageResponse::Task(task) = answer else {
             panic!("a task")
         };

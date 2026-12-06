@@ -166,6 +166,8 @@ struct Compiled {
     budget: Option<settings::Budget>,
     labels: std::collections::BTreeMap<String, String>,
     bearer_secret: Option<String>,
+    /// How long a blocking send from a caller this rule names waits.
+    blocking_wait: Option<std::time::Duration>,
 }
 
 impl Resolver {
@@ -235,6 +237,7 @@ impl Resolver {
                 budget: p.quotas.as_ref().and_then(|q| q.budget.clone()),
                 labels: p.labels.clone(),
                 bearer_secret,
+                blocking_wait: p.blocking_wait.map(|d| d.0),
             });
         }
         Ok(Resolver {
@@ -432,7 +435,50 @@ impl Resolver {
         )
     }
 
+    /// The `blocking_wait` of the rule that named `p` from `ev` by `via`
+    /// (RFC 0058 §4.2) — found as [`Self::resolve`] found it — when that
+    /// rule sets one. A caller no rule named (the operator by a server
+    /// bearer, a session, the implicit operator) has none.
+    pub fn blocking_wait_of(
+        &self,
+        ev: &Evidence,
+        p: &Principal,
+        via: Via,
+    ) -> Option<std::time::Duration> {
+        let rule = match via {
+            Via::Token => {
+                let id = ev.token.as_ref()?.as_ref().ok()?;
+                self.rules.iter().find(|c| {
+                    c.matcher.token_iss.as_deref() == Some(id.issuer.as_str())
+                        && c.matcher.sub.as_ref().is_none_or(|g| glob(g, &id.subject))
+                        && c.role == p.role
+                })
+            }
+            Via::Bearer => {
+                let token = ev.bearer.as_deref()?;
+                self.rules.iter().find(|c| {
+                    c.bearer_secret
+                        .as_deref()
+                        .is_some_and(|s| crate::sha::ct_eq(s.as_bytes(), token.as_bytes()))
+                })
+            }
+            Via::Cert => {
+                let cert = ev.cert.as_ref()?;
+                self.rules.iter().find(|c| c.matches_cert(cert))
+            }
+            Via::AnyRule => self.rules.iter().find(|c| c.matcher.any),
+            Via::Unix => self
+                .rules
+                .iter()
+                .find(|c| c.matcher.uid.is_some() && c.matcher.uid == ev.uid)
+                .filter(|c| c.id.is_some()),
+            Via::Session | Via::Implicit | Via::Instance => None,
+        }?;
+        rule.blocking_wait
+    }
+
     /// The declared id of the rule a principal was named by, when a rule with
+
     /// an id named it — for the audit line, which must tell rules apart even
     /// when their callers share a role. Every operator is `operator`, so the id
     /// alone cannot say which rule named one; that is not a guess this makes.
@@ -758,6 +804,73 @@ mod tests {
         ));
         let bob = r.resolve(&ev(None, Some(with_key(&[], "cd".repeat(32)))), false, None);
         assert_eq!(named(&bob), ("operator:bob", Via::Cert));
+    }
+
+    /// RFC 0058 §4.2: the rule that named a caller decides its blocking
+    /// wait — a token's by its issuer, subject and role, a bearer's by its
+    /// secret — and the operator, whom no rule names, has none.
+    #[test]
+    fn the_rule_that_named_a_caller_decides_its_blocking_wait() {
+        let settings = a2a(json!({
+            "listen": "https://127.0.0.1:0",
+            "bearer": "{{secret:P0058_B}}",
+            "inbound_tokens": [{"issuer": "forge/invocation-token", "profile": "assertion"}],
+            "principals": [
+                {"match": {"token_iss": "forge/invocation-token", "sub": "vip*"}, "role": "user", "blocking_wait": "5s"},
+                {"match": {"token_iss": "forge/invocation-token"}, "role": "user"},
+                {"match": {"token_iss": "forge/invocation-token"}, "role": "agent", "blocking_wait": "45s"},
+                {"match": {"bearer_ref": "{{secret:P0058_PEER}}"}, "role": "agent", "id": "peer", "blocking_wait": "2s"}
+            ]
+        }));
+        // Names of its own: another test may have put PEER in the
+        // process-wide prompted secrets.
+        let own = |k: &str| match k {
+            "P0058_B" => Some("server-bearer".to_string()),
+            "P0058_PEER" => Some("s3cr3t".to_string()),
+            _ => None,
+        };
+        let r = Resolver::build(&settings, &own).unwrap();
+        let token = |subject: &str, user: bool| {
+            let typed = PrincipalRef {
+                source: Source::Assertion,
+                issuer: "forge/invocation-token".into(),
+                tenant: Some("inst-1".into()),
+                stable_id: subject.into(),
+                client: None,
+            };
+            let id = TokenId {
+                issuer: "forge/invocation-token".into(),
+                subject: subject.into(),
+                client: String::new(),
+                user,
+                principal: typed.display(),
+                typed,
+                sid: "it_x".into(),
+            };
+            let Resolution::Named(p, via) = r.token_principal(&id) else {
+                panic!("named")
+            };
+            let ev = Evidence {
+                bearer: Some("a.b.c".into()),
+                token: Some(Ok(id)),
+                ..Default::default()
+            };
+            r.blocking_wait_of(&ev, &p, via)
+        };
+        let s = std::time::Duration::from_secs;
+        assert_eq!(token("vip-1", true), Some(s(5)));
+        assert_eq!(token("alice", true), None, "the second rule sets none");
+        assert_eq!(token("", false), Some(s(45)), "the tenant, an agent");
+        let peer = ev(Some("s3cr3t"), None);
+        let Resolution::Named(p, via) = r.resolve(&peer, false, None) else {
+            panic!("named")
+        };
+        assert_eq!(r.blocking_wait_of(&peer, &p, via), Some(s(2)));
+        let op = ev(Some("server-bearer"), None);
+        let Resolution::Named(p, via) = r.resolve(&op, false, None) else {
+            panic!("named")
+        };
+        assert_eq!(r.blocking_wait_of(&op, &p, via), None);
     }
 
     /// A unix peer of the uid a rule names is that rule's per-person operator

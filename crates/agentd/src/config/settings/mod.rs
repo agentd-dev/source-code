@@ -5739,6 +5739,11 @@ pub struct Principal {
     pub grants: Vec<String>,
     #[serde(default)]
     pub quotas: Option<Quotas>,
+    /// The longest a blocking `SendMessage` from a caller this rule names
+    /// waits before answering with the task as it stands (RFC 0058 §4.2):
+    /// overrides `a2a.blocking_wait` for them.
+    #[serde(default)]
+    pub blocking_wait: Option<Dur>,
     /// Operator-declared attributes carried with everything this principal
     /// causes — into the run, the MCP `_meta` and the audit line.
     ///
@@ -11486,6 +11491,14 @@ pub fn validate(loaded: &Loaded) -> Diagnostics {
         }
     }
     for (i, pr) in s.a2a.principals.iter().enumerate() {
+        if pr.blocking_wait.is_some_and(|d| d.0.is_zero()) {
+            err(
+                &mut d,
+                format!(
+                    "a2a.principals[{i}].blocking_wait: more than 0 — a caller that wants no wait sends returnImmediately"
+                ),
+            );
+        }
         let m = &pr.matcher;
         let set = [
             m.san.is_some(),

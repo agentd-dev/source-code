@@ -534,8 +534,14 @@ async fn dispatch(
             extension_method(&app, ext_method, &headers, &body, principal, active, trace).await
         }
         _ => {
-            let scope = ports::RequestScope::new(principal, via, active).in_trace(trace);
+            // The caller's own principal rule may cap a blocking send's
+            // wait (RFC 0058 §4.2).
+            let wait = resolver.blocking_wait_of(&ev, &principal, via);
+            let scope = ports::RequestScope::new(principal, via, active)
+                .in_trace(trace)
+                .with_blocking_wait(wait);
             #[cfg(feature = "oauth")]
+
             let assertion = verified.as_ref().is_some_and(|v| v.assertion);
             #[cfg(not(feature = "oauth"))]
             let assertion = false;

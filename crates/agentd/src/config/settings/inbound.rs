@@ -878,13 +878,18 @@ mod tests {
         let mut bare = listener(serde_json::json!([]));
         bare.as_object_mut().unwrap().remove("inbound_tokens");
         assert!(errors(bare).iter().any(|m| m.contains("needs client auth")));
-        // A principal rule names the issuer as it names an access-token one.
+        // A principal rule names the issuer, with a blocking_wait of its own.
         let mut rule = listener(serde_json::json!([platform()]));
-        rule["principals"] =
-            serde_json::json!([{"match": {"token_iss": "forge/invocation-token"}, "role": "agent"}]);
-        assert_eq!(ours(&errors(rule)), Vec::<String>::new());
+        rule["principals"] = serde_json::json!([{"match": {"token_iss": "forge/invocation-token"},
+            "role": "agent", "blocking_wait": "45s"}]);
+        assert_eq!(ours(&errors(rule.clone())), Vec::<String>::new());
+        rule["principals"][0]["blocking_wait"] = 0.into();
+        assert!(
+            errors(rule)
+                .iter()
+                .any(|m| m.contains("blocking_wait: more than 0"))
+        );
     }
-
 
     /// Claims by name or by RFC 6901 pointer; a StringOrURI.
     #[test]

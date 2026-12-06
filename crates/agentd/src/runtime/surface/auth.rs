@@ -271,9 +271,10 @@ pub fn security_of(
     if bearer {
         let how = match (posture.device, posture.login) {
             _ if tokens_pending && !posture.bearer && !posture.issues_sessions() => {
-                "An `Authorization: Bearer` access token for this agent from the organization's \
-                 authorization server (RFC 9068), named by the protected-resource metadata this \
-                 listener serves (RFC 9728)"
+                "An `Authorization: Bearer` token for this agent: an access token from the \
+                 organization's authorization server (RFC 9068), named by the protected-resource \
+                 metadata this listener serves (RFC 9728), or a JWT assertion a calling platform \
+                 signs per request (RFC 7523 §3)"
             }
             (true, true) => {
                 "An `Authorization: Bearer` credential: a token the operator issued, or the session \

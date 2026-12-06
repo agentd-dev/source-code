@@ -116,16 +116,19 @@ pub(super) fn card_served(
 }
 
 /// The inbound-token issuers the listener can verify now (RFC 0044 §5.9),
-/// as the card declares them: each whose metadata and keys are loaded, an
-/// `oauth2` scheme with the issuer's `oauth2MetadataUrl` and the flow a
-/// client gets its token by.
+/// as the card declares them: each authorization server whose metadata and
+/// keys are loaded, an `oauth2` scheme with the issuer's
+/// `oauth2MetadataUrl` and the flow a client gets its token by; each
+/// assertion issuer whose pinned keys are (RFC 0058 §3), an HTTP bearer
+/// scheme whose bearer format is JWT — there is no flow to declare.
 fn token_schemes(serving: Option<&super::A2aServing>) -> Vec<TokenScheme> {
     #[cfg(feature = "oauth")]
     {
+        use crate::a2a::inbound::SchemeKind;
         use crate::config::settings::inbound::InboundFlow;
         use a2a_types::{
-            AuthorizationCodeOAuthFlow, DeviceCodeOAuthFlow, OAuth2SecurityScheme, OAuthFlows,
-            SecurityScheme,
+            AuthorizationCodeOAuthFlow, DeviceCodeOAuthFlow, HttpAuthSecurityScheme,
+            OAuth2SecurityScheme, OAuthFlows, SecurityScheme,
         };
         let Some(inbound) = serving.and_then(|s| s.inbound.as_ref()) else {
             return Vec::new();
@@ -133,44 +136,63 @@ fn token_schemes(serving: Option<&super::A2aServing>) -> Vec<TokenScheme> {
         inbound
             .schemes()
             .into_iter()
-            .map(|s| {
-                let scopes: std::collections::HashMap<String, String> =
-                    s.scopes.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-                let flows = match s.flow {
-                    InboundFlow::AuthorizationCode => {
-                        OAuthFlows::AuthorizationCode(AuthorizationCodeOAuthFlow {
-                            authorization_url: s.authorization_url.clone().unwrap_or_default(),
-                            token_url: s.token_url.clone().unwrap_or_default(),
-                            scopes,
-                            refresh_url: None,
-                            pkce_required: Some(true),
-                        })
-                    }
-                    InboundFlow::DeviceCode => OAuthFlows::DeviceCode(DeviceCodeOAuthFlow {
-                        device_authorization_url: s
-                            .device_authorization_url
-                            .clone()
-                            .unwrap_or_default(),
-                        token_url: s.token_url.clone().unwrap_or_default(),
-                        scopes,
-                        refresh_url: None,
-                    }),
-                };
-                TokenScheme {
-                    name: s.name.clone(),
-                    scheme: SecurityScheme::OAuth2(OAuth2SecurityScheme {
-                        flows,
+            .map(|s| match s.kind {
+                SchemeKind::Assertion => TokenScheme {
+                    name: s.name,
+                    scheme: SecurityScheme::HttpAuth(HttpAuthSecurityScheme {
+                        scheme: "Bearer".into(),
                         description: Some(
-                            "An access token for this agent from the organization's authorization server (RFC 9068), whose protected-resource metadata this listener serves (RFC 9728)"
+                            "A short-lived JWT the calling platform signs for each request (a JWT assertion, RFC 7523 §3), verified with the platform's pinned key set"
                                 .into(),
                         ),
-                        oauth2_metadata_url: Some(s.metadata_url.clone()),
+                        bearer_format: Some("JWT".into()),
                     }),
-                    scopes: s.scopes.keys().cloned().collect(),
+                    scopes: Vec::new(),
+                },
+                SchemeKind::OAuth2 {
+                    metadata_url,
+                    flow,
+                    authorization_url,
+                    token_url,
+                    device_authorization_url,
+                    scopes: named,
+                } => {
+                    let scopes: std::collections::HashMap<String, String> =
+                        named.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                    let flows = match flow {
+                        InboundFlow::AuthorizationCode => {
+                            OAuthFlows::AuthorizationCode(AuthorizationCodeOAuthFlow {
+                                authorization_url: authorization_url.unwrap_or_default(),
+                                token_url: token_url.unwrap_or_default(),
+                                scopes,
+                                refresh_url: None,
+                                pkce_required: Some(true),
+                            })
+                        }
+                        InboundFlow::DeviceCode => OAuthFlows::DeviceCode(DeviceCodeOAuthFlow {
+                            device_authorization_url: device_authorization_url.unwrap_or_default(),
+                            token_url: token_url.unwrap_or_default(),
+                            scopes,
+                            refresh_url: None,
+                        }),
+                    };
+                    TokenScheme {
+                        name: s.name,
+                        scheme: SecurityScheme::OAuth2(OAuth2SecurityScheme {
+                            flows,
+                            description: Some(
+                                "An access token for this agent from the organization's authorization server (RFC 9068), whose protected-resource metadata this listener serves (RFC 9728)"
+                                    .into(),
+                            ),
+                            oauth2_metadata_url: Some(metadata_url),
+                        }),
+                        scopes: named.into_keys().collect(),
+                    }
                 }
             })
             .collect()
     }
+
     #[cfg(not(feature = "oauth"))]
     {
         let _ = serving;

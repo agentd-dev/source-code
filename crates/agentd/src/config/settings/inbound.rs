@@ -11,6 +11,18 @@
 //! `user:oidc:<iss>#<subject>`; a token issued to a client alone
 //! (`client_credentials`) never names a user.
 //!
+//! An issuer of `profile: assertion` (RFC 0058 §3) is no authorization
+//! server: it is a platform that signs a short-lived JWT assertion (RFC 7523
+//! §3) per request. Its `issuer` is any StringOrURI, its key set is pinned by
+//! `jwks_uri` on any origin with no metadata read, its `audiences` are named,
+//! and no client or scope is read. Its caller is the person its subject claim
+//! names, `user:assertion:<iss>#<tenant>/<subject>`, or with no person and
+//! `require_user_token: false` the tenant itself,
+//! `agent:assertion:<iss>#<tenant>`.
+//!
+//! `subject_claim` and `tenant_claim` are a top-level claim name or, in every
+//! profile, an RFC 6901 JSON Pointer (`/app/installationId`).
+//!
 //! Also here: `webhooks.*.auth.jwt`, a webhook start a person's token signs,
 //! verified by the same issuers with the webhook's own audience, a short
 //! life and a `jti` that is never accepted twice.
@@ -43,12 +55,14 @@ pub const ALGS: &[&str] = &["RS256", "ES256", "EdDSA"];
 /// The scheme names the card already gives to other mechanisms.
 const RESERVED_SCHEMES: &[&str] = &["bearer", "mtls", "device_code"];
 
-/// `a2a.inbound_tokens[]`: one enterprise authorization server.
+/// `a2a.inbound_tokens[]`: one enterprise authorization server, or one
+/// platform that signs invocation assertions (`profile: assertion`).
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct InboundIssuer {
     /// The issuer, pinned: its metadata's `issuer` must equal it byte for
-    /// byte, and every token's `iss` too.
+    /// byte, and every token's `iss` too. An assertion issuer's is any
+    /// StringOrURI (RFC 7519 §2), and it has no metadata.
     pub issuer: String,
     /// The card's scheme name; unset, `enterprise` for the first issuer and
     /// `enterprise-<n>` for the n-th.
@@ -57,10 +71,11 @@ pub struct InboundIssuer {
     #[serde(default)]
     pub profile: InboundProfile,
     /// The `aud` values a token may carry; unset, `a2a.resource` alone.
+    /// Required under `assertion`.
     #[serde(default)]
     pub audiences: Vec<String>,
     /// The key set, pinned on the issuer's origin; unset, the metadata's
-    /// `jwks_uri`.
+    /// `jwks_uri`. Required under `assertion`, on any origin.
     #[serde(default)]
     pub jwks_uri: Option<String>,
     /// The algorithms a token may be signed with; unset, `[RS256, ES256]`.
@@ -69,11 +84,12 @@ pub struct InboundIssuer {
     /// The JOSE `typ` a token may carry; unset, the profile's.
     #[serde(default)]
     pub typ: Option<TypRule>,
-    /// The claim that names the person; unset, the profile's (`sub`, `uid`
-    /// under `okta`).
+    /// The claim that names the person — a top-level name or an RFC 6901
+    /// JSON Pointer; unset, the profile's (`sub`, `uid` under `okta`).
     #[serde(default)]
     pub subject_claim: Option<String>,
-    /// The claim that names a multi-tenant issuer's tenant.
+    /// The claim that names a multi-tenant issuer's tenant — a top-level
+    /// name or an RFC 6901 JSON Pointer. Required under `assertion`.
     #[serde(default)]
     pub tenant_claim: Option<String>,
     /// The front-end clients (`azp`, `cid` or `client_id`) that may call.
@@ -109,6 +125,10 @@ pub enum InboundProfile {
     /// An Okta custom authorization server: no `typ` (or `at+jwt`), the
     /// person in `uid`, the client in `cid`, the scopes in `scp`.
     Okta,
+    /// A platform's signed invocation assertion (RFC 7523 §3, RFC 0058 §3):
+    /// a pinned key set, no metadata, `typ` absent or `JWT`, named
+    /// audiences, no client and no scope.
+    Assertion,
 }
 
 /// The card's flow for an issuer.
@@ -146,26 +166,59 @@ impl<'de> Deserialize<'de> for TypRule {
 }
 
 impl InboundIssuer {
-    /// The JOSE `typ` rule in force.
+    /// Whether the issuer signs invocation assertions rather than issuing
+    /// access tokens.
+    pub fn is_assertion(&self) -> bool {
+        self.profile == InboundProfile::Assertion
+    }
+
+    /// The JOSE `typ` rule in force for an access-token profile.
     pub fn typ_rule(&self) -> TypRule {
         self.typ.clone().unwrap_or(match self.profile {
             InboundProfile::Generic => TypRule::Any(Vec::new()),
-            InboundProfile::Okta => TypRule::None,
+            InboundProfile::Okta | InboundProfile::Assertion => TypRule::None,
         })
     }
 
-    /// The claim that names the person.
+    /// Whether a token whose header carries `typ` (lowercased, any
+    /// `application/` prefix dropped; `None` when absent) is of the kind
+    /// this issuer's profile takes. An access-token profile always takes
+    /// `at+jwt`; an assertion takes none or `JWT` unless `typ` is
+    /// configured, and `at+jwt` only when it is listed (RFC 8725 §3.11).
+    pub fn typ_ok(&self, typ: Option<&str>) -> bool {
+        if self.is_assertion() {
+            return match (&self.typ, typ) {
+                (None, None) => true,
+                (None, Some(t)) => t == "jwt",
+                (Some(TypRule::None), t) => t.is_none(),
+                (Some(TypRule::Any(list)), Some(t)) => list
+                    .iter()
+                    .any(|v| v.trim_start_matches("application/").eq_ignore_ascii_case(t)),
+                (Some(TypRule::Any(_)), None) => false,
+            };
+        }
+        match (self.typ_rule(), typ) {
+            (_, Some("at+jwt")) => true,
+            (TypRule::None, None) => true,
+            (TypRule::None, Some(_)) => false,
+            (TypRule::Any(list), Some(t)) => list.iter().any(|v| v.eq_ignore_ascii_case(t)),
+            (TypRule::Any(_), None) => false,
+        }
+    }
+
+    /// The claim that names the person: a top-level name or a JSON Pointer.
     pub fn subject_claim(&self) -> &str {
         self.subject_claim.as_deref().unwrap_or(match self.profile {
             InboundProfile::Generic => "sub",
             InboundProfile::Okta => "uid",
+            InboundProfile::Assertion => "/sub",
         })
     }
 
-    /// The claim that names the calling client.
+    /// The claim that names the calling client; an assertion names none.
     pub fn client_claim(&self) -> &'static str {
         match self.profile {
-            InboundProfile::Generic => "client_id",
+            InboundProfile::Generic | InboundProfile::Assertion => "client_id",
             InboundProfile::Okta => "cid",
         }
     }
@@ -174,7 +227,7 @@ impl InboundIssuer {
     /// `scp`) rather than a space-separated string (RFC 9068's `scope`).
     pub fn scope_claim(&self) -> (&'static str, bool) {
         match self.profile {
-            InboundProfile::Generic => ("scope", false),
+            InboundProfile::Generic | InboundProfile::Assertion => ("scope", false),
             InboundProfile::Okta => ("scp", true),
         }
     }
@@ -203,9 +256,9 @@ impl InboundIssuer {
         self.flow.unwrap_or(InboundFlow::AuthorizationCode)
     }
 
-    /// The `aud` values a token may carry.
+    /// The `aud` values a token may carry: an assertion's, only those named.
     pub fn audiences(&self, resource: Option<&str>) -> Vec<String> {
-        if self.audiences.is_empty() {
+        if self.audiences.is_empty() && !self.is_assertion() {
             resource.map(str::to_string).into_iter().collect()
         } else {
             self.audiences.clone()
@@ -265,6 +318,38 @@ fn skill_ok(skill: &str) -> bool {
         || skill
             .strip_prefix("command:")
             .is_some_and(|n| !n.trim().is_empty())
+}
+
+/// Whether `p` is a claim a token is read by: a top-level name, or an RFC
+/// 6901 JSON Pointer — a leading `/`, each `~` followed by `0` or `1`.
+pub fn claim_ok(p: &str) -> bool {
+    if p.trim().is_empty() {
+        return false;
+    }
+    if !p.starts_with('/') {
+        return true;
+    }
+    let b = p.as_bytes();
+    b.iter()
+        .enumerate()
+        .all(|(i, c)| *c != b'~' || matches!(b.get(i + 1), Some(b'0' | b'1')))
+}
+
+/// Whether `s` is a StringOrURI (RFC 7519 §2): any non-empty string with no
+/// whitespace or control character, and one holding a `:` a URI by its
+/// scheme (RFC 3986 §3.1).
+pub fn string_or_uri(s: &str) -> bool {
+    if s.is_empty() || s.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    match s.split_once(':') {
+        None => true,
+        Some((scheme, _)) => {
+            let mut c = scheme.chars();
+            c.next().is_some_and(|f| f.is_ascii_alphabetic())
+                && c.all(|x| x.is_ascii_alphanumeric() || matches!(x, '+' | '-' | '.'))
+        }
+    }
 }
 
 /// Whether `name` is a scheme name a card may carry.
@@ -333,15 +418,23 @@ pub(crate) fn validate(s: &Settings, d: &mut Diagnostics) {
         .listen
         .as_deref()
         .is_some_and(|l| crate::config::unix_socket_path(l).is_some());
+    // An access-token issuer's tokens name a2a.resource; an assertion
+    // issuer's name its own audiences.
+    let access = a.inbound_tokens.iter().any(|t| !t.is_assertion());
     if !a.inbound_tokens.is_empty() {
         if a.listen.is_none() || unix {
             err("a2a.inbound_tokens needs a TCP A2A listener: a token is presented over HTTP, and a unix socket's peer is named by the kernel".into());
         }
-        if a.resource.is_none() {
-            err("a2a.inbound_tokens needs a2a.resource: the resource identifier every token's aud names".into());
+        if access && a.resource.is_none() {
+            err("a2a.inbound_tokens needs a2a.resource: the resource identifier every access token's aud names (an assertion issuer names its own audiences)".into());
         }
-    } else if a.resource.is_some() {
-        err("a2a.resource names the resource inbound tokens are issued for, and a2a.inbound_tokens names no issuer".into());
+    }
+    if a.resource.is_some() && !access {
+        err(if a.inbound_tokens.is_empty() {
+            "a2a.resource names the resource inbound tokens are issued for, and a2a.inbound_tokens names no issuer".into()
+        } else {
+            "a2a.resource names the resource access tokens are issued for, and every a2a.inbound_tokens issuer has profile: assertion, whose tokens name its own audiences — drop a2a.resource".into()
+        });
     }
     if let Some(r) = &a.resource {
         if !super::delegation::https_or_loopback(r)
@@ -368,7 +461,15 @@ pub(crate) fn validate(s: &Settings, d: &mut Diagnostics) {
     let resource = a.resource.as_deref();
     for (i, t) in a.inbound_tokens.iter().enumerate() {
         let at = format!("a2a.inbound_tokens[{i}]");
-        if !super::delegation::https_or_loopback(&t.issuer) {
+        let assertion = t.is_assertion();
+        if assertion {
+            if !string_or_uri(&t.issuer) {
+                err(format!(
+                    "{at}.issuer {:?}: a StringOrURI (RFC 7519 §2) — no whitespace, and a value holding `:` a URI",
+                    t.issuer
+                ));
+            }
+        } else if !super::delegation::https_or_loopback(&t.issuer) {
             err(format!(
                 "{at}.issuer {:?} is not an https:// URL (plain http only to a loopback host)",
                 t.issuer
@@ -388,7 +489,44 @@ pub(crate) fn validate(s: &Settings, d: &mut Diagnostics) {
                 "{at}.name {name:?} is another issuer's scheme name"
             ));
         }
-        if t.clients.is_empty() || t.clients.iter().any(|c| c.trim().is_empty()) {
+        if assertion {
+            // An assertion is no OAuth access token: it names no client and
+            // no scope, and there is no flow to get one by.
+            if !t.clients.is_empty() {
+                err(format!(
+                    "{at}.clients: an assertion names no client — profile: assertion reads none, so drop clients"
+                ));
+            }
+            if !t.scopes_to_skills.is_empty() {
+                err(format!(
+                    "{at}.scopes_to_skills: an assertion carries no scope — profile: assertion reads none; narrow its callers with a2a.principals grants"
+                ));
+            }
+            if t.flow.is_some() {
+                err(format!(
+                    "{at}.flow: a platform signs its own assertions, and the card declares no flow to get one by — drop flow"
+                ));
+            }
+            if t.audiences.is_empty() {
+                err(format!(
+                    "{at}.audiences: required under profile: assertion — the values its aud names this agent by (RFC 7523 §3 item 3)"
+                ));
+            }
+            if t.tenant_claim.is_none() {
+                err(format!(
+                    "{at}.tenant_claim: required under profile: assertion — the claim (a name or a JSON Pointer such as /app/installationId) that names the platform's tenant"
+                ));
+            }
+            match &t.jwks_uri {
+                None => err(format!(
+                    "{at}.jwks_uri: required under profile: assertion — the pinned key set, as no metadata is read"
+                )),
+                Some(j) if !super::delegation::https_or_loopback(j) => err(format!(
+                    "{at}.jwks_uri {j:?}: an https:// URL (plain http only to a loopback host)"
+                )),
+                Some(_) => {}
+            }
+        } else if t.clients.is_empty() || t.clients.iter().any(|c| c.trim().is_empty()) {
             err(format!(
                 "{at}.clients: the front-end clients (azp, cid or client_id) that may call — at least one; a token from any other is refused"
             ));
@@ -396,6 +534,10 @@ pub(crate) fn validate(s: &Settings, d: &mut Diagnostics) {
         for aud in t.audiences(resource) {
             if aud.trim().is_empty() {
                 err(format!("{at}.audiences: an empty audience"));
+            } else if assertion && !string_or_uri(&aud) {
+                err(format!(
+                    "{at}.audiences: {aud:?} is no StringOrURI (RFC 7519 §2)"
+                ));
             }
             if t.clients.contains(&aud) {
                 err(format!(
@@ -424,11 +566,14 @@ pub(crate) fn validate(s: &Settings, d: &mut Diagnostics) {
             ("subject_claim", &t.subject_claim),
             ("tenant_claim", &t.tenant_claim),
         ] {
-            if v.as_deref().is_some_and(|c| c.trim().is_empty()) {
-                err(format!("{at}.{field}: an empty claim name"));
+            if v.as_deref().is_some_and(|c| !claim_ok(c)) {
+                err(format!(
+                    "{at}.{field} {v:?}: a claim name, or an RFC 6901 JSON Pointer (a leading /, ~ only as ~0 or ~1)"
+                ));
             }
         }
         if let Some(j) = &t.jwks_uri
+            && !assertion
             && (!super::delegation::https_or_loopback(j)
                 || crate::runtime::surface::auth::origin_of(j)
                     != crate::runtime::surface::auth::origin_of(&t.issuer))
@@ -480,7 +625,7 @@ pub(crate) fn validate(s: &Settings, d: &mut Diagnostics) {
         }
         if p.id.is_some() {
             err(format!(
-                "{at}.id: a token's principal is the issuer's subject, user:oidc:<iss>#<subject> — an id would merge every person the rule matches into one"
+                "{at}.id: a token's principal is the issuer's subject, user:oidc:<iss>#<subject> (an assertion's user:assertion:<iss>#<tenant>/<subject>) — an id would merge every person the rule matches into one"
             ));
         }
         if p.idp_subject.is_some() {
@@ -499,9 +644,14 @@ pub(crate) fn validate(s: &Settings, d: &mut Diagnostics) {
     for (name, p) in &s.identity.providers {
         for e in &p.equivalent_issuers {
             let at = format!("identity.providers.{name}.equivalent_issuers");
-            if !a.inbound_tokens.iter().any(|t| &t.issuer == e) {
-                err(format!("{at}: {e:?} is no a2a.inbound_tokens issuer"));
+            match a.inbound_tokens.iter().find(|t| &t.issuer == e) {
+                None => err(format!("{at}: {e:?} is no a2a.inbound_tokens issuer")),
+                Some(t) if t.is_assertion() => err(format!(
+                    "{at}: {e:?} signs invocation assertions (profile: assertion), whose subjects are the platform's own, never an identity provider's"
+                )),
+                Some(_) => {}
             }
+
             if e == &p.issuer {
                 err(format!(
                     "{at}: {e:?} is the provider's own issuer, its subjects its own already"
@@ -604,5 +754,154 @@ mod tests {
             skill_ok("workflow:tri*") && skill_ok("command:status") && skill_ok("conversation")
         );
         assert!(!skill_ok("triage") && !skill_ok("workflow:"));
+    }
+
+    /// The load's errors for `a2a` and the rest of `extra`.
+    fn errors(a2a: serde_json::Value) -> Vec<String> {
+        let doc = serde_json::json!({
+            "agent": {"name": "t", "instruction": "Help."},
+            "intelligence": {"endpoints": "mock:final", "model": "mock"},
+            "a2a": a2a,
+        });
+        let settings = Settings::from_document(doc.clone(), super::super::MERGED_DOCUMENT).unwrap();
+        let loaded = super::super::Loaded {
+            settings,
+            trace: Default::default(),
+            doc: doc.clone(),
+            file_doc: doc,
+            files: Vec::new(),
+            warnings: Vec::new(),
+        };
+        super::super::validate(&loaded).errors
+    }
+
+    fn platform() -> serde_json::Value {
+        serde_json::json!({"issuer": "forge/invocation-token", "profile": "assertion",
+            "jwks_uri": "https://keys.example.net/.well-known/jwks.json",
+            "audiences": ["ari:cloud:ecosystem::app/8db3"],
+            "tenant_claim": "/app/installationId", "subject_claim": "/principal",
+            "require_user_token": false})
+    }
+
+    fn listener(tokens: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"listen": "https://0.0.0.0:8443", "url": "https://agent.example:8443",
+            "tls": {"cert": "c.pem", "key": "k.pem"}, "inbound_tokens": tokens})
+    }
+
+    /// RFC 0058 §3 and §4.3: an assertion issuer loads with no a2a.resource
+    /// and no other client authentication on a public listener; each rule
+    /// refuses, naming the key.
+    #[test]
+    fn an_assertion_issuer_loads_and_each_rule_refuses() {
+        let ours = |e: &Vec<String>| {
+            e.iter()
+                .filter(|m| {
+                    m.contains("inbound_tokens")
+                        || m.contains("client auth")
+                        || m.contains("a2a.resource")
+                        || m.contains("blocking_wait")
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let ok = errors(listener(serde_json::json!([platform()])));
+        assert_eq!(ours(&ok), Vec::<String>::new(), "{ok:?}");
+        let refuses = |edit: &dyn Fn(&mut serde_json::Value), says: &str| {
+            let mut a = listener(serde_json::json!([platform()]));
+            edit(&mut a);
+            let e = errors(a);
+            assert!(e.iter().any(|m| m.contains(says)), "want {says:?} in {e:?}");
+        };
+        let set = |k: &'static str, v: serde_json::Value| {
+            move |a: &mut serde_json::Value| a["inbound_tokens"][0][k] = v.clone()
+        };
+        let drop = |k: &'static str| {
+            move |a: &mut serde_json::Value| {
+                a["inbound_tokens"][0].as_object_mut().unwrap().remove(k);
+            }
+        };
+        refuses(
+            &drop("jwks_uri"),
+            "jwks_uri: required under profile: assertion",
+        );
+        refuses(
+            &set("jwks_uri", "http://keys.example.net/j".into()),
+            "jwks_uri \"http://keys.example.net/j\"",
+        );
+        refuses(
+            &drop("audiences"),
+            "audiences: required under profile: assertion",
+        );
+        refuses(
+            &set("audiences", serde_json::json!(["has space"])),
+            "no StringOrURI",
+        );
+        refuses(
+            &drop("tenant_claim"),
+            "tenant_claim: required under profile: assertion",
+        );
+        refuses(
+            &set("clients", serde_json::json!(["c"])),
+            "an assertion names no client",
+        );
+        refuses(
+            &set(
+                "scopes_to_skills",
+                serde_json::json!({"s": ["conversation"]}),
+            ),
+            "an assertion carries no scope",
+        );
+        refuses(&set("flow", "device_code".into()), "declares no flow");
+        refuses(&set("issuer", "has space".into()), "StringOrURI");
+        refuses(&set("issuer", "1bad:scheme".into()), "StringOrURI");
+        refuses(&set("subject_claim", "/a~2b".into()), "JSON Pointer");
+        refuses(&set("algs", serde_json::json!(["HS256"])), "HMAC");
+        refuses(&set("max_token_age", "25h".into()), "max_token_age");
+        // An off-origin pinned key set is fine for an assertion issuer.
+        let mut off = listener(serde_json::json!([platform()]));
+        off["inbound_tokens"][0]["jwks_uri"] = "https://cdn.example.org/jwks.json".into();
+        assert_eq!(ours(&errors(off)), Vec::<String>::new());
+        // a2a.resource is an access token's; with only assertion issuers it
+        // names nothing.
+        let mut res = listener(serde_json::json!([platform()]));
+        res["resource"] = "https://agent.example:8443".into();
+        assert!(errors(res).iter().any(|m| m.contains("drop a2a.resource")));
+        // Beside an access-token issuer, a2a.resource is required again.
+        let both = listener(serde_json::json!([platform(),
+            {"issuer": "https://idp.example", "clients": ["fe"]}]));
+        assert!(
+            errors(both)
+                .iter()
+                .any(|m| m.contains("needs a2a.resource"))
+        );
+        // §4.3: with no issuer, a public listener still needs client auth.
+        let mut bare = listener(serde_json::json!([]));
+        bare.as_object_mut().unwrap().remove("inbound_tokens");
+        assert!(errors(bare).iter().any(|m| m.contains("needs client auth")));
+        // A principal rule names the issuer as it names an access-token one.
+        let mut rule = listener(serde_json::json!([platform()]));
+        rule["principals"] =
+            serde_json::json!([{"match": {"token_iss": "forge/invocation-token"}, "role": "agent"}]);
+        assert_eq!(ours(&errors(rule)), Vec::<String>::new());
+    }
+
+
+    /// Claims by name or by RFC 6901 pointer; a StringOrURI.
+    #[test]
+    fn claim_pointers_and_string_or_uris() {
+        assert!(claim_ok("sub") && claim_ok("/app/installationId") && claim_ok("/a~0b~1c"));
+        assert!(!claim_ok("") && !claim_ok("/a~") && !claim_ok("/a~2"));
+        assert!(string_or_uri("forge/invocation-token"));
+        assert!(string_or_uri("ari:cloud:ecosystem::app/8db3"));
+        assert!(string_or_uri("https://as.example"));
+        assert!(!string_or_uri("") && !string_or_uri("a b") && !string_or_uri("9x:y"));
+        let t: InboundIssuer = serde_json::from_value(serde_json::json!({
+            "issuer": "forge/invocation-token", "profile": "assertion", "audiences": ["a"]
+        }))
+        .unwrap();
+        assert!(t.is_assertion());
+        assert_eq!(t.subject_claim(), "/sub");
+        assert_eq!(t.audiences(Some("https://a/a2a")), vec!["a"]);
+        assert!(t.typ_ok(None) && t.typ_ok(Some("jwt")) && !t.typ_ok(Some("at+jwt")));
     }
 }

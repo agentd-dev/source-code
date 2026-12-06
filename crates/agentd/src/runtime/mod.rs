@@ -154,12 +154,17 @@ fn resolve_verify_key(
 
 /// The listener's RFC 9728 protected-resource metadata (RFC 0044 §5.9):
 /// `a2a.resource`, the issuers whose tokens it takes and their scopes,
-/// served at the resource's path-inserted well-known URL.
+/// served at the resource's path-inserted well-known URL. None while every
+/// issuer signs invocation assertions (RFC 0058 §3): the metadata names
+/// authorization servers, and there is none.
 #[cfg(all(feature = "a2a", feature = "oauth"))]
 fn resource_metadata_of(
     inbound: &crate::a2a::inbound::Inbound,
     settings: &crate::config::settings::Settings,
 ) -> Option<crate::a2a::serve::ResourceMetadata> {
+    if !inbound.has_access_issuer() {
+        return None;
+    }
     let url =
         crate::auth::http::insert_well_known(inbound.resource()?, "oauth-protected-resource")?;
     let (_, path) = crate::auth::http::split_origin(&url)?;

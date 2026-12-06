@@ -833,7 +833,13 @@ impl WebhookHandler {
                 return Err(format!(
                     "no a2a.principals rule naming {} admits the token's {}",
                     v.issuer,
-                    if v.user { "person" } else { "client" }
+                    if v.user {
+                        "person"
+                    } else if v.assertion {
+                        "tenant"
+                    } else {
+                        "client"
+                    }
                 ));
             };
             let sid = match (&self.sessions, v.user) {

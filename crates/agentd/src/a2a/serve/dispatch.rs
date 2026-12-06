@@ -535,8 +535,14 @@ async fn dispatch(
         }
         _ => {
             let scope = ports::RequestScope::new(principal, via, active).in_trace(trace);
+            #[cfg(feature = "oauth")]
+            let assertion = verified.as_ref().is_some_and(|v| v.assertion);
+            #[cfg(not(feature = "oauth"))]
+            let assertion = false;
             let identity = Identity {
                 token: via == Via::Token,
+                assertion,
+
                 resource_metadata: rm.map(str::to_string),
             };
             sdk(&app, headers, body, peeked.method, scope, identity).await
@@ -705,6 +711,11 @@ async fn operator_method(
 struct Identity {
     /// Authenticated by an access token: a `-31403` is its scopes' refusal.
     token: bool,
+    /// Authenticated by a platform's invocation assertion (RFC 0058 §3),
+    /// which proves this request alone: its `exp` bounds when it may be
+    /// presented, not how long the work it was presented for may take, so
+    /// the answer is not cut when it expires.
+    assertion: bool,
     resource_metadata: Option<String>,
 }
 
@@ -723,8 +734,13 @@ async fn sdk(
         .body(Body::from(body))
         .expect("build request");
     *request.headers_mut() = headers;
-    let alive = app.liveness.as_ref().and_then(|l| l(&scope.caller));
+    let alive = app
+        .liveness
+        .as_ref()
+        .filter(|_| !identity.assertion)
+        .and_then(|l| l(&scope.caller));
     let span = Arc::clone(&scope.span);
+
     let protocol = app.protocol.clone();
     let answered = ports::with_request(scope, async move {
         match protocol.oneshot(request).await {

@@ -42,6 +42,21 @@
 //! A webhook's token is checked the same way, for the webhook's own
 //! audience, with a lifetime from `iat` to `exp` no longer than the
 //! webhook's `max_lifetime` and a `jti` the replay cache has never seen.
+//!
+//! **Invocation assertions** (`profile: assertion`, RFC 0058 §3): a
+//! platform's per-request JWT, a JWT assertion in the sense of RFC 7523 §3
+//! held to the RFC 8725 best practices. Its issuer is any StringOrURI and
+//! publishes no metadata: its keys come from the pinned `jwks_uri` alone, on
+//! any origin. The same algorithm, key, `crit` and signature rules hold;
+//! then `typ` is absent or `JWT` (an `at+jwt` is an access token, refused
+//! unless configured), `aud` names one of the issuer's own audiences, `exp`
+//! is required, `nbf` and `iat` are checked when present, and the lifetime
+//! — `exp − iat`, or `exp − now` without `iat` — is at most
+//! `max_token_age`. No client and no scope is read. The tenant claim is
+//! required; the subject claim, when it resolves, names the person, and
+//! without one the tenant itself is the caller (`require_user_token:
+//! false`) or the token is refused. Claims are read by name or by RFC 6901
+//! JSON Pointer, in every profile.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
@@ -53,7 +68,7 @@ use super::principals::typed::{PrincipalRef, Source};
 use crate::auth::http::{self, Dial};
 use crate::b64;
 use crate::config::settings::Settings;
-use crate::config::settings::inbound::{InboundFlow, InboundIssuer, TypRule};
+use crate::config::settings::inbound::{InboundFlow, InboundIssuer};
 use crate::obs::log::Logger;
 
 /// How far a token's times may be off this clock.
@@ -105,9 +120,11 @@ pub struct Verified {
     /// The card's scheme name of the issuer.
     pub scheme: String,
     /// The person, by the issuer's subject claim — or, for a token issued
-    /// to a client alone, the client.
+    /// to a client alone, the client; for an assertion that names no
+    /// person, empty.
     pub subject: String,
-    /// The client that called: `client_id`, `cid` or `azp`.
+    /// The client that called: `client_id`, `cid` or `azp`; empty for an
+    /// assertion, which names none.
     pub client: String,
     pub tenant: Option<String>,
     /// Whether the token names a person rather than a client.
@@ -117,25 +134,34 @@ pub struct Verified {
     pub act: Vec<String>,
     pub exp_ms: u64,
     pub jti: Option<String>,
+    /// A platform's invocation assertion (`profile: assertion`) rather than
+    /// an access token.
+    pub assertion: bool,
 }
 
 impl Verified {
     /// The typed principal the token names.
     pub fn typed(&self) -> PrincipalRef {
         PrincipalRef {
-            source: Source::Oidc,
+            source: if self.assertion {
+                Source::Assertion
+            } else {
+                Source::Oidc
+            },
             issuer: self.issuer.clone(),
             tenant: self.tenant.clone(),
             stable_id: self.subject.clone(),
-            client: Some(self.client.clone()),
+            client: (!self.assertion).then(|| self.client.clone()),
         }
     }
 
     /// The principal id: `user:oidc:<iss>#<subject>` — under a tenant claim
     /// `user:oidc:<iss>#<tenant>/<subject>` — or for a client's own token
-    /// `agent:oidc:<iss>#<client>`.
+    /// `agent:oidc:<iss>#<client>`. An assertion's is
+    /// `user:assertion:<iss>#<tenant>/<subject>`, or with no person
+    /// `agent:assertion:<iss>#<tenant>`.
     pub fn principal_id(&self) -> String {
-        if self.user {
+        if self.user || self.assertion {
             self.typed().display()
         } else {
             format!("agent:oidc:{}#{}", self.issuer, self.subject)
@@ -227,17 +253,29 @@ struct Issuer {
     state: Mutex<State>,
 }
 
-/// What the card declares of a ready issuer.
+/// What the card declares of a ready issuer, under its scheme name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scheme {
     pub name: String,
-    pub metadata_url: String,
-    pub flow: InboundFlow,
-    pub authorization_url: Option<String>,
-    pub token_url: Option<String>,
-    pub device_authorization_url: Option<String>,
-    /// Each scope, and what it lets its holder use.
-    pub scopes: BTreeMap<String, String>,
+    pub kind: SchemeKind,
+}
+
+/// How a ready issuer's tokens are got.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SchemeKind {
+    /// An authorization server's access token, by a flow its metadata names.
+    OAuth2 {
+        metadata_url: String,
+        flow: InboundFlow,
+        authorization_url: Option<String>,
+        token_url: Option<String>,
+        device_authorization_url: Option<String>,
+        /// Each scope, and what it lets its holder use.
+        scopes: BTreeMap<String, String>,
+    },
+    /// A platform's signed invocation assertion: a bearer JWT, with no flow
+    /// to declare.
+    Assertion,
 }
 
 /// The listener's inbound-token verifier: one per process, shared by the
@@ -346,43 +384,20 @@ impl Inbound {
             }
             st.tried_ms = Some(now);
         }
-        let meta = {
-            let have = i
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .meta
-                .clone();
-            match have {
-                Some(m) => Ok(m),
-                None => self.read_meta(&i.cfg),
-            }
+        // An assertion issuer publishes no metadata: its key set is the one
+        // pinned, on whatever origin it names.
+        let result = if i.cfg.is_assertion() {
+            self.read_pinned_keys(&i.cfg).map(|jwks| (None, jwks))
+        } else {
+            self.read_access_keys(i)
         };
-        let result = meta.and_then(|m| {
-            let uri = i
-                .cfg
-                .jwks_pin()
-                .or_else(|| m.jwks_uri.clone())
-                .ok_or_else(|| format!("{}'s metadata names no jwks_uri", i.cfg.issuer))?;
-            if crate::runtime::surface::auth::origin_of(&uri)
-                != crate::runtime::surface::auth::origin_of(&i.cfg.issuer)
-            {
-                return Err(format!(
-                    "{}'s key set {uri} is off its own origin",
-                    i.cfg.issuer
-                ));
-            }
-            let jwks = get_json(&uri, self.timeout)?;
-            if !jwks["keys"].is_array() {
-                return Err(format!("{uri} is no key set"));
-            }
-            Ok((m, jwks))
-        });
         let mut st = i.state.lock().unwrap_or_else(|e| e.into_inner());
         match result {
             Ok((m, jwks)) => {
                 let first = st.jwks.is_none();
-                st.meta = Some(m);
+                if m.is_some() {
+                    st.meta = m;
+                }
                 st.jwks = Some(jwks);
                 st.fetched_ms = now_ms();
                 st.error = None;
@@ -403,6 +418,56 @@ impl Inbound {
                 Err(e)
             }
         }
+    }
+
+    /// An assertion issuer's key set, from its pinned `jwks_uri` alone.
+    fn read_pinned_keys(&self, cfg: &InboundIssuer) -> Result<Value, String> {
+        let uri = cfg
+            .jwks_uri
+            .as_deref()
+            .ok_or_else(|| format!("{} pins no jwks_uri", cfg.issuer))?;
+        let jwks = get_json(uri, self.timeout)?;
+        if !jwks["keys"].is_array() {
+            return Err(format!("{uri} is no key set"));
+        }
+        Ok(jwks)
+    }
+
+    /// An authorization server's metadata (read once) and its key set, on
+    /// its own origin.
+    fn read_access_keys(&self, i: &Issuer) -> Result<(Option<Meta>, Value), String> {
+        let meta = {
+            let have = i
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .meta
+                .clone();
+            match have {
+                Some(m) => Ok(m),
+                None => self.read_meta(&i.cfg),
+            }
+        };
+        meta.and_then(|m| {
+            let uri = i
+                .cfg
+                .jwks_pin()
+                .or_else(|| m.jwks_uri.clone())
+                .ok_or_else(|| format!("{}'s metadata names no jwks_uri", i.cfg.issuer))?;
+            if crate::runtime::surface::auth::origin_of(&uri)
+                != crate::runtime::surface::auth::origin_of(&i.cfg.issuer)
+            {
+                return Err(format!(
+                    "{}'s key set {uri} is off its own origin",
+                    i.cfg.issuer
+                ));
+            }
+            let jwks = get_json(&uri, self.timeout)?;
+            if !jwks["keys"].is_array() {
+                return Err(format!("{uri} is no key set"));
+            }
+            Ok((Some(m), jwks))
+        })
     }
 
     /// The issuer's metadata: the first document of the RFC 8414 and OpenID
@@ -548,7 +613,8 @@ impl Inbound {
             .as_deref()
             .filter(|j| !j.is_empty())
             .ok_or_else(|| invalid("a webhook's token must carry a jti".into()))?;
-        let iat = claims["iat"].as_u64().unwrap_or(0);
+        // An assertion may name no `iat`: its life is then counted from now.
+        let iat = claims["iat"].as_u64().unwrap_or(now_ms() / 1000);
         let exp = v.exp_ms / 1000;
         if exp.saturating_sub(iat) > max_lifetime.as_secs() {
             return Err(invalid(format!(
@@ -577,11 +643,21 @@ impl Inbound {
 
     /// The ready issuers' schemes, for the card: each whose metadata and
     /// keys are loaded — the keys as fresh as a token's check needs them —
-    /// and whose metadata names its flow's endpoints.
+    /// and whose metadata names its flow's endpoints; an assertion issuer,
+    /// once its pinned keys are.
     pub fn schemes(&self) -> Vec<Scheme> {
         let mut out = Vec::new();
         for i in &self.issuers {
             let st = i.state.lock().unwrap_or_else(|e| e.into_inner());
+            if i.cfg.is_assertion() {
+                if st.keys().is_some() {
+                    out.push(Scheme {
+                        name: i.scheme.clone(),
+                        kind: SchemeKind::Assertion,
+                    });
+                }
+                continue;
+            }
             let (Some(m), Some(_)) = (&st.meta, st.keys()) else {
                 continue;
             };
@@ -599,34 +675,42 @@ impl Inbound {
             }
             out.push(Scheme {
                 name: i.scheme.clone(),
-                metadata_url: m.url.clone(),
-                flow,
-                authorization_url: m.authorization_endpoint.clone(),
-                token_url: m.token_endpoint.clone(),
-                device_authorization_url: m.device_authorization_endpoint.clone(),
-                scopes: i
-                    .cfg
-                    .scopes_to_skills
-                    .iter()
-                    .map(|(s, k)| (s.clone(), format!("Use {}", k.join(", "))))
-                    .collect(),
+                kind: SchemeKind::OAuth2 {
+                    metadata_url: m.url.clone(),
+                    flow,
+                    authorization_url: m.authorization_endpoint.clone(),
+                    token_url: m.token_endpoint.clone(),
+                    device_authorization_url: m.device_authorization_endpoint.clone(),
+                    scopes: i
+                        .cfg
+                        .scopes_to_skills
+                        .iter()
+                        .map(|(s, k)| (s.clone(), format!("Use {}", k.join(", "))))
+                        .collect(),
+                },
             });
         }
         out
     }
 
-    /// The listener's RFC 9728 protected-resource metadata.
+    /// Whether any issuer is an authorization server, whose access tokens
+    /// the RFC 9728 metadata names; an assertion issuer is none.
+    pub fn has_access_issuer(&self) -> bool {
+        self.issuers.iter().any(|i| !i.cfg.is_assertion())
+    }
+
+    /// The listener's RFC 9728 protected-resource metadata: the
+    /// authorization servers alone, never an assertion issuer.
     pub fn resource_metadata(&self, name: &str) -> Value {
-        let mut scopes: Vec<&String> = self
-            .issuers
-            .iter()
+        let servers = || self.issuers.iter().filter(|i| !i.cfg.is_assertion());
+        let mut scopes: Vec<&String> = servers()
             .flat_map(|i| i.cfg.scopes_to_skills.keys())
             .collect();
         scopes.sort();
         scopes.dedup();
         let mut v = json!({
             "resource": self.resource,
-            "authorization_servers": self.issuers.iter().map(|i| &i.cfg.issuer).collect::<Vec<_>>(),
+            "authorization_servers": servers().map(|i| &i.cfg.issuer).collect::<Vec<_>>(),
             "bearer_methods_supported": ["header"],
             "resource_name": name,
         });
@@ -774,8 +858,28 @@ fn verify_with(alg: &str, k: &Value, input: &[u8], sig: &[u8]) -> bool {
     }
 }
 
+/// The claim `name` of `claims`: a top-level name, or an RFC 6901 JSON
+/// Pointer (`/app/installationId`, `~1` for `/` and `~0` for `~`) into
+/// nested objects. `None` when it is absent or `null`.
+pub fn claim_at<'a>(claims: &'a Value, name: &str) -> Option<&'a Value> {
+    let v = if name.starts_with('/') {
+        claims.pointer(name)
+    } else {
+        claims.get(name)
+    };
+    v.filter(|v| !v.is_null())
+}
+
+/// The non-empty string claim `name` of `claims`, if it holds one.
+fn claim_str<'a>(claims: &'a Value, name: &str) -> Option<&'a str> {
+    claim_at(claims, name)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
 /// Whether `aud` (a string or an array) names one of `audiences`, and the
 /// values it names.
+
 fn aud_values(aud: &Value) -> Vec<String> {
     match aud {
         Value::String(s) => vec![s.clone()],
@@ -825,21 +929,20 @@ pub fn check(
             "a crit header names extensions agentd does not understand".into(),
         ));
     }
-    // The type, by the issuer's profile.
+    // The type, by the issuer's profile: an access token's, or an
+    // assertion's — never the other's (RFC 8725 §3.11).
     let typ = h["typ"]
         .as_str()
         .map(|t| t.trim_start_matches("application/").to_ascii_lowercase());
-    let typ_ok = match (cfg.typ_rule(), typ.as_deref()) {
-        (_, Some("at+jwt")) => true,
-        (TypRule::None, None) => true,
-        (TypRule::None, Some(_)) => false,
-        (TypRule::Any(list), Some(t)) => list.iter().any(|v| v.eq_ignore_ascii_case(t)),
-        (TypRule::Any(_), None) => false,
-    };
-    if !typ_ok {
+    if !cfg.typ_ok(typ.as_deref()) {
         return Err(invalid(format!(
-            "typ {:?} is not an access token's under the issuer's profile",
-            h["typ"]
+            "typ {:?} is not {} under the issuer's profile",
+            h["typ"],
+            if cfg.is_assertion() {
+                "an invocation assertion's"
+            } else {
+                "an access token's"
+            }
         )));
     }
     if c["iss"].as_str() != Some(cfg.issuer.as_str()) {
@@ -880,6 +983,9 @@ pub fn check(
     }
     if c["nbf"].as_u64().is_some_and(|nbf| nbf > now_s + SKEW_S) {
         return Err(invalid("the token is not valid yet (nbf)".into()));
+    }
+    if cfg.is_assertion() {
+        return assertion(cfg, audiences, &c, exp, now_s);
     }
     let iat = c["iat"].as_u64().ok_or_else(|| invalid("no iat".into()))?;
     if iat > now_s + SKEW_S {
@@ -954,9 +1060,7 @@ pub fn check(
         || sub.is_some_and(|s| !s.is_empty() && s != client)
         || profile_user;
     let subject = if user {
-        c[cfg.subject_claim()]
-            .as_str()
-            .filter(|s| !s.is_empty())
+        claim_str(&c, cfg.subject_claim())
             .ok_or_else(|| invalid(format!("no {} claim names the person", cfg.subject_claim())))?
             .to_string()
     } else if cfg.require_user_token() {
@@ -968,15 +1072,111 @@ pub fn check(
     };
     let tenant = match &cfg.tenant_claim {
         Some(k) => Some(
-            c[k.as_str()]
-                .as_str()
-                .filter(|s| !s.is_empty())
+            claim_str(&c, k)
                 .ok_or_else(|| invalid(format!("no {k} claim names the tenant")))?
                 .to_string(),
         ),
         None => None,
     };
-    // The actor chain, recorded, bounded, never cut.
+    let act = act_chain(cfg, &c)?;
+    Ok(Verified {
+        issuer: cfg.issuer.clone(),
+        scheme: String::new(),
+        subject,
+        client,
+        tenant,
+        user,
+        scopes,
+        act,
+        exp_ms: exp * 1000,
+        jti: c["jti"].as_str().map(str::to_string),
+        assertion: false,
+    })
+}
+
+/// The rules an invocation assertion (RFC 7523 §3) is held to past its
+/// signature, `exp` and `nbf`: `iat` when present, its lifetime, its
+/// audience, its tenant and — when its subject claim resolves — its person.
+/// No client and no scope is read: an assertion is no access token.
+fn assertion(
+    cfg: &InboundIssuer,
+    audiences: &[String],
+    c: &Value,
+    exp: u64,
+    now_s: u64,
+) -> Result<Verified, Refused> {
+    let invalid = |why: String| Refused::Invalid {
+        issuer: cfg.issuer.clone(),
+        why,
+    };
+    let iat = match claim_at(c, "iat") {
+        Some(v) => Some(
+            v.as_u64()
+                .ok_or_else(|| invalid("iat is no NumericDate".into()))?,
+        ),
+        None => None,
+    };
+    if iat.is_some_and(|iat| iat > now_s + SKEW_S) {
+        return Err(invalid("the token was issued in the future".into()));
+    }
+    // Short-lived: from its issue, or from now when it names none.
+    let lifetime = exp.saturating_sub(iat.unwrap_or(now_s));
+    if lifetime > cfg.max_token_age().as_secs() {
+        return Err(invalid(format!(
+            "the assertion lives {lifetime}s, longer than max_token_age ({}s)",
+            cfg.max_token_age().as_secs()
+        )));
+    }
+    let aud = aud_values(&c["aud"]);
+    if !aud.iter().any(|a| audiences.contains(a)) {
+        return Err(invalid(format!("aud {aud:?} names none of {audiences:?}")));
+    }
+    let tenant = match &cfg.tenant_claim {
+        Some(k) => claim_str(c, k)
+            .ok_or_else(|| invalid(format!("no {k} claim names the tenant")))?
+            .to_string(),
+        None => return Err(invalid("the issuer names no tenant_claim".into())),
+    };
+    // A person where the subject claim names one; a claim that is there and
+    // is no non-empty string names nobody, and is refused.
+    let claim = cfg.subject_claim();
+    let subject = match claim_at(c, claim) {
+        None => None,
+        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+        Some(_) => {
+            return Err(invalid(format!(
+                "{claim} is no non-empty string: it names no person"
+            )));
+        }
+    };
+    if subject.is_none() && cfg.require_user_token() {
+        return Err(invalid(format!(
+            "the assertion names no person by {claim}, and require_user_token is set"
+        )));
+    }
+    let act = act_chain(cfg, c)?;
+    Ok(Verified {
+        issuer: cfg.issuer.clone(),
+        scheme: String::new(),
+        user: subject.is_some(),
+        subject: subject.unwrap_or_default(),
+        client: String::new(),
+        tenant: Some(tenant),
+        scopes: Vec::new(),
+        act,
+        exp_ms: exp * 1000,
+        jti: c["jti"].as_str().map(str::to_string),
+        assertion: true,
+    })
+}
+
+/// The token's `act` chain, outermost first: recorded, bounded by
+/// `max_chain_depth`, never cut.
+fn act_chain(cfg: &InboundIssuer, c: &Value) -> Result<Vec<String>, Refused> {
+    let invalid = |why: String| Refused::Invalid {
+        issuer: cfg.issuer.clone(),
+        why,
+    };
     let mut act = Vec::new();
     let mut cur = c.get("act");
     while let Some(a) = cur {
@@ -992,24 +1192,14 @@ pub fn check(
         }
         cur = a.get("act");
     }
-    Ok(Verified {
-        issuer: cfg.issuer.clone(),
-        scheme: String::new(),
-        subject,
-        client,
-        tenant,
-        user,
-        scopes,
-        act,
-        exp_ms: exp * 1000,
-        jti: c["jti"].as_str().map(str::to_string),
-    })
+    Ok(act)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::auth::client_assertion::{ClientKey, RsaClientKey};
+    use crate::config::settings::inbound::TypRule;
 
     const ISS: &str = "https://acme.okta.com/oauth2/ausA2A";
     const AUD: &str = "https://agentd.acme.example/a2a";
@@ -1400,5 +1590,331 @@ mod tests {
         assert!(!skill_matches("workflow:tri*", "workflow:deploy"));
         assert!(skill_matches("conversation", "conversation"));
         assert!(!skill_matches("command:status", "command:admin.drain"));
+    }
+
+    // ---- invocation assertions (RFC 0058 §3) -----------------------------
+
+    const PLATFORM: &str = "forge/invocation-token";
+    const APP: &str = "ari:cloud:ecosystem::app/8db3";
+
+    /// A platform's assertion issuer, as §3's example configures it.
+    fn platform() -> InboundIssuer {
+        serde_json::from_value(json!({"issuer": PLATFORM, "profile": "assertion",
+            "jwks_uri": "https://keys.example.net/.well-known/jwks.json", "audiences": [APP],
+            "tenant_claim": "/app/installationId", "subject_claim": "/principal",
+            "require_user_token": false, "max_token_age": "5m"}))
+        .unwrap()
+    }
+
+    /// A per-request assertion: no client, no scope, the tenant and the
+    /// person in nested claims, a life of a minute.
+    fn platform_claims() -> Value {
+        json!({"iss": PLATFORM, "aud": APP, "principal": "557058:alice",
+               "app": {"installationId": "inst-1", "apiBaseUrl": "https://api.example/ex/1"},
+               "context": {"cloudId": "c-1"}, "iat": NOW - 5, "exp": NOW + 55, "jti": "f1"})
+    }
+
+    fn pgo(cfg: &InboundIssuer, jwks: &Value, token: &str) -> Result<Verified, Refused> {
+        check(cfg, &cfg.audiences(None), jwks, token, NOW)
+    }
+
+    fn rsa() -> (RsaClientKey, Value) {
+        let rsa = RsaClientKey::from_pem(include_str!("../../tests/fixtures/rsa2048-test-key.pem"))
+            .unwrap()
+            .with_kid("r1");
+        let mut jwk = rsa.public_jwk();
+        jwk["kid"] = json!("r1");
+        (rsa, json!({"keys": [jwk]}))
+    }
+
+    /// An RS256 and an ES256 assertion both pass with no client and no
+    /// scope: a person in a tenant, or with no person the tenant itself.
+    #[test]
+    fn an_assertion_names_a_person_in_a_tenant_or_the_tenant() {
+        let (r, rset) = rsa();
+        let v = pgo(
+            &platform(),
+            &rset,
+            &r.sign_jwt(json!({"typ": "JWT"}), &platform_claims())
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(v.assertion && v.user);
+        assert_eq!(
+            (v.subject.as_str(), v.tenant.as_deref(), v.client.as_str()),
+            ("557058:alice", Some("inst-1"), "")
+        );
+        assert!(v.scopes.is_empty());
+        assert_eq!(
+            v.principal_id(),
+            format!("user:assertion:{PLATFORM}#inst-1/557058:alice")
+        );
+        assert_eq!(v.typed().source, Source::Assertion);
+        assert_eq!(v.typed().client, None);
+        assert_eq!(v.jti.as_deref(), Some("f1"));
+        // ES256, no typ, no person: the tenant is the caller.
+        let k = es();
+        let mut c = platform_claims();
+        c.as_object_mut().unwrap().remove("principal");
+        let agent = pgo(&platform(), &keys(&k), &signed(&k, json!({}), &c)).unwrap();
+        assert!(!agent.user);
+        assert_eq!(agent.subject, "");
+        assert_eq!(
+            agent.principal_id(),
+            format!("agent:assertion:{PLATFORM}#inst-1")
+        );
+        // A fresh assertion for the same tenant is the same caller; another
+        // tenant is another.
+        let mut again = c.clone();
+        again["jti"] = json!("f2");
+        let same = pgo(&platform(), &keys(&k), &signed(&k, json!({}), &again)).unwrap();
+        assert_eq!(same.sid(), agent.sid());
+        assert_eq!(same.principal_id(), agent.principal_id());
+        let mut other = c.clone();
+        other["app"]["installationId"] = json!("inst-2");
+        let other = pgo(&platform(), &keys(&k), &signed(&k, json!({}), &other)).unwrap();
+        assert_ne!(other.sid(), agent.sid());
+        assert_ne!(other.principal_id(), agent.principal_id());
+    }
+
+    /// §3's rules one by one, each refusing: typ, algorithms, crit, keys
+    /// named in the header, iss, aud, exp, nbf, iat, the lifetime, the
+    /// tenant and the person.
+    #[test]
+    fn every_assertion_rule_refuses() {
+        let k = es();
+        let set = keys(&k);
+        let cfg = platform();
+        let with = |f: &dyn Fn(&mut Value)| {
+            let mut c = platform_claims();
+            f(&mut c);
+            pgo(&cfg, &set, &signed(&k, json!({}), &c))
+        };
+        assert!(with(&|_| {}).is_ok());
+        // typ: an access token is no assertion; another kind of JWT neither.
+        for typ in [
+            "at+jwt",
+            "application/at+jwt",
+            "oauth-id-jag+jwt",
+            "dpop+jwt",
+        ] {
+            let t = signed(&k, json!({"typ": typ}), &platform_claims());
+            assert!(why(pgo(&cfg, &set, &t)).contains("assertion's"), "{typ}");
+        }
+        assert!(
+            pgo(
+                &cfg,
+                &set,
+                &signed(&k, json!({"typ": "JWT"}), &platform_claims())
+            )
+            .is_ok()
+        );
+        // Configured, the list decides — at+jwt included when it is listed.
+        let mut listed = platform();
+        listed.typ = Some(TypRule::Any(vec!["at+jwt".into()]));
+        let at = signed(&k, json!({"typ": "at+jwt"}), &platform_claims());
+        assert!(pgo(&listed, &set, &at).is_ok());
+        assert!(pgo(&listed, &set, &signed(&k, json!({}), &platform_claims())).is_err());
+        let mut none = platform();
+        none.typ = Some(TypRule::None);
+        let jwt = signed(&k, json!({"typ": "JWT"}), &platform_claims());
+        assert!(why(pgo(&none, &set, &jwt)).contains("typ"));
+        // none and HMAC, before a key is looked at.
+        let body = b64::url_nopad(platform_claims().to_string().as_bytes());
+        let unsigned = format!("{}.{body}.", b64::url_nopad(br#"{"alg":"none"}"#));
+        assert!(why(pgo(&cfg, &set, &unsigned)).contains("alg none"));
+        let hs_in = format!("{}.{body}", b64::url_nopad(br#"{"alg":"HS256"}"#));
+        let mac = crate::sha::hmac_sha256(set.to_string().as_bytes(), hs_in.as_bytes());
+        let hs = format!("{hs_in}.{}", b64::url_nopad(&mac));
+        assert!(why(pgo(&cfg, &set, &hs)).contains("HMAC"));
+        // An algorithm the issuer does not list.
+        let mut rs_only = platform();
+        rs_only.algs = vec!["RS256".into()];
+        assert!(
+            why(pgo(
+                &rs_only,
+                &set,
+                &signed(&k, json!({}), &platform_claims())
+            ))
+            .contains("not among")
+        );
+        // crit.
+        let crit = signed(&k, json!({"crit": ["exp"]}), &platform_claims());
+        assert!(why(pgo(&cfg, &set, &crit)).contains("crit"));
+        // A key in the header is never read; the pinned set does not verify
+        // another key's signature.
+        let evil = es();
+        let forged = signed(
+            &evil,
+            json!({"jwk": evil.public_jwk(), "jku": "https://evil.example/keys"}),
+            &platform_claims(),
+        );
+        assert!(why(pgo(&cfg, &set, &forged)).contains("does not verify"));
+        // iss, byte for byte.
+        assert!(why(with(&|c| c["iss"] = json!("forge/invocation-token/"))).contains("iss"));
+        // aud: one of the issuer's own; a URL that is no audience of it is not.
+        assert!(why(with(&|c| c["aud"] = json!("https://agentd.example"))).contains("aud"));
+        assert!(with(&|c| c["aud"] = json!(["x", APP])).is_ok());
+        // exp is required; past the skew it has expired.
+        assert!(
+            why(with(&|c| {
+                c.as_object_mut().unwrap().remove("exp");
+            }))
+            .contains("no exp")
+        );
+        assert!(why(with(&|c| c["exp"] = json!(NOW - 61))).contains("expired"));
+        // nbf and iat, when present.
+        assert!(why(with(&|c| c["nbf"] = json!(NOW + 300))).contains("nbf"));
+        assert!(with(&|c| c["nbf"] = json!(NOW - 5)).is_ok());
+        assert!(why(with(&|c| c["iat"] = json!(NOW + 300))).contains("future"));
+        assert!(why(with(&|c| c["iat"] = json!("yesterday"))).contains("NumericDate"));
+        // The lifetime: exp − iat, or exp − now without iat, at most 5m.
+        assert!(
+            why(with(&|c| {
+                c["iat"] = json!(NOW - 10);
+                c["exp"] = json!(NOW + 300);
+            }))
+            .contains("max_token_age")
+        );
+        assert!(
+            why(with(&|c| {
+                c.as_object_mut().unwrap().remove("iat");
+                c["exp"] = json!(NOW + 600);
+            }))
+            .contains("max_token_age")
+        );
+        assert!(
+            with(&|c| {
+                c.as_object_mut().unwrap().remove("iat");
+            })
+            .is_ok(),
+            "no iat: counted from now"
+        );
+        // The tenant: required, a non-empty string.
+        assert!(
+            why(with(&|c| {
+                c["app"].as_object_mut().unwrap().remove("installationId");
+            }))
+            .contains("tenant")
+        );
+        assert!(why(with(&|c| c["app"]["installationId"] = json!(7))).contains("tenant"));
+        assert!(why(with(&|c| c["app"]["installationId"] = json!(""))).contains("tenant"));
+        // The person: a claim that is there names someone, or is refused.
+        assert!(why(with(&|c| c["principal"] = json!(""))).contains("non-empty"));
+        assert!(why(with(&|c| c["principal"] = json!({"id": "x"}))).contains("non-empty"));
+        assert!(!with(&|c| c["principal"] = Value::Null).unwrap().user);
+        // require_user_token, the default: no person is refused.
+        let mut people = platform();
+        people.require_user_token = None;
+        let mut c = platform_claims();
+        c.as_object_mut().unwrap().remove("principal");
+        assert!(why(pgo(&people, &set, &signed(&k, json!({}), &c))).contains("require_user_token"));
+        assert!(pgo(&people, &set, &signed(&k, json!({}), &platform_claims())).is_ok());
+    }
+
+    /// A claim is a top-level name or an RFC 6901 pointer, `~1` and `~0`
+    /// escaped — in every profile.
+    #[test]
+    fn claims_are_read_by_name_or_json_pointer() {
+        let c = json!({"sub": "s", "a/b": {"c~d": "x"}, "org": {"id": "acme"}, "n": null});
+        assert_eq!(claim_str(&c, "sub"), Some("s"));
+        assert_eq!(claim_str(&c, "/sub"), Some("s"));
+        assert_eq!(claim_str(&c, "/a~1b/c~0d"), Some("x"));
+        assert_eq!(claim_str(&c, "/org/id"), Some("acme"));
+        assert_eq!(claim_str(&c, "/org"), None, "an object is no string");
+        assert!(claim_at(&c, "n").is_none(), "null is absent");
+        assert!(claim_at(&c, "/missing/x").is_none());
+        // An access token's tenant by pointer.
+        let k = es();
+        let mut t = okta();
+        t.tenant_claim = Some("/org/id".into());
+        let mut claims = okta_claims();
+        claims["org"] = json!({"id": "acme"});
+        let v = go(&t, &keys(&k), &signed(&k, json!({}), &claims)).unwrap();
+        assert_eq!(v.tenant.as_deref(), Some("acme"));
+        assert!(!v.assertion);
+        assert_eq!(v.principal_id(), format!("user:oidc:{ISS}#acme/00u1alice"));
+    }
+
+    fn quiet_log() -> Logger {
+        use crate::obs::log::{Comp, Level, LogCtx};
+        Logger::new(
+            LogCtx {
+                run_id: "r".into(),
+                agent_id: "0".into(),
+                agent_path: "0".into(),
+                comp: Comp::Supervisor,
+                pid: 1,
+                trace_id: None,
+                span_id: None,
+                parent_span_id: None,
+                trace_flags: None,
+            },
+            Level::Error,
+        )
+    }
+
+    /// An assertion issuer is on the card as a bearer JWT scheme once its
+    /// pinned keys are loaded — never in the RFC 9728 metadata — and its
+    /// tokens start a webhook only for the webhook's audience, once per
+    /// `jti`.
+    #[test]
+    fn an_assertion_issuer_on_the_card_and_at_a_webhook() {
+        let settings: Settings = serde_json::from_value(json!({"a2a": {
+            "resource": AUD,
+            "inbound_tokens": [
+                {"issuer": ISS, "profile": "okta", "clients": ["0oaChat"]},
+                {"issuer": PLATFORM, "profile": "assertion", "name": "platform",
+                 "jwks_uri": "https://keys.example.net/jwks.json", "audiences": [APP],
+                 "tenant_claim": "/app/installationId", "subject_claim": "/principal",
+                 "require_user_token": false}]}}))
+        .unwrap();
+        let inbound = Inbound::build(&settings, &quiet_log()).unwrap();
+        let meta = inbound.resource_metadata("agentd");
+        assert_eq!(meta["authorization_servers"], json!([ISS]), "{meta}");
+        assert!(inbound.has_access_issuer());
+        assert!(inbound.schemes().is_empty(), "no keys yet");
+        let k = es();
+        {
+            let mut st = inbound.issuers[1].state.lock().unwrap();
+            st.jwks = Some(keys(&k));
+            st.fetched_ms = now_ms();
+        }
+        assert_eq!(
+            inbound.schemes(),
+            vec![Scheme {
+                name: "platform".into(),
+                kind: SchemeKind::Assertion
+            }]
+        );
+        // The listener's audience is the issuer's own.
+        let now = now_ms() / 1000;
+        let mut c = platform_claims();
+        c["iat"] = json!(now - 5);
+        c["exp"] = json!(now + 55);
+        let listener = signed(&k, json!({}), &c);
+        assert!(inbound.verify(&listener, For::Listener).is_ok());
+        // A webhook: its own audience, a jti, once.
+        let hook = For::Webhook {
+            audience: "https://agentd.example/hooks/install",
+            max_lifetime: Duration::from_secs(300),
+        };
+        assert!(why(inbound.verify(&listener, hook)).contains("aud"));
+        c["aud"] = json!("https://agentd.example/hooks/install");
+        let delivery = signed(&k, json!({}), &c);
+        assert!(inbound.verify(&delivery, hook).is_ok());
+        assert!(why(inbound.verify(&delivery, hook)).contains("presented before"));
+        c.as_object_mut().unwrap().remove("jti");
+        assert!(why(inbound.verify(&signed(&k, json!({}), &c), hook)).contains("jti"));
+        // Every issuer an assertion issuer: no metadata at all.
+        let only: Settings = serde_json::from_value(json!({"a2a": {"inbound_tokens": [
+            {"issuer": PLATFORM, "profile": "assertion", "jwks_uri": "https://k.example/j",
+             "audiences": [APP], "tenant_claim": "tid"}]}}))
+        .unwrap();
+        assert!(
+            !Inbound::build(&only, &quiet_log())
+                .unwrap()
+                .has_access_issuer()
+        );
     }
 }

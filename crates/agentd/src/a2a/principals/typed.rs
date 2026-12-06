@@ -21,6 +21,10 @@ use serde::{Deserialize, Serialize};
 pub enum Source {
     /// An identity provider's verified token: its issuer and subject.
     Oidc,
+    /// A platform's verified invocation assertion (RFC 0058 §3): its
+    /// issuer, its tenant, and the person its subject claim names — empty
+    /// when it names none and the tenant itself is the caller.
+    Assertion,
     /// A verified client certificate: its CA and public key.
     X509,
     /// A bearer secret a principal rule names, or an `any` rule.
@@ -44,6 +48,7 @@ impl Source {
     pub fn as_str(self) -> &'static str {
         match self {
             Source::Oidc => "oidc",
+            Source::Assertion => "assertion",
             Source::X509 => "x509",
             Source::Bearer => "bearer",
             Source::Device => "device",
@@ -141,13 +146,25 @@ impl PrincipalRef {
     /// no transport matcher produces — and a multi-tenant issuer's
     /// `user:oidc:<iss>#<tenant>/<sub>`, so two tenants' people who share a
     /// subject are two principals. The tenant is written with `%` and `/`
-    /// escaped, so the first `/` after `#` always ends it.
+    /// escaped, so the first `/` after `#` always ends it. A platform's
+    /// assertion names `user:assertion:<iss>#<tenant>/<sub>`, or with no
+    /// person the tenant itself, `agent:assertion:<iss>#<tenant>`.
     pub fn display(&self) -> String {
+        let escaped = |t: &str| t.replace('%', "%25").replace('/', "%2F");
         match (self.source, &self.tenant) {
             (Source::Oidc, Some(t)) => format!(
                 "user:oidc:{}#{}/{}",
                 self.issuer,
-                t.replace('%', "%25").replace('/', "%2F"),
+                escaped(t),
+                self.stable_id
+            ),
+            (Source::Assertion, Some(t)) if self.stable_id.is_empty() => {
+                format!("agent:assertion:{}#{}", self.issuer, escaped(t))
+            }
+            (Source::Assertion, Some(t)) => format!(
+                "user:assertion:{}#{}/{}",
+                self.issuer,
+                escaped(t),
                 self.stable_id
             ),
             _ => self.display_untenanted(),
@@ -157,6 +174,10 @@ impl PrincipalRef {
     fn display_untenanted(&self) -> String {
         match self.source {
             Source::Oidc => format!("user:oidc:{}#{}", self.issuer, self.stable_id),
+            Source::Assertion if self.stable_id.is_empty() => {
+                format!("agent:assertion:{}", self.issuer)
+            }
+            Source::Assertion => format!("user:assertion:{}#{}", self.issuer, self.stable_id),
             Source::X509 => format!("x509:{}", self.stable_id),
             Source::Bearer | Source::Device => format!("user:{}", self.stable_id),
             Source::Aauth => format!("aauth:{}", self.stable_id),
@@ -222,7 +243,34 @@ mod tests {
             tenant("globex", "00u1").display()
         );
         assert_ne!(tenant("a/b", "c").display(), tenant("a", "b/c").display());
+        // A platform's assertion: a person in a tenant, or the tenant.
+        let assertion = |t: &str, sub: &str| PrincipalRef {
+            source: Source::Assertion,
+            issuer: "forge/invocation-token".into(),
+            tenant: Some(t.into()),
+            stable_id: sub.into(),
+            client: None,
+        };
+        assert_eq!(Source::Assertion.as_str(), "assertion");
+        assert_eq!(
+            assertion("inst/1", "u1").display(),
+            "user:assertion:forge/invocation-token#inst%2F1/u1"
+        );
+        assert_eq!(
+            assertion("inst-1", "").display(),
+            "agent:assertion:forge/invocation-token#inst-1"
+        );
+        assert_ne!(
+            assertion("a", "u").grant_id(idp),
+            PrincipalRef {
+                source: Source::Oidc,
+                ..assertion("a", "u")
+            }
+            .grant_id(idp),
+            "an assertion's person is not an IdP's"
+        );
         assert!(PrincipalRef::operator().is_bare_operator());
+
         assert!(!PrincipalRef::local(Source::Operator, "alice").is_bare_operator());
         assert_eq!(
             PrincipalRef::local(Source::Operator, "alice").display(),

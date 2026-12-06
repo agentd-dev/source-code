@@ -3,6 +3,7 @@
     "category": "orchestration",
     "fields": [
       "command",
+      "match",
       "roles",
       "inputs",
       "schema",

@@ -394,8 +394,20 @@ impl Runtime {
         {
             return self.a2a_command(principal, c, message);
         }
-        // A command DataPart carries no text, and that is not an empty message.
-        if text.trim().is_empty() && !declared {
+        // A plain message that starts no task's continuation is offered to
+        // the `a2a` starts' `match` conditions (RFC 0058 §6) — a command
+        // never is, and a continuation is routed as before. A match the
+        // caller may not run is refused here, never made a turn instead.
+        let routed = match (command, named) {
+            (None, None) => match self.route_plain(principal, message, role_name(principal.role)) {
+                Ok(routed) => routed,
+                Err(refused) => return refused,
+            },
+            _ => None,
+        };
+        // A command DataPart carries no text, and that is not an empty
+        // message; nor is a DataPart a `match` took.
+        if text.trim().is_empty() && !declared && routed.is_none() {
             return err_obj(
                 ::mcp::rpc::INVALID_PARAMS,
                 "message has no text or command part",
@@ -632,19 +644,28 @@ impl Runtime {
         // `context_id` is the conversation's key; `wire_id` what the caller
         // called it, which is what a waiting step was written against.
         let wire_id = self.conversation_wire(&principal.id, &ctx_id);
-        let payload = json!({"context_id": ctx_id, "wire_id": wire_id, "text": text, "parts": message["parts"],
+        let mut payload = json!({"context_id": ctx_id, "wire_id": wire_id, "text": text, "parts": message["parts"],
         "task": task_id, "message_id": message_id,
         "role": role_name(principal.role)});
-        // A declared command an inbound token's caller sends, for a workflow
-        // that acts with a grant they do not hold yet: its run waits on their
-        // sign-in, in `AUTH_REQUIRED` (RFC 0044 §5.4 Door 2).
+        // The node the message was routed to, written ahead with it: the
+        // reactor fires that node, live or replayed.
+        if let Some(r) = &routed {
+            payload["routed"] = r.record();
+        }
+        // A declared command — or a routed message — an inbound token's
+        // caller sends, for a workflow that acts with a grant they do not
+        // hold yet: its run waits on their sign-in, in `AUTH_REQUIRED`
+        // (RFC 0044 §5.4 Door 2).
         #[cfg(feature = "xaa")]
-        if declared
-            && let Some(op) = command.map(|c| c.op.clone())
-            && let Some(idp) = self
-                .workflows_declaring(&op)
-                .iter()
-                .find_map(|w| self.admission_needs(principal, w))
+        let starting = match (&routed, command) {
+            (Some(r), _) => vec![r.workflow.clone()],
+            (None, Some(c)) if declared => self.workflows_declaring(&c.op),
+            _ => Vec::new(),
+        };
+        #[cfg(feature = "xaa")]
+        if let Some(idp) = starting
+            .iter()
+            .find_map(|w| self.admission_needs(principal, w))
         {
             let held = crate::runtime::admission::HeldStart {
                 kind: kinds::A2A_MESSAGE,

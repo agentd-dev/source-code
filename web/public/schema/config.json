@@ -1945,6 +1945,7 @@
       "a2a": {
         "fields": [
           "command",
+          "match",
           "roles",
           "inputs",
           "schema",

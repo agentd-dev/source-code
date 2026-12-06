@@ -289,6 +289,7 @@ impl Runtime {
                         continue;
                     }
                     staged.defined.insert(w.name.clone(), source);
+                    w.declared = Some(staged.defs.len());
                     staged.defs.push(w);
                 }
                 Err(e) => errs.extend(e),

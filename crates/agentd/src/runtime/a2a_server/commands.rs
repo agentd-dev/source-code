@@ -706,8 +706,8 @@ impl Runtime {
 }
 
 /// The `a2a` start node a message fires: the first, in workflow order, whose
-/// `command` is the message's `op` — or that names none, and so takes any
-/// message — and whose `roles` admit a caller of `role`. The reactor fires
+/// `command` is the message's `op` — or that names none (nor a `match`), and
+/// so takes any message — and whose `roles` admit a caller of `role`. The reactor fires
 /// it and [`declared_schema`] holds the payload to its contract: one
 /// selection, so the schema checked is the schema of the node that runs.
 pub(crate) fn a2a_start_node<'a>(
@@ -720,6 +720,10 @@ pub(crate) fn a2a_start_node<'a>(
             .into_iter()
             .find(|s| {
                 s.kind == "a2a"
+                    // A `match` node takes the plain messages its condition
+                    // holds for, chosen at the listener (`routed`), and
+                    // never a command.
+                    && !s.spec.contains_key("match")
                     && s.spec
                         .get("command")
                         .and_then(Value::as_str)

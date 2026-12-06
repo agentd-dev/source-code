@@ -102,6 +102,42 @@ fn check_into(spec: &Map<String, Value>, at: &str, errs: &mut Vec<String>) {
     }
 }
 
+/// `match` on an `a2a` start (RFC 0058 §6): a CEL condition over a plain
+/// message, which starts the workflow when it holds.
+///
+/// It compiles here, so a bad expression — or any expression on a build
+/// without the `cel` feature, as every CEL field — is a load-time refusal.
+/// A command picks its node by `command` and never reaches `match`, so both
+/// on one node would be a node nothing fires: refused. `schema` types a
+/// command's payload, which a plain message carries none of; its shape is
+/// the condition's to check.
+fn check_a2a_match(spec: &Map<String, Value>, at: &str, errs: &mut Vec<String>) {
+    let Some(m) = spec.get("match") else {
+        return;
+    };
+    let Some(expr) = m.as_str() else {
+        errs.push(format!(
+            "{at}: match is a CEL condition (a string) over message, text, data, metadata and caller"
+        ));
+        return;
+    };
+    if let Err(e) = crate::cel::compile_check(expr.trim().trim_start_matches("CEL:").trim()) {
+        errs.push(format!("{at}: match: {e}"));
+    }
+    if spec.contains_key("command") {
+        errs.push(format!(
+            "{at}: `match` and `command` exclude each other — a command picks its node by \
+             `command` and never reaches `match`, which takes plain messages"
+        ));
+    }
+    if spec.contains_key("schema") {
+        errs.push(format!(
+            "{at}: `schema` types a command's payload, and a `match` node takes plain \
+             messages, which carry none — check the message's shape in the condition"
+        ));
+    }
+}
+
 /// Validate `detach` and `input` on an `mcp.tool` or `tool` step (RFC
 /// 0054): what the step does when its call becomes an MCP task.
 ///
@@ -266,7 +302,7 @@ pub const KINDS: &[KindInfo] = &[
     k(
         "a2a",
         true,
-        &["command", "roles", "inputs", "schema", "into"],
+        &["command", "match", "roles", "inputs", "schema", "into"],
         &[],
         true,
         false,
@@ -1292,6 +1328,13 @@ pub struct Workflow {
     /// `workflow.update` or the store. Set only at load.
     #[serde(skip)]
     pub configured: bool,
+    /// Where the configuration declared this definition among its others,
+    /// from 0. Set, like `configured`, only at load; `None` for one created
+    /// at runtime. A plain A2A message is offered to the `a2a` starts'
+    /// `match` conditions in this order (RFC 0058 §6) — the definitions are
+    /// kept by name, which would otherwise decide it by spelling.
+    #[serde(skip)]
+    pub declared: Option<usize>,
     /// The person this workflow's `schedule`, `loop` and `once` firings act
     /// for with nobody there (RFC 0044 M4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1976,6 +2019,7 @@ pub fn parse_workflow(doc: &Value) -> Result<Workflow, Vec<String>> {
         gate_channels: BTreeMap::new(),
         document: false,
         configured: false,
+        declared: None,
     };
     validate_graph(&wf, &mut errs);
     check_step_paths(&wf, &mut errs);
@@ -2635,6 +2679,7 @@ fn parse_step(
         // The A2A start takes the same `into:` binding as `webhook`.
         "a2a" => {
             check_into(&spec, &at, errs);
+            check_a2a_match(&spec, &at, errs);
             // …and may not claim a name the built-in command surface owns —
             // the `_instance.` family and the reserved names included. A
             // declared command takes the inbox path, which does not run the
@@ -3751,6 +3796,9 @@ pub const RAW_FIELDS: &[(&str, &str)] = &[
     // against each candidate event, so rendering it at dispatch would resolve
     // `event` before any event exists.
     ("wait", "match"),
+    // Evaluated against each plain message the listener is sent (RFC 0058
+    // §6), never rendered against a run.
+    ("a2a", "match"),
     ("think", "check"),
     ("switch", "cases"),
     ("await", "condition"),
@@ -4160,6 +4208,55 @@ mod tests {
             }))
             .is_empty()
         );
+    }
+
+    /// `match` on an `a2a` start (RFC 0058 §6) is a CEL condition, compiled
+    /// at load: a bad one, one that is no string, one beside `command` (a
+    /// command never reaches `match`) or beside `schema` (a plain message
+    /// carries no command payload to type) is refused there. Without the
+    /// `cel` feature every `match` is refused, naming the feature, as every
+    /// CEL field is.
+    #[test]
+    fn an_a2a_match_is_a_cel_condition_checked_at_load() {
+        let with_start = |start: Value| {
+            wf(json!({"name": "w", "steps": {
+                "s": start,
+                "f": {"kind": "finish", "depends_on": ["s"], "status": "completed"}}}))
+        };
+        let refused = |start: Value, needle: &str| {
+            let e = with_start(start.clone()).unwrap_err();
+            assert!(
+                e.iter().any(|m| m.contains(needle)),
+                "{start}: want {needle:?} in {e:?}"
+            );
+        };
+        let good = json!({"kind": "a2a", "match": "data.invocationType == \"ISSUE_ASSIGNMENT\"",
+                          "roles": ["agent"], "inputs": {"issue": "{{ payload.data.issue }}"}});
+        #[cfg(feature = "cel")]
+        {
+            let w = with_start(good.clone()).unwrap_or_else(|e| panic!("{e:?}"));
+            assert!(w.steps["s"].spec.contains_key("match"));
+            assert!(
+                with_start(json!({"kind": "a2a", "match": "CEL: text.contains(\"go\")"})).is_ok()
+            );
+            refused(json!({"kind": "a2a", "match": "data.(("}), "match:");
+        }
+        #[cfg(not(feature = "cel"))]
+        refused(good, crate::cel::FEATURE_MSG);
+        refused(
+            json!({"kind": "a2a", "match": true}),
+            "match is a CEL condition",
+        );
+        refused(
+            json!({"kind": "a2a", "match": "true", "command": "x.go"}),
+            "`match` and `command` exclude each other",
+        );
+        refused(
+            json!({"kind": "a2a", "match": "true", "schema": {"type": "object"}}),
+            "`schema` types a command's payload",
+        );
+        // The condition is held raw, never rendered as a template.
+        assert!(is_raw_field("a2a", "match"));
     }
 
     /// `workflow.run` starts a workflow at its default start, so that start's

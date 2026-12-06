@@ -42,12 +42,16 @@ mod feed;
 mod introspection;
 mod listener;
 mod redact;
+/// Routed messages (RFC 0058 §6): a plain message an `a2a` start's `match`
+/// takes.
+mod routed;
 mod send;
 mod tasks;
 
 pub(crate) use commands::a2a_start_node;
 pub use feed::{FeedVis, SharedFeed};
 pub(crate) use listener::{A2aServing, spawn_a2a_listener};
+pub(crate) use routed::{routed_node, routed_payload};
 pub(crate) use send::command_data;
 pub use send::command_op;
 

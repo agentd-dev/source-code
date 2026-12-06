@@ -1865,11 +1865,41 @@ impl Runtime {
             )
         });
         let role = ev.payload["role"].as_str().unwrap_or("");
-        let fired =
-            crate::runtime::a2a_server::a2a_start_node(&self.workflows, op.as_deref(), role)
-                .map(|(w, s)| (w.name.clone(), s.id.clone(), s.spec.clone()));
+        // A plain message the listener routed to a `match` node (RFC 0058
+        // §6) fires that node and no other. One whose node has gone since —
+        // a reload between the send and the firing — fails its task: the
+        // caller was promised that workflow, not a turn.
+        let routed = ev.payload.get("routed").filter(|r| r.is_object());
+        let fired = match routed {
+            Some(route) => match crate::runtime::a2a_server::routed_node(&self.workflows, route) {
+                Some((w, s)) => Some((w.name.clone(), s.id.clone(), s.spec.clone())),
+                None => {
+                    self.log.in_trace(ev.trace.as_ref()).warn(
+                        "start.a2a.route_gone",
+                        json!({"inbox_event": ev.id, "workflow": route["workflow"],
+                               "node": route["node"]}),
+                    );
+                    self.a2a_task_for_event(
+                        Some(&ev.id),
+                        crate::a2a::tasks::State::Failed,
+                        Some(format!(
+                            "workflow {} no longer takes this message",
+                            route["workflow"]
+                        )),
+                        None,
+                    );
+                    return true;
+                }
+            },
+            None => {
+                crate::runtime::a2a_server::a2a_start_node(&self.workflows, op.as_deref(), role)
+                    .map(|(w, s)| (w.name.clone(), s.id.clone(), s.spec.clone()))
+            }
+        };
         if let Some((workflow, node, spec)) = fired {
-            let payload = json!({
+            let payload = match routed {
+                Some(route) => crate::runtime::a2a_server::routed_payload(&ev.payload, route, ctx),
+                None => json!({
                 "conversation": ctx,
                 "principal": ev.principal,
                 "role": role,
@@ -1887,7 +1917,8 @@ impl Runtime {
                 // on every hop, and the cap would never bite — the run this
                 // fires can `message` again, and that is the same loop.
                 "msg_depth": ev.payload.get("msg_depth").cloned().unwrap_or(json!(0)),
-            });
+                }),
+            };
             // `into: {stream, subject}` — APPEND the message instead of
             // firing a run (RFC 0035 §5), so a fleet peer can feed a stream
             // over mTLS (or the co-located unix-socket lane) and get the same
@@ -1962,7 +1993,7 @@ impl Runtime {
             flog.info(
                 "start.a2a.fired",
                 json!({"workflow": workflow, "node": node, "conversation": ctx,
-                       "command": op, "role": role}),
+                       "command": op, "role": role, "matched": routed.is_some()}),
             );
             // The run is the message's unit of work, and continues its trace;
             // it carries what the message did.

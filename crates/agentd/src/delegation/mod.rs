@@ -146,6 +146,9 @@ pub enum Code {
     /// The `act_for` workflow is not the definition the person consented
     /// to run for them: its firings act again once they sign in again.
     UnattendedSuspended,
+    /// A forwarded credential's `to` does not match the URL it would go to
+    /// (RFC 0058 §5): nothing was sent.
+    ForwardNotPermitted,
 }
 
 impl Code {
@@ -155,6 +158,7 @@ impl Code {
             Code::CibaRequired => "ciba_required",
             Code::CibaDenied => "ciba_denied",
             Code::UnattendedSuspended => "unattended_suspended",
+            Code::ForwardNotPermitted => "forward_not_permitted",
             Code::Revoked => "revoked",
             Code::PolicyDenied => "policy_denied",
             Code::Config => "config",
@@ -675,6 +679,21 @@ pub trait SessionBook: Send + Sync {
     fn inbound_token(&self, _sid: &str) -> Option<(String, u64)> {
         None
     }
+    /// The credential `name` the caller of issuer `issuer` forwarded, for
+    /// work by `principal` acting through `sid` (RFC 0058 §5): its value
+    /// and expiry, ms, or the refusal's code and message.
+    fn spend_forwarded(
+        &self,
+        _principal: Option<&str>,
+        _sid: Option<&str>,
+        _issuer: &str,
+        _name: &str,
+    ) -> Result<(String, u64), (Code, String)> {
+        Err((
+            Code::NoDelegation,
+            "no A2A listener holds a caller's forwarded credential".into(),
+        ))
+    }
     /// Record the IdP identity session `sid` proved; `false` when it is
     /// gone.
     fn set_proof(&self, sid: &str, proof: IdpProof) -> bool;
@@ -715,6 +734,23 @@ impl SessionBook for crate::a2a::oauth::Sessions {
     fn inbound_token(&self, sid: &str) -> Option<(String, u64)> {
         self.inbound(sid)
             .and_then(|s| Some((s.token?, s.expires_ms)))
+    }
+    fn spend_forwarded(
+        &self,
+        principal: Option<&str>,
+        sid: Option<&str>,
+        issuer: &str,
+        name: &str,
+    ) -> Result<(String, u64), (Code, String)> {
+        crate::a2a::oauth::Sessions::spend_forwarded(self, principal, sid, issuer, name)
+            .map(|f| (f.value, f.expires_ms))
+            .map_err(|e| {
+                let code = match e.code {
+                    crate::a2a::oauth::SUBJECT_EXPIRED => Code::SubjectExpired,
+                    _ => Code::NoDelegation,
+                };
+                (code, e.message)
+            })
     }
     fn set_proof(&self, sid: &str, proof: IdpProof) -> bool {
         crate::a2a::oauth::Sessions::set_proof(self, sid, proof)
@@ -833,6 +869,25 @@ pub enum ServerKind {
     /// An RFC 8693 on-behalf-of exchange at the server's own authorization
     /// server, which is the person's IdP (`grant: token_exchange`, M1b).
     Exchange(cfg::ExchangeSubject),
+    /// The credential the work's verified caller forwarded (`auth: {kind:
+    /// forwarded}`, RFC 0058 §5): no IdP, template, grant or client — its
+    /// "mint" reads the caller's inbound session ([`Server::forward`]).
+    Forwarded,
+}
+
+/// What a forwarding server sends (RFC 0058 §5): whose credential, and how.
+#[derive(Debug, Clone)]
+pub struct ForwardPin {
+    /// The issuer's name, as `auth.from` says it.
+    pub from: String,
+    /// The issuer's `iss`: the inbound sessions it is held in.
+    pub issuer: String,
+    pub credential: String,
+    /// Where the value goes, and what precedes it.
+    pub header: String,
+    pub prefix: String,
+    /// The credential's `to`: the endpoint is held to it at every call.
+    pub to: Vec<String>,
 }
 
 /// A delegated server.
@@ -867,11 +922,65 @@ pub struct Server {
     pub dpop: cfg::DpopMode,
     /// What a workflow step's call does when the grant it needs is gone.
     pub on_revoked: cfg::OnRevoked,
+    /// A forwarding server's credential ([`ServerKind::Forwarded`]).
+    pub forward: Option<ForwardPin>,
     headers: Vec<(String, String)>,
     timeout: Duration,
 }
 
 impl Server {
+    /// Forwarding server `m`, sending the credential `settings` names.
+    fn forwarded(
+        m: &crate::config::settings::McpServer,
+        settings: &Settings,
+        timeout: Duration,
+    ) -> Option<Server> {
+        let a = m.auth.as_ref()?;
+        let from = a.from.clone()?;
+        let credential = a.credential.clone()?;
+        let issuer = crate::config::settings::inbound::issuer_named(settings, &from)?;
+        let to = issuer.forward.get(&credential)?.to.clone();
+        Some(Server {
+            name: m.name.clone(),
+            kind: ServerKind::Forwarded,
+            endpoint: m.endpoint.clone(),
+            idp: String::new(),
+            audience: String::new(),
+            resource: crate::config::settings::canonical_resource(&m.endpoint)?,
+            client_id: String::new(),
+            client_auth: oauth2::ClientAuth::Post,
+            client_secret: None,
+            token_url: None,
+            scopes: Vec::new(),
+            tool_scopes: BTreeMap::new(),
+            scope_mode: ScopeMode::default(),
+            tools_from: ToolsFrom::File,
+            tools_file: a.tools_file.clone(),
+            assume: false,
+            reuse: IdJagReuse::default(),
+            allow_unbound: false,
+            attribution: Attribution::None,
+            max_at_age: None,
+            trusted_output: a.trusted_output == Some(true),
+            dpop: cfg::DpopMode::Off,
+            on_revoked: cfg::OnRevoked::default(),
+            forward: Some(ForwardPin {
+                from,
+                issuer: issuer.issuer.clone(),
+                credential,
+                header: a.header.clone().unwrap_or_else(|| "Authorization".into()),
+                prefix: a.prefix.clone().unwrap_or_else(|| "Bearer ".into()),
+                to,
+            }),
+            headers: m
+                .headers
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            timeout: m.timeout.map_or(timeout, |d| d.0),
+        })
+    }
+
     fn of(
         m: &crate::config::settings::McpServer,
         timeout: Duration,
@@ -894,7 +1003,7 @@ impl Server {
             // authorization server is the IdP.
             client_id: match kind {
                 ServerKind::IdJag => a.client_id.clone()?,
-                ServerKind::Exchange(_) => String::new(),
+                ServerKind::Exchange(_) | ServerKind::Forwarded => String::new(),
             },
             client_auth: client_auth_of(a.client_auth.as_ref(), signer).ok()?,
             client_secret: a.client_secret.as_ref().map(|s| s.0.clone()),
@@ -912,6 +1021,7 @@ impl Server {
             trusted_output: a.trusted_output == Some(true),
             dpop: a.dpop.unwrap_or_default(),
             on_revoked: a.on_revoked.unwrap_or_default(),
+            forward: None,
             headers: m
                 .headers
                 .iter()
@@ -1002,6 +1112,9 @@ struct Signer {
     refused: Refused401,
     asked_wait: AskedWait,
     dpop: Option<SignerDpop>,
+    /// A forwarding server's header and prefix (RFC 0058 §5): the value is
+    /// sent there rather than as `Authorization: Bearer`.
+    present: Option<(String, String)>,
 }
 
 /// What a signer proves a DPoP-bound token with: the key, the nonces the
@@ -1026,6 +1139,9 @@ impl ::mcp::http::RequestSigner for Signer {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
             .ok_or("no delegated token is held for this request")?;
+        if let Some((header, prefix)) = &self.present {
+            return Ok(vec![(header.clone(), format!("{prefix}{}", held.at))]);
+        }
         match (&self.dpop, held.dpop) {
             (Some(d), true) => {
                 let url = format!("{}://{authority}{path}", d.scheme);
@@ -1440,12 +1556,28 @@ impl Delegation {
         log: &Logger,
     ) -> Result<Option<Arc<Delegation>>, String> {
         let delegated: Vec<_> = cfg::delegated_servers(settings).collect();
-        if delegated.is_empty() && settings.identity.providers.is_empty() {
+        let forwarding: Vec<_> = settings
+            .mcp
+            .servers
+            .iter()
+            .filter(|m| cfg::is_forwarded(m))
+            .collect();
+        if delegated.is_empty() && forwarding.is_empty() && settings.identity.providers.is_empty() {
             return Ok(None);
         }
+        // A forwarding server holds no grant: with nothing else here, no
+        // seal key is asked for, and the vault is sealed under a key made
+        // for this process alone, which nothing is ever stored under.
+        let forwarding_only = delegated.is_empty() && settings.identity.providers.is_empty();
         let dl = &settings.identity.delegation;
         let signer = dl.external().map(|s| s.signer());
         let custody = match (&signer, dl.external()) {
+            _ if forwarding_only => {
+                let mut key = [0u8; 32];
+                ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut key)
+                    .map_err(|_| "no randomness for the forwarding servers' vault".to_string())?;
+                vault::Custody::local(key, None)?
+            }
             (Some(signer), Some(sg)) => {
                 probe_signer(signer, settings, log)?;
                 vault::Custody::External {
@@ -1500,6 +1632,9 @@ impl Delegation {
                 .filter_map(|m| {
                     Server::of(m, timeout, signer.as_ref()).map(|s| (m.name.clone(), s))
                 })
+                .chain(forwarding.iter().filter_map(|m| {
+                    Server::forwarded(m, settings, timeout).map(|s| (m.name.clone(), s))
+                }))
                 .collect(),
             templates: RwLock::new(dl.templates.clone()),
             pins: RwLock::new(dl.device_pins.clone()),
@@ -1548,7 +1683,9 @@ impl Delegation {
             nonces: Arc::default(),
             bound_servers: Mutex::new(BTreeSet::new()),
         };
-        d.load_grants();
+        if !forwarding_only {
+            d.load_grants();
+        }
         Ok(Some(Arc::new(d)))
     }
 
@@ -1866,13 +2003,114 @@ impl Delegation {
     /// narrows them now: a template narrowed takes effect at the next call,
     /// and widening one takes a new enrolment.
     pub fn admit(&self, acting: Acting<'_>, server: &str) -> Result<Admitted, DelegationError> {
-        if !self.servers.contains_key(server) {
+        let Some(s) = self.servers.get(server) else {
             return Err(refuse(
                 Code::Config,
                 format!("{server} is not a delegated server"),
             ));
+        };
+        if s.kind == ServerKind::Forwarded {
+            return self.admit_forwarded(acting, s).map(|(a, _)| a);
         }
         self.admit_who(self.who(acting)?, server)
+    }
+
+    /// The admission of a forwarding server's call (RFC 0058 §5): the work
+    /// acts through an inbound session of the server's issuer — its own
+    /// caller's — and that caller's credential is held and good. No grant,
+    /// template or IdP is read: what is handed back names the caller, under
+    /// a template of the server alone that lets no subagent act with it,
+    /// and the credential's value.
+    fn admit_forwarded(
+        &self,
+        acting: Acting<'_>,
+        s: &Server,
+    ) -> Result<(Admitted, String), DelegationError> {
+        let pin = s
+            .forward
+            .as_ref()
+            .ok_or_else(|| refuse(Code::Config, format!("{} forwards nothing", s.name)))?;
+        let nobody = || {
+            refuse(
+                Code::NoDelegation,
+                format!(
+                    "{} sends the credential a caller of {:?} forwarded, and this work ({}) was not started by one",
+                    s.name,
+                    pin.from,
+                    acting.principal.unwrap_or("nobody")
+                ),
+            )
+        };
+        let Some(book) = self.book() else {
+            return Err(nobody());
+        };
+        let (value, expires_ms) = book
+            .spend_forwarded(
+                acting.principal,
+                acting.session,
+                &pin.issuer,
+                &pin.credential,
+            )
+            .map_err(|(code, why)| refuse(code, format!("{}: {why}", s.name)))?;
+        let sid = acting.session.ok_or_else(nobody)?;
+        let info = book.session(sid).ok_or_else(nobody)?;
+        let ib = info.inbound.ok_or_else(nobody)?;
+        let who = Who {
+            id: info.principal,
+            typed: info.typed,
+            role: info.role,
+            labels: ib.labels,
+            kind: WhoKind::Inbound {
+                issuer: ib.issuer,
+                client: ib.client,
+                expired: ib.expired,
+            },
+            session: Some(sid.to_string()),
+            proof: None,
+            firing: None,
+        };
+        let template = cfg::Template {
+            name: format!("forwarded:{}", pin.from),
+            principals: Default::default(),
+            idp: String::new(),
+            servers: BTreeMap::from([(s.name.clone(), Default::default())]),
+            ttl: None,
+            budget: Default::default(),
+            subagents: cfg::SubagentsMode::None,
+            approvers: vec![cfg::Approver::Principal],
+            agent_mode_servers: Vec::new(),
+            clients: Vec::new(),
+            unattended: cfg::Unattended::Never,
+            unattended_tools: Vec::new(),
+            allow_against_idp_guidance: false,
+        };
+        let grant = Grant {
+            grant_id: format!("forwarded:{sid}:{}", pin.credential),
+            principal: who.typed.clone(),
+            fingerprint: format!("forwarded:{}#{}", pin.issuer, who.id),
+            idp: String::new(),
+            idp_iss: pin.issuer.clone(),
+            sub: who.typed.stable_id.clone(),
+            email_hash: None,
+            template: template.name.clone(),
+            ceilings: BTreeMap::from([(s.name.clone(), Vec::new())]),
+            created_ms: now_ms(),
+            expires_ms,
+            epoch: 0,
+            rt_version: 0,
+            quota: Default::default(),
+            bound_by: None,
+            unattended: BTreeMap::new(),
+            ciba: None,
+        };
+        Ok((
+            Admitted {
+                grant,
+                who,
+                template,
+            },
+            value,
+        ))
     }
 
     /// [`Self::admit`] for `who` as they stand.
@@ -2276,6 +2514,9 @@ impl Delegation {
         // The authorization server it names: the pinned audience of an
         // ID-JAG's redemption, the provider itself of an exchange.
         let (asrv, what) = match s.kind {
+            // Nothing is minted for a forwarding server, and its call never
+            // asks this.
+            ServerKind::Forwarded => return Ok(()),
             ServerKind::IdJag => (s.audience.clone(), "the pinned audience"),
             ServerKind::Exchange(_) => (
                 self.providers
@@ -3685,6 +3926,13 @@ impl Delegation {
     }
 
     fn call_inner(&self, c: &Call<'_>) -> Result<::mcp::wire::CallToolResult, DelegationError> {
+        if self
+            .servers
+            .get(c.server)
+            .is_some_and(|s| s.kind == ServerKind::Forwarded)
+        {
+            return self.call_forwarded(c);
+        }
         let Admitted { grant, who, .. } = self.admit(c.acting, c.server)?;
         // The firing the call acts for is the one it was admitted as, to the
         // end: never looked up again by its session id, which a firing that
@@ -3840,6 +4088,104 @@ impl Delegation {
         ))
     }
 
+    /// A forwarding server's call (RFC 0058 §5): admitted for the work's
+    /// own caller, its endpoint held to the credential's `to` before a byte
+    /// is sent, made on a connection of that caller's alone that presents
+    /// the value they forwarded — read again at every call, so a later
+    /// request's value is the one sent — and its answer scrubbed of it. A
+    /// refusal of the value is the caller's to mend: nothing is retried.
+    fn call_forwarded(&self, c: &Call<'_>) -> Result<::mcp::wire::CallToolResult, DelegationError> {
+        let s = self
+            .servers
+            .get(c.server)
+            .ok_or_else(|| refuse(Code::Config, "no such server"))?;
+        let pin = s
+            .forward
+            .as_ref()
+            .ok_or_else(|| refuse(Code::Config, format!("{} forwards nothing", s.name)))?;
+        if !crate::config::settings::inbound::forward_allows(&pin.to, &s.endpoint) {
+            return Err(refuse(
+                Code::ForwardNotPermitted,
+                format!(
+                    "{} is outside {}'s forward.{}.to {:?}: nothing was sent",
+                    s.endpoint, pin.from, pin.credential, pin.to
+                ),
+            ));
+        }
+        let (Admitted { grant, .. }, value) = self.admit_forwarded(c.acting, s)?;
+        let scrubbed = |e: DelegationError| {
+            let mut v = Value::String(e.message);
+            scrub(&mut v, std::slice::from_ref(&value));
+            DelegationError {
+                code: e.code,
+                message: v.as_str().unwrap_or_default().to_string(),
+            }
+        };
+        let (_, entry) = self.entry(c.server, &grant.grant_id, &[], None);
+        *entry.token.lock().unwrap_or_else(|e| e.into_inner()) = Some(Held {
+            at: value.clone(),
+            until_ms: grant.expires_ms,
+            fresh: false,
+            sub: None,
+            dpop: false,
+        });
+        *entry.refused.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let refused_value = |entry: &Entry| {
+            entry
+                .refused
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+                .map(|(status, _)| {
+                    refuse(
+                        Code::DelegationRejectedByResource,
+                        format!(
+                            "{} refused the credential the caller forwarded (HTTP {status}): the caller sends a fresh one",
+                            c.server
+                        ),
+                    )
+                })
+        };
+        let client = match self.client(s, &entry, &grant) {
+            Ok(client) => client,
+            Err(e) => {
+                self.reset_client(&entry);
+                return Err(scrubbed(refused_value(&entry).unwrap_or(e)));
+            }
+        };
+        let mut meta = c.meta.clone();
+        if let Some(o) = meta.as_object_mut() {
+            o.remove("agent/acting_for");
+            o.remove("agent/labels");
+            o.remove("agent/grant");
+        }
+        let res = client.call_tool_reaching(c.tool, Some(c.args.clone()), meta);
+        match res {
+            Ok(mut r) => {
+                let mut v = serde_json::to_value(&r).unwrap_or(Value::Null);
+                scrub(&mut v, std::slice::from_ref(&value));
+                if let Ok(back) = serde_json::from_value(v) {
+                    r = back;
+                }
+                self.audit(
+                    "delegation.used",
+                    if r.is_error() { "error" } else { "ok" },
+                    Some(&grant.principal.display()),
+                    json!({"forwarded": pin.credential, "issuer": pin.from, "server": c.server,
+                           "tool": c.tool, "run": c.run, "step": c.step}),
+                );
+                Ok(r)
+            }
+            Err(f) => {
+                let e = refused_value(&entry).unwrap_or_else(|| {
+                    refuse(Code::ResourceFault, format!("{}: {}", c.server, f.error))
+                });
+                self.reset_client(&entry);
+                Err(scrubbed(e))
+            }
+        }
+    }
+
     /// The principal id the listener names the holder of a grant for
     /// `typed` by: a pinned person's rule id, else the typed principal's
     /// display string.
@@ -3890,6 +4236,10 @@ impl Delegation {
             refused: Arc::clone(&entry.refused),
             asked_wait: Arc::clone(&entry.asked_wait),
             dpop,
+            present: s
+                .forward
+                .as_ref()
+                .map(|f| (f.header.clone(), f.prefix.clone())),
         });
         let mut client = ::mcp::client::McpClient::connect_signed(
             &s.name,
@@ -5263,6 +5613,7 @@ mod tests {
             trusted_output: false,
             dpop: cfg::DpopMode::Auto,
             on_revoked: cfg::OnRevoked::Fail,
+            forward: None,
             headers: Vec::new(),
             timeout: Duration::from_secs(5),
         }

@@ -1315,8 +1315,16 @@ fn company_entries_moved(old: &cfg::Settings, new: &cfg::Settings) -> Vec<String
 /// The delegated servers (`grant: id_jag`) a reload adds, removes or
 /// changes, named as restart-only paths.
 fn delegated_servers_moved(old: &cfg::Settings, new: &cfg::Settings) -> Vec<String> {
+    // A forwarding server is the delegation supervisor's too, built once.
+    let supervised =
+        |m: &cfg::McpServer| cfg::delegation::is_delegated(m) || cfg::delegation::is_forwarded(m);
     let delegated = |s: &cfg::Settings| -> Vec<cfg::McpServer> {
-        cfg::delegation::delegated_servers(s).cloned().collect()
+        s.mcp
+            .servers
+            .iter()
+            .filter(|m| supervised(m))
+            .cloned()
+            .collect()
     };
     let (a, b) = (delegated(old), delegated(new));
     let mut moved: Vec<String> = a
@@ -1332,7 +1340,7 @@ fn delegated_servers_moved(old: &cfg::Settings, new: &cfg::Settings) -> Vec<Stri
                 new.mcp
                     .servers
                     .iter()
-                    .any(|n| n.name == m.name && !cfg::delegation::is_delegated(n))
+                    .any(|n| n.name == m.name && !supervised(n))
             })
             .map(|m| format!("mcp.servers.{} (no longer delegated)", m.name)),
     );

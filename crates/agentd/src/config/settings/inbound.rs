@@ -1189,6 +1189,7 @@ mod tests {
     }
 
     /// The load's errors for `a2a` and the rest of `extra`.
+    #[cfg(all(feature = "a2a", feature = "oauth"))]
     fn errors(a2a: serde_json::Value) -> Vec<String> {
         let doc = serde_json::json!({
             "agent": {"name": "t", "instruction": "Help."},
@@ -1207,6 +1208,7 @@ mod tests {
         super::super::validate(&loaded).errors
     }
 
+    #[cfg(all(feature = "a2a", feature = "oauth"))]
     fn platform() -> serde_json::Value {
         serde_json::json!({"issuer": "forge/invocation-token", "profile": "assertion",
             "jwks_uri": "https://keys.example.net/.well-known/jwks.json",
@@ -1215,6 +1217,7 @@ mod tests {
             "require_user_token": false})
     }
 
+    #[cfg(all(feature = "a2a", feature = "oauth"))]
     fn listener(tokens: serde_json::Value) -> serde_json::Value {
         serde_json::json!({"listen": "https://0.0.0.0:8443", "url": "https://agent.example:8443",
             "tls": {"cert": "c.pem", "key": "k.pem"}, "inbound_tokens": tokens})
@@ -1398,6 +1401,7 @@ mod tests {
     /// RFC 0058 §5: what `forward` and `claims` refuse, and what an `auth:
     /// {kind: forwarded}` block refuses where it may appear and everywhere
     /// it may not.
+    #[cfg(all(feature = "a2a", feature = "oauth"))]
     #[test]
     fn forward_claims_and_forwarded_auth_refuse_by_name() {
         let named = || {

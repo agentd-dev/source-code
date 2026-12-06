@@ -172,7 +172,7 @@ As built (P2):
   message ids, open gates) and the view (the tasks, the transcript since
   the run began, a routed run's steps, the subagents).
 - Refusals: `400` malformed input (with the processing model: unknown
-  members stripped and logged as `agui.input.stripped`), a major version
+  members stripped and logged as `a2a.agui.input.stripped`), a major version
   other than 1, a resolved entry without a payload; `401`/`403`/`429` as
   `POST /`; `404` the runtime's not-found; `409` a settled task; `415`.
 - `GET` is authenticated like a run. The door's path is refused under
@@ -271,7 +271,7 @@ ends with the same interrupt and the reason in `message`; a sign-in's
 `resolved` needs no payload. `cancelled` answers a policy gate `deny`,
 `cancel` an MCP sign-in, and cancels any other gate's task (the run ends
 `cancelled`). An entry naming no open gate is skipped and logged
-(`agui.resume.unknown`). `human.rs` is unchanged: the door answers gates
+(`a2a.agui.resume.unknown`). `human.rs` is unchanged: the door answers gates
 the way an A2A caller does.
 
 ### 4.4 Frontend tools and shared state (phase P4)

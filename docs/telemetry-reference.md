@@ -148,6 +148,14 @@ case.
 
 | Event | Level | Fields | Notes |
 |---|---|---|---|
+| `a2a.agui.input.parts_skipped` | info | `parts`, `principal`, `run` | An AG-UI run's user messages carried media parts agentd does not take; they were skipped ([AG-UI](ag-ui.md)). |
+| `a2a.agui.input.stripped` | warn | `paths`, `principal`, `run` | Members of a `RunAgentInput` AG-UI 1.0 does not describe were stripped, by JSON pointer. |
+| `a2a.agui.message.deferred` | info | `open_gates`, `principal`, `run` | An AG-UI run's new message was not taken: a gate stands open on its thread. |
+| `a2a.agui.refused` | error | `path`, `why` | `a2a.agui.path` is a path another route of the listener serves; the door is not mounted. |
+| `a2a.agui.resume.unknown` | warn | `interrupt`, `principal`, `run` | A resume entry named no gate open on the thread; the run went on without it. |
+| `a2a.agui.run` | info | `open_gates`, `principal`, `resumed`, `run`, `thread`, `watched` | An AG-UI run started: the tasks it follows and the gates it answered. |
+| `a2a.agui.run.end` | info | `outcome`, `principal`, `run`, `thread` | Its terminal event: `success`, `interrupt`, `cancelled` or `error`. |
+| `a2a.agui.version.unreadable` | warn | `declared`, `principal` | A `protocolVersion` agentd cannot read; the run is served as for a newer one. |
 | `a2a.conn` | debug | `err` | A connection could not be served. |
 | `a2a.context.unavailable` | warn | `err`, `principal` |  |
 | `a2a.delegate` | info | `peer`, `run`, `step` | Its `span_id` is the delegation's, sent as `traceparent` on every request of it. |
@@ -155,7 +163,7 @@ case.
 | `a2a.inbound.ready` | info | `issuer`, `scheme` | An `a2a.inbound_tokens` issuer's metadata and key set were loaded: its scheme is on the card, and its tokens are checked. |
 | `a2a.inbound.unavailable` | warn | `err`, `issuer` | An issuer's metadata or key set could not be read: its tokens are refused until they are, read again at most every 30 s. |
 | `a2a.introspection` | info | `enabled` |  |
-| `a2a.listen` | info | `authority`, `bound`, `device_grant`, `events`, `implicit_operator`, `introspection`, `mtls`, `required`, `tls`, `url` | The listener bound, with the posture it enforces. |
+| `a2a.listen` | info | `agui`, `authority`, `bound`, `device_grant`, `events`, `implicit_operator`, `introspection`, `mtls`, `required`, `tls`, `url` | The listener bound, with the posture it enforces. |
 | `a2a.message.delivered` | info | `conversation`, `inbox_event`, `runs` | A message woke the waiting steps of `runs`. In the span the message was accepted in, which each run's `wait.resolved` names as `link`. |
 | `a2a.push.failed` | warn | `err`, `task` | In the span the delivery sent. |
 | `a2a.push.registered` | info | `config`, `principal`, `task` |  |

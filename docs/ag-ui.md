@@ -253,7 +253,7 @@ stream: the run did not start.
 | `429` | the caller's rate or the source's failed sign-ins are spent |
 
 Once the stream is open, a failure is `RUN_ERROR`. A member of the input
-agentd does not recognise is stripped and logged (`agui.input.stripped`), not
+agentd does not recognise is stripped and logged (`a2a.agui.input.stripped`), not
 refused.
 
 ## Next steps

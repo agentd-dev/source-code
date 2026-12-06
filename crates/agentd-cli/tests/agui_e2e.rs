@@ -524,6 +524,19 @@ fn a_cancelled_interrupt_cancels_the_work() {
     // The gate is gone: a later run on the thread has nothing to raise.
     let three = run(&addr, &input("t-cancel", "r-3", json!([])), ALICE);
     assert_eq!(types(&three), ["RUN_STARTED", "RUN_FINISHED"], "{three:#?}");
+    // The turn stopped with its task: nothing finishes later and settles
+    // the cancelled task as completed.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let tasks = tasks_of(&addr, ALICE, "t-cancel");
+    let task = tasks
+        .iter()
+        .find(|t| t["id"] == id)
+        .unwrap_or_else(|| panic!("the cancelled task: {tasks:#?}"));
+    assert_eq!(task["status"]["state"], "TASK_STATE_CANCELED", "{task:#?}");
+    assert!(
+        !tasks.iter().any(|t| t["status"]["state"] == "TASK_STATE_COMPLETED"),
+        "{tasks:#?}"
+    );
 }
 
 #[cfg(feature = "cel")]

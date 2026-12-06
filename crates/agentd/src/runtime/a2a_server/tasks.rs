@@ -557,6 +557,30 @@ impl Runtime {
                     self.children.cancel(node, "task cancelled over A2A");
                 }
             }
+            // A conversation turn answering this task stops with it, queued
+            // or running: cancelling only its gate would let the turn go on
+            // and settle the task again.
+            Some(Link::Turn { .. }) => {
+                let events: Vec<String> = self
+                    .event_to_task
+                    .iter()
+                    .filter(|(_, t)| **t == id)
+                    .map(|(e, _)| e.clone())
+                    .collect();
+                if !events.is_empty() {
+                    self.turn_queue
+                        .retain(|j| j.event.as_ref().is_none_or(|e| !events.contains(e)));
+                    let nodes: Vec<_> = self
+                        .children
+                        .iter()
+                        .filter(|(_, c)| matches!(&c.kind, crate::runtime::children::ChildKind::RootTurn { event: Some(e), .. } if events.contains(e)))
+                        .map(|(n, _)| *n)
+                        .collect();
+                    for node in nodes {
+                        self.children.cancel(node, "task cancelled over A2A");
+                    }
+                }
+            }
             _ => {}
         }
         if let Some(t) = self.tasks.get_mut(&id) {
@@ -807,7 +831,13 @@ impl Runtime {
         let Some(task_id) = self.event_to_task.remove(ev) else {
             return;
         };
-        if let Some(t) = self.tasks.get_mut(&task_id) {
+        // A settled task stays settled: the work behind a cancelled task
+        // finishing later does not rewrite it.
+        if let Some(t) = self
+            .tasks
+            .get_mut(&task_id)
+            .filter(|t| !t.state.is_terminal())
+        {
             if let Some(r) = result {
                 t.set_result(r);
             }
@@ -829,7 +859,11 @@ impl Runtime {
             return;
         }
         let state = State::from_run(status);
-        if let Some(t) = self.tasks.get_mut(task_id) {
+        if let Some(t) = self
+            .tasks
+            .get_mut(task_id)
+            .filter(|t| !t.state.is_terminal())
+        {
             if let Some(o) = output {
                 t.set_result(o.clone());
             }

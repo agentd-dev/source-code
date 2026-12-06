@@ -7,6 +7,12 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 
 ## Unreleased
 
+- **Fix: a cancelled turn task stays cancelled.** `CancelTask` on a
+  conversation turn's task that was waiting at a gate failed only the gate;
+  the turn went on and settled the task COMPLETED when it finished. The turn
+  now stops with its task, queued or running, and a task in a terminal state
+  is never settled again by the work behind it.
+
 - **A2A Structured Input (RFC 0059 P1).** agentd speaks the A2A project's
   Structured Input extension
   (`https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1`,

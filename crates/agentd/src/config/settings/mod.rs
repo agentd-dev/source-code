@@ -11202,9 +11202,16 @@ pub fn validate(loaded: &Loaded) -> Diagnostics {
                         "a2a.listen is https:// but a2a.tls.cert / a2a.tls.key are not set".into(),
                     );
                 }
-                if !loopback && s.a2a.tls.client_ca.is_none() && s.a2a.bearer.is_none() {
-                    err(&mut d, "a2a.listen on a non-loopback address needs client auth: a2a.bearer or a2a.tls.client_ca (mTLS — then EVERY caller needs a client certificate, bearer-only included)".into());
+                // Inbound tokens authenticate every caller they name (RFC
+                // 0058 §4.3): an issuer is client authentication too.
+                if !loopback
+                    && s.a2a.tls.client_ca.is_none()
+                    && s.a2a.bearer.is_none()
+                    && s.a2a.inbound_tokens.is_empty()
+                {
+                    err(&mut d, "a2a.listen on a non-loopback address needs client auth: a2a.bearer, a2a.inbound_tokens or a2a.tls.client_ca (mTLS — then EVERY caller needs a client certificate, bearer-only included)".into());
                 }
+
                 // A wildcard names no address anybody can dial. What the card
                 // and the OAuth issuer publish is `a2a.url`, and guessing it
                 // from the bind would advertise `0.0.0.0` — or a loopback

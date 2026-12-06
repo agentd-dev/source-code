@@ -331,7 +331,7 @@ per matching file and each file carries its own name (a path, or
 | `correlate` | a correlated SET of stream events has arrived | **`stream`**, **`on`**, `by`, **`window`**, `on_incomplete`, `filter`, `max_pending` |
 | `signal` | a named signal arrives | **`name`**, `filter` |
 | `event` | an internal event | **`on`**: `workflow.finished`, `workflow.failed`, `human.asked`, `human.answered`, `lifecycle.shutdown` (the complete set) |
-| `a2a` | a principal sends a message whose command matches | `command` (absent = any message), `roles`, `inputs` |
+| `a2a` | a principal sends a message whose command matches, or a plain message its CEL `match` holds for (first in declaration order) | `command` or `match` (neither = any message), `roles`, `inputs` |
 | `webhook` | an inbound HTTP request | **`path`**, `methods`, `auth`, `idempotency`, `respond`, `parallelism` |
 
 A run's `run.start` names the node that fired; siblings are `skipped`. Start-node

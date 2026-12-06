@@ -253,15 +253,44 @@ paid_and_shipped:
 
 ### `a2a`
 
-Fires when a principal sends a message carrying a declared command.
+Fires when a principal sends a message carrying a declared command, or a
+plain message its `match` condition holds for.
 
-- **Fields:** `command`, `roles`, `schema`, `into`, `inputs`.
+- **Fields:** `command`, `match`, `roles`, `schema`, `into`, `inputs`.
 - **Output:** `{command, args, text, parts, principal, role, conversation,
-  task, message_id}`; `args` is the typed payload without its `op`.
+  task, message_id}`; `args` is the typed payload without its `op`. A
+  `match` start's output is `{message, text, data, metadata, caller,
+  conversation, task}` instead.
 - Declaring `command` registers it on the listener, and the extended agent
   card lists it for callers who may fire it. A built-in op name is refused.
-  With no `command`, the start takes any plain message the listener
-  receives.
+  With neither `command` nor `match`, the start takes any plain message the
+  listener receives.
+- `match` is a CEL condition over a core A2A message, one with no command
+  DataPart, so a standard client's structured message can start a workflow.
+  It reads `message` (the message in its ProtoJSON shape, as the A2A SDK
+  parsed it), `text` (its text parts joined by a newline), `data` (its
+  first DataPart's object, or `{}`), `metadata` (the message's metadata, or
+  `{}`) and `caller` (`{principal, labels}`: the principal's id and its
+  labels). The condition compiles at load, so a bad one refuses the
+  configuration; it needs the `cel` build feature, as every CEL field does.
+  `match` excludes `command` and `schema`.
+- A new plain message is offered to the `match` starts in declaration
+  order: the workflows in the order the configuration lists them (then
+  those created at runtime, by name), and within a workflow its start nodes
+  by id. A start whose `roles` exclude the caller is skipped. The first
+  whose condition holds starts its workflow, and that run is the message's
+  A2A task: its status is the task's state, and its finish output the
+  task's artifact. Only then does a start with neither `command` nor `match`
+  take the message, and with none the message is a conversation turn. A
+  step waiting on the message's conversation (`a2a.wait`, `wait {on:
+  message}`) still takes it first, as it takes a declared command.
+- A condition that fails to evaluate is logged (`a2a.match.error`) and
+  counts as no match for that start. A command never reaches `match`, and a
+  message that continues a task (`taskId` set) is routed as before, never
+  matched.
+- The caller's grants still decide: a match whose workflow the principal
+  may not run (`workflow.run`, narrowed by `workflow.run:<pattern>`) is
+  refused `-31403` `PERMISSION_DENIED`, never answered as a turn.
 - `schema` is the payload's contract: a non-conforming command is refused
   at the listener, naming the mismatch. `roles` narrows who may fire it.
 - `into: {stream, subject}` appends the message to a stream instead of
@@ -277,6 +306,15 @@ review:
   roles: [agent]
   schema: {type: object, required: [pr], properties: {pr: {type: integer}}}
   inputs: {pr: "{{ payload.args.pr }}"}
+```
+
+```yaml
+# fragment: under workflows[].steps
+assigned:
+  kind: a2a
+  match: 'data.invocationType == "ISSUE_ASSIGNMENT"'
+  roles: [agent]
+  inputs: {issue: "{{ payload.data.issue }}"}
 ```
 
 ### `webhook`

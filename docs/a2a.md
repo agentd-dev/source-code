@@ -51,7 +51,10 @@ Every caller arrives at the same listener and speaks the same protocol. The
 terminal UI, the web UI, a parent agent and a `curl` command are all ordinary
 A2A clients: nothing about the shipped display clients is privileged. A client
 that speaks only core A2A can converse, read and list its tasks, cancel them,
-follow them as a stream and register webhooks for them.
+follow them as a stream and register webhooks for them. It can start
+workflows too: a plain message that an `a2a` start node's `match` condition
+holds for starts that workflow, and the run is its task
+([node reference](node-registry.md#a2a)).
 
 Anything agentd offers beyond core A2A is a declared extension that a client
 activates per request:
@@ -376,7 +379,9 @@ narrows it. A plain message on a task the caller already has is judged by
 what it does there: an answer to a question the task's work asks — a
 `human` step of a workflow they started — is taken under the scope that
 started the work, and a message that would become a conversation turn on
-the task needs `conversation`.
+the task needs `conversation`. A new plain message needs `conversation`
+whether or not an `a2a` start's `match` routes it to a workflow, and the
+workflow it routes to must still be one the role lets the caller run.
 
 **The card says so.** Each issuer is an `oauth2` scheme on the card, with
 its metadata URL and its authorization-code flow (or device-code, with

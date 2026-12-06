@@ -339,8 +339,28 @@ plain message from a caller becomes a durable conversation turn, answered as
 the A2A task's result. A command — a structured data part sent with the
 [command extension](https://agentd.dev/a2a/ext/command) — runs a registered
 action with no model in the path, and an `a2a` start node can declare its
-own command so that a matching message fires a run instead of a turn. Every
-caller is resolved to a principal and held to what that principal may do. [The A2A channel](a2a.md) explains the
+own command so that a matching message fires a run instead of a turn.
+
+A caller that speaks only core A2A can start a workflow too. An `a2a` start
+node's `match` is a CEL condition over a plain message — its text, its first
+DataPart, its metadata and who sent it — and a new message is offered to the
+`match` starts in the order the configuration declares them. The first that
+holds starts its workflow, whose run is the message's task and whose finish
+output is the task's artifact; no match leaves the message a conversation
+turn. A platform that sends a structured DataPart, say
+`{"invocationType": "ISSUE_ASSIGNMENT", …}`, drives deterministic work this
+way with no agentd extension:
+
+```yaml
+# fragment: under workflows[].steps
+assigned:
+  kind: a2a
+  match: 'data.invocationType == "ISSUE_ASSIGNMENT"'
+```
+
+Every caller is resolved to a principal and held to what that principal may
+do: a message that matches a workflow its sender may not run is refused, not
+answered as a turn. [The A2A channel](a2a.md) explains the
 listener and its principals; [Connect agents over A2A](connect-agents.md)
 shows the configuration.
 

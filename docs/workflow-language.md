@@ -248,7 +248,7 @@ binaries and the container image include every feature below.
 
 | Feature | Needed by |
 |---|---|
-| `cel` | every CEL expression: `when` as a string, `assert`, `map`/`filter`/`reduce`, `iterate`, `loop.until`, start-node `filter`, `wait.match`, `wait.condition`, `CEL:` templates |
+| `cel` | every CEL expression: `when` as a string, `assert`, `map`/`filter`/`reduce`, `iterate`, `loop.until`, start-node `filter`, the `a2a` start's `match`, `wait.match`, `wait.condition`, `CEL:` templates |
 | `cron` | `schedule.cron` |
 | `a2a` | the `webhook` start and `webhooks.listen`, `wait {on: webhook}`, `a2a.send`, `a2a.delegate`, the `a2a` start, and every human gate that is asked over the A2A listener |
 | `mcp-events` | `wait {on: event, subscribe: …}` |
@@ -315,7 +315,11 @@ than the run's status — `running`, `suspended`, `paused` and `pending` are all
 the run's own.
 
 A workflow whose `a2a` start declares a `command` adds that command as one
-more op.
+more op. One whose `a2a` start has a `match` condition takes the core A2A
+messages it holds for, with no extension: a new plain message is offered to
+the `match` starts in declaration order, and the first that holds starts its
+workflow, tracked by the message's task
+([node reference](node-registry.md#a2a)).
 
 ## Next steps
 

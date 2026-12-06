@@ -35,6 +35,23 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 - **Inbound tokens are client authentication.** A non-loopback A2A listener
   loads with `a2a.inbound_tokens` and no `a2a.bearer` or client CA.
 
+- **A core A2A message starts a workflow (RFC 0058 §6).** An `a2a` start
+  node takes `match`, a CEL condition over a plain message — `message` (its
+  ProtoJSON shape), `text` (its text parts joined), `data` (its first
+  DataPart's object), `metadata` and `caller` (`principal`, `labels`) — so a
+  client that speaks no agentd extension, such as a work platform sending a
+  structured DataPart, drives deterministic work. A new plain message is
+  offered to the `match` starts in declaration order (the configuration's
+  workflow order, then node id); the first that holds starts its workflow,
+  whose run is the message's task and whose finish output is its artifact.
+  No match is a conversation turn, as before; a command and a message that
+  continues a task never reach `match`. A match whose workflow the caller's
+  grants do not let it run is refused `-31403` `PERMISSION_DENIED`, never
+  answered as a turn. The condition compiles at load (a bad one refuses the
+  configuration; it needs the `cel` feature), an evaluation error counts as
+  no match for that node, and `match` excludes `command` and `schema`. The
+  run's payload is `{message, text, data, metadata, caller}`.
+
 - **A workflow calls a peer's operator methods.** An `a2a.send` whose
   `command` is an operator op calls `agentd.operator/<command>` on the peer
   with `args` as its params, and the step's output is the method's result —

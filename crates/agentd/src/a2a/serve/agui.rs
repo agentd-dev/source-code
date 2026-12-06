@@ -175,6 +175,13 @@ async fn start(
     let caller = authenticate(app, peer_id, peer, headers, true).await?;
     admit(app, &caller, Some("agui"), Value::Null)?;
     method_gate(app, &caller)?;
+    // A platform's invocation assertion proves this request alone: its
+    // `exp` bounds when it may be presented, not how long the run it
+    // started may stream (RFC 0058 §3), as on `POST /`.
+    #[cfg(feature = "oauth")]
+    let assertion = caller.verified.as_ref().is_some_and(|v| v.assertion);
+    #[cfg(not(feature = "oauth"))]
+    let assertion = false;
     let Caller { principal, .. } = caller;
 
     let input =
@@ -359,7 +366,11 @@ async fn start(
         json!({"thread": input.thread_id, "run": input.run_id, "principal": principal.id,
                "watched": watched, "resumed": covered.len(), "open_gates": uncovered.len()}),
     );
-    let alive = app.liveness.as_ref().and_then(|l| l(&principal));
+    let alive = app
+        .liveness
+        .as_ref()
+        .filter(|_| !assertion)
+        .and_then(|l| l(&principal));
     Ok(Started {
         input,
         principal,
@@ -425,7 +436,7 @@ fn user_message(input: &RunInput, texts: &[&str], task: Option<&str>, id: Option
     let mut m = a2a_types::Message::new(a2a_types::Role::User, parts);
     m.message_id = id
         .map(str::to_string)
-        .unwrap_or_else(|| format!("agui-{}-{}", input.run_id, crate::state::now_ms()));
+        .unwrap_or_else(|| format!("agui-{}-{}", input.run_id, task.unwrap_or("new")));
     m.context_id = Some(input.thread_id.clone());
     m.task_id = task.map(str::to_string);
     let mut agui = Map::new();

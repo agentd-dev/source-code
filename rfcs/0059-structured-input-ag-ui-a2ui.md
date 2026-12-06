@@ -1,0 +1,309 @@
+# RFC 0059: Agent ↔ user — A2A Structured Input, an AG-UI door, A2UI surfaces
+
+**Status:** Accepted 2026-12-06. The user took the recommendation on D1–D4 (§10): build Structured Input now, agentd owns AG-UI threads, agentd's own UIs render A2UI (P4), and frontend tools and shared state are in scope (P4).
+**Author:** Andrii Tsok (drafted with Claude)
+**Date:** 2026-12-06
+**Builds on:** RFC 0032/0043 (interface, principals, sessions), RFC 0054
+(workflow nodes for new capabilities), RFC 0058 (routed messages, the
+listener's caller auth)
+
+agentd paths are relative to `crates/agentd/src` unless they start with
+`crates/`, `docs/` or `interface/`.
+
+## 1. Summary
+
+The user asked for three standards, all for the agent ↔ person edge:
+
+| Standard | Version, status, licence | What agentd gains |
+|---|---|---|
+| A2A Structured Input extension | `…/experimental-ext-structured-input/tree/main/v1`, spec 1.0.0, **experimental**, Apache-2.0 | a standard, schema-validated `input-required` |
+| AG-UI (Agent-User Interaction Protocol) | 1.0 (2026-09-17), normative `spec/1.0/schema.json` + MUST/SHOULD prose, MIT | a second door: any AG-UI frontend (CopilotKit and others) drives agentd |
+| A2UI | 1.0 (current, stable), JSON Schema 2020-12, Apache-2.0 | the agent answers with declarative, safe UI (forms, cards, lists) |
+
+The three compose. Structured Input says *what shape* an answer must
+have; A2UI says *how to show* a question or a result; AG-UI and A2A are the
+two transports that carry both. One engine runs underneath: an AG-UI run
+and an A2A message reach the same conversation, the same principal rules,
+the same workflow routing (RFC 0058 §6) and the same human gates.
+
+Nothing here is vendor code. No new crate: AG-UI has no official Rust
+SDK (official SDKs are TypeScript, Python, .NET), so agentd speaks its
+wire format itself, as it does for JWT, age and SigV4; the A2UI and AG-UI
+schemas are vendored as data under their licences.
+
+## 2. What exists
+
+- `runtime/human.rs`: a human gate already carries a JSON Schema
+  (`ask_human` `args.schema`, the `human` workflow node's `schema`),
+  stores it as `Task.ask_schema`, moves the task to `input-required`, and
+  validates the answer with `crate::jsonschema` (a bad answer re-asks).
+- The schema reaches clients only as agentd's own `askSchema` inside the
+  task-annotations extension (`a2a/wire.rs:273`); the web UI and TUI turn
+  it into a small form (`interface/src/client/askform.ts`).
+- A DataPart answer is flattened to fenced text before validation
+  (`a2a/wire.rs:168`), which loses the structure.
+- `jsonschema.rs` is a dependency-free 2020-12 subset validator;
+  `validate_with` takes multi-file `$ref`s and hand-written `pattern`
+  checks.
+- Extensions are one registry (`runtime/surface/ext.rs`), negotiated
+  from `A2A-Extensions`.
+- The listener's caller authentication is inline in
+  `a2a/serve/dispatch.rs` `dispatch()`.
+
+## 3. A2A Structured Input
+
+### 3.1 As a server
+
+- The card declares the extension, `params: {"jsonschema_draft":
+  "2020-12"}`, `required: false`, whenever anything can ask a person (it
+  always can: `ask_human`, the `human` node, approvals).
+- A human gate with a schema publishes its `input-required` status message
+  with the question as a text part and **one** DataPart: `data` = the
+  schema, `mediaType: "application/schema+json"`, metadata
+  `{<uri>: {"type": "input_schema", "id": <gate id>}}`. The gate id is
+  stable through re-asks (spec §5).
+- An answer is the `structured_input` DataPart whose `id` matches. Its
+  `data` is validated **as JSON**, not flattened to text (fixes the
+  `wire.rs:168` loss for every DataPart answer).
+- Invalid → a new `input-required` status with the same schema part and a
+  `validation_error` DataPart in the Basic output format
+  (`{valid: false, errors: [{keywordLocation, instanceLocation, error}]}`).
+  `jsonschema.rs` learns to report `keywordLocation` beside the instance
+  pointer it already reports. Wrong `id` → re-ask with a text part, no
+  validation error (spec §5).
+- Extension-unaware clients: an untagged message with exactly one
+  DataPart that validates is the answer; a text answer keeps today's
+  behaviour (parsed, then validated). An untagged DataPart that does not
+  validate is context, with the errors attached.
+- Approvals and policy gates (`policy_answer_schema`), x402, sign-in and
+  company gates publish their schemas the same way — one mechanism.
+- Declining stays in the schema (`enum: [approve, deny]`), cancelling
+  stays `CancelTask`, timeouts stay agentd's gate timeouts: the spec
+  defines none of the three.
+- `askSchema` is removed from the task-annotations extension; the web UI
+  and TUI read the standard part. (No legacy, no second spelling.)
+
+### 3.2 As a client
+
+When a peer agentd calls (`a2a.send` node, delegated agents, the LLM's
+peer tool) answers `input-required` with an `input_schema` part:
+
+- the `a2a` / `message` workflow node's output gains
+  `input_request: {id, schema, text}`; a follow-up `a2a.send` with
+  `reply: {id, data}` sends the tagged `structured_input` part. A
+  workflow can answer it itself, or hand it to a `human` node with
+  `schema: ${steps.ask_peer.input_request.schema}` — relaying the peer's
+  form to agentd's own person, validated at both ends;
+- the LLM's peer tool returns the schema and accepts `data` on the
+  follow-up call.
+
+## 4. The AG-UI door
+
+### 4.1 Endpoint
+
+- `a2a.agui: {enabled: false, path: "/agui"}` (operator-only, restart-only).
+  Same listener, same TLS, same CORS.
+- `POST <path>`: body `RunAgentInput`, answer `text/event-stream`, one
+  event JSON per `data:` line, LF only, `: keep-alive` comments, closed
+  after the terminal event. Protobuf (optional in the spec) is out of
+  scope.
+- `GET <path>`: `AgentCapabilities` (the spec leaves retrieval open; the
+  shape is the spec's).
+- Auth is the A2A listener's, unchanged: bearer, `inbound_tokens` (all
+  profiles, incl. RFC 0058 assertions), mTLS, device and launch grants,
+  `a2a.principals`. `dispatch()`'s auth section is extracted into one
+  function both routes call. Malformed or refused input is an HTTP error
+  with no stream (spec).
+
+### 4.2 Mapping
+
+| AG-UI | agentd |
+|---|---|
+| `threadId` | the conversation (`contextId`), owned by agentd (§10 D2) |
+| `runId` | the run; `RUN_STARTED.protocolVersion` = `"1.0"` |
+| `messages` | reconciled by `id`: messages agentd already holds are skipped, new user messages are the turn's input; `MESSAGES_SNAPSHOT` at start when the client's set differs |
+| `context[]` | injected into the turn's grounding (prompt template data), each entry tagged as caller-supplied |
+| `state` | per-thread JSON document; seen by the turn as data; `STATE_SNAPSHOT`/`STATE_DELTA` (RFC 6902) out (§4.4) |
+| `tools[]` | frontend tools (§4.4) |
+| `forwardedProps` | opaque, kept with the run; `a2uiAction` read (§5.3) |
+| `parentRunId` | recorded |
+
+Events agentd emits, each only when it has the data:
+
+- **Lifecycle:** `RUN_STARTED`, `RUN_FINISHED` (`outcome`, `usage` as
+  `TokenUsage` with provider/model, never invented zeros), `RUN_ERROR`;
+  `STEP_STARTED`/`STEP_FINISHED` for workflow steps.
+- **Text:** `TEXT_MESSAGE_START/CONTENT/END`. agentd does not stream
+  tokens (RFC 0032 §19), so `CONTENT` carries a whole message; the shape is
+  the spec's either way.
+- **Tools:** `TOOL_CALL_START/ARGS/END` + `TOOL_CALL_RESULT` for agentd's
+  own (MCP, code, workflow-as-tool) calls.
+- **Reasoning:** `REASONING_*` only for reasoning a provider returns as
+  displayable summary; encrypted reasoning is never sent.
+- **Subagents:** `SUBAGENT_STARTED/FINISHED/ERROR` for subagents and
+  delegated peers.
+- **Activity:** `ACTIVITY_SNAPSHOT` for A2UI surfaces (§5.3).
+- Ordering is the spec's: everything opened is closed before
+  `RUN_FINISHED`; a cancelled run ends `{type: "cancelled"}`.
+
+### 4.3 Human gates are interrupts
+
+A run that reaches a human gate closes what it opened and ends with
+`RUN_FINISHED.outcome = {type: "interrupt", interrupts: [...]}`:
+`id` = the gate id, `reason` = `input_required` | `approval` |
+`sign_in` | `payment`, `message` = the question, `responseSchema` = the
+gate's schema (the same one §3 publishes), `expiresAt` from the gate
+timeout. The client resumes with a new run on the same thread whose
+`resume[]` holds `{interruptId, status: resolved, payload}` →
+`human_answer` (validated as §3), or `status: cancelled` → the gate's
+deny path. A gate left uncovered is re-raised, never treated as
+success (spec MUST). Consent gates (operator-only) are not resumable
+over AG-UI and say so in `message`.
+
+### 4.4 Frontend tools and shared state (phase P4)
+
+- `RunAgentInput.tools` are offered to the model beside agentd's own,
+  marked client-executed and caller-supplied (trifecta: they are
+  external output). A call streams `TOOL_CALL_*`, then the run ends
+  success with `pendingToolCallIds`; the turn is parked like a human
+  gate. The next run's `ToolMessage`s are the results; the turn resumes.
+- `state`: a workflow node `ui.state` (`set` | `patch`) writes it and
+  emits `STATE_SNAPSHOT`/`STATE_DELTA`; the agent sees it through the
+  prompt template.
+
+### 4.5 Workflows
+
+No new start node: an AG-UI run becomes the same core message an A2A
+send is, so `a2a` start nodes and `match:` (RFC 0058 §6) route it;
+`trigger.transport` is `"agui"`. A routed workflow's steps stream as
+`STEP_*`, its `human` nodes are interrupts, its `ui` nodes paint surfaces.
+
+## 5. A2UI
+
+### 5.1 Validation
+
+- Vendored: A2UI 1.0 `specification/v1_0/json/*.json` and the basic
+  catalog `catalogs/basic/v1/catalog.json` (Apache-2.0, NOTICE kept), plus
+  the AG-UI 1.0 schema for tests.
+- Every A2UI message agentd sends validates against
+  `agent_to_renderer.json` with `anyComponent` bound to the active
+  catalog (via `validate_with`; the UAX #31 identifier pattern and the
+  restricted regex rules are hand-written checks), plus the structural
+  checks the spec requires: one `root`, unique ids, resolvable child
+  references, allowed parents/children, `catalogId` on
+  `callRendererFunction`.
+- Only catalogs agentd knows are offered: the basic catalog, and
+  operator-supplied catalog files (`a2ui.catalogs: [path]`). Catalogs are
+  never fetched over the network (spec).
+
+### 5.2 Producing surfaces
+
+- **The model:** a code-registered tool `ui.render` taking
+  `{messages: [A2UI message…]}`. It is offered only when this turn's
+  caller advertised a renderer (§5.3); its description carries the
+  catalog's `instructions` and component list. Invalid output returns
+  the errors in A2UI's `{code, surfaceId, path, message}` form so the
+  model corrects it (the spec's prompt-generate-validate loop).
+- **Workflows:** a `ui` node paints a surface from a template
+  (`surface`, `components`, `data`, values via `${}`), validated at load
+  when static and at run time otherwise, and optionally
+  `await: action` — the step waits like a `human` node until an `action`
+  on that surface arrives; its output is the action (`name`, `context`,
+  `sourceComponentId`). `timeout` and the gate rules of `human` apply.
+- **Asks:** a `human` node or `ask_human` with a schema may also carry
+  `ui:` — the same question as an A2UI form for renderers that take
+  A2UI, with Structured Input as the fallback for those that do not.
+  The answer is validated against the schema either way.
+
+### 5.3 Transports
+
+- **A2A:** the card declares `https://a2ui.org/a2a-extension/a2ui/v1.0`
+  with `params: {supportedCatalogIds, acceptsInlineCatalogs: false}`.
+  agentd sends A2UI only to a message whose
+  `metadata.a2uiRendererCapabilities` has a `"1.0"` entry naming a
+  catalog it knows (capabilities are per turn, spec). Parts are DataParts
+  with `data` = the message array, `mediaType` and
+  `metadata.mimeType` = `application/a2ui+json` (both, as the official
+  a2a-sdk 1.x helper does).
+- **AG-UI:** surfaces are `ACTIVITY_SNAPSHOT` with `activityType:
+  "a2ui-surface"`, `content: {a2ui_operations: [...]}`, `replace: true`
+  (the AG-UI A2UI middleware's convention; the A2UI spec names AG-UI as
+  a binding but defines no mapping). The renderer's catalog comes from
+  the `context` entry the middleware defines, and only `"1.0"` is
+  served.
+- **Actions back:** an `action` (A2A DataPart, or AG-UI
+  `forwardedProps.a2uiAction.userAction`) resolves the waiting `ui` step
+  or gate that owns the surface; with no owner it becomes the next user
+  message of the conversation, tagged as a user action. `sendDataModel`
+  data models are user input, not instructions. `callAgentFunction` is
+  answered `UNKNOWN_FUNCTION` (agent functions are out of scope).
+- **Ownership:** a surface belongs to the run, gate or step that created
+  it; an action is accepted only from a principal allowed to answer that
+  owner (the `HumanChannel` rules of `human.rs`).
+
+### 5.4 agentd's own clients (§10 D3)
+
+The web UI renders A2UI with the official A2UI web renderer
+(a2ui-project, Apache-2.0) and answers actions; the TUI shows a text
+rendering of the basic catalog (Text, Card, Row/Column, List, Button,
+TextField, CheckBox, ChoicePicker) and falls back to the Structured Input
+form for the rest.
+
+## 6. Security
+
+- A2UI carries no code; agentd validates everything it sends and never
+  fetches catalogs. `openUrl` and media URLs are the renderer's
+  allow-list, but agentd refuses non-`http(s)` `openUrl` and `//host`
+  media at validation time too.
+- Everything that arrives from a frontend — `context`, `state`, tool
+  results, A2UI actions and data models — is caller input with the
+  caller's principal, origin-tagged like any user message; none of it
+  can widen tools, grants or config.
+- AG-UI adds no auth of its own; the listener's is the only one, so an
+  AG-UI caller is exactly as able as the same caller over A2A.
+- Frontend tools are external output for the trifecta and are never
+  `sensitive`-tagged agentd tools.
+
+## 7. Configuration
+
+```yaml
+a2a:
+  agui: {enabled: true, path: /agui}     # operator-only, restart-only
+a2ui:
+  catalogs: [catalogs/brand.json]        # beside the basic catalog; reloadable
+```
+
+Every key is classified (`every_config_path_is_classified`), documented,
+and `a2a.agui` is refused in documents.
+
+## 8. Phasing
+
+- **P1 Structured Input** — server and client (§3), DataPart answers kept
+  structured, Basic-output errors, `askSchema` removed, the interface
+  reads the standard part. e2e + a conformance check.
+- **P2 AG-UI door** — endpoint, auth extraction, mapping, interrupts,
+  capabilities (§4.1–4.3, §4.5). Tests replay the AG-UI 1.0 conformance
+  streams and validate every emitted event against the vendored schema.
+- **P3 A2UI** — vendored schemas, validation, `ui.render`, `ui` node,
+  `human.ui`, both transports, action routing (§5.1–5.3).
+- **P4** — frontend tools and shared state (§4.4); A2UI in agentd's web
+  UI and TUI (§5.4).
+
+## 9. Out of scope
+
+AG-UI protobuf; token streaming; A2UI inline catalogs and agent-side
+functions; A2UI and AG-UI before 1.0; relaying a peer's A2UI surfaces to
+agentd's own person (a later RFC); Structured Input's sibling draft
+(client-supplied output schemas, A2A issue #2397).
+
+## 10. Decisions
+
+- **D1** Structured Input is experimental (breaking changes possible).
+  Build it now and track the spec — recommended — or wait.
+- **D2** AG-UI threads: agentd owns history (`threadId` = conversation,
+  re-sent messages reconciled by id) — recommended, keeps one history
+  for both doors and durable resume — or stateless (the client's
+  `messages` is the whole truth each run).
+- **D3** agentd's own UIs render A2UI (P4, §5.4) — recommended — or stay
+  on Structured Input forms only.
+- **D4** Frontend tools and shared state (P4) in scope now, or later.

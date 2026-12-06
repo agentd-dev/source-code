@@ -126,10 +126,7 @@ impl Reply {
 /// `chunked` transfer coding, undone.
 fn dechunk(mut raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
-    loop {
-        let Some(eol) = raw.windows(2).position(|w| w == b"\r\n") else {
-            break;
-        };
+    while let Some(eol) = raw.windows(2).position(|w| w == b"\r\n") {
         let size = std::str::from_utf8(&raw[..eol])
             .ok()
             .and_then(|s| usize::from_str_radix(s.split(';').next().unwrap_or("").trim(), 16).ok())
@@ -367,7 +364,7 @@ fn a_run_streams_its_answer_and_the_thread_is_agentds() {
     // of it, and its run is a conversation of its own.
     assert!(tasks_of(&addr, BOB, "t-plain").is_empty());
     let log = d.stderr();
-    assert!(log.contains("\"event\":\"agui.run\""), "{log}");
+    assert!(log.contains("\"event\":\"a2a.agui.run\""), "{log}");
 }
 
 #[test]

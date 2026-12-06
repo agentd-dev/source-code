@@ -114,8 +114,14 @@ impl Runtime {
             } if *task == t.id => Some(*deadline_ms),
             _ => None,
         });
+        #[cfg(feature = "xaa")]
         let consent = t.consent_gate.is_some() || self.consent_on_task(&t.id).is_some();
+        #[cfg(not(feature = "xaa"))]
+        let consent = t.consent_gate.is_some();
+        #[cfg(feature = "x402")]
         let payment = self.payment_gate_on(&t.id).is_some();
+        #[cfg(not(feature = "x402"))]
+        let payment = false;
         let sign_in = t.state == State::AuthRequired
             || t.mcp_sign_in.is_some()
             || t.sign_in.is_some()

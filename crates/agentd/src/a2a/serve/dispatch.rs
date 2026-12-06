@@ -148,14 +148,14 @@ pub(super) async fn authenticate(
     peer: &Peer,
     headers: &mut HeaderMap,
     json: bool,
-) -> Result<Caller, Response> {
+) -> Result<Caller, Box<Response>> {
     // A browser page on an unexpected origin must not be able to drive this
     // endpoint through a victim's browser (DNS rebinding). Checked before the
     // body is even parsed, so an unauthorised origin reaches no dispatch logic
     // — and never counted as a failure: it guesses nothing, and counting it
     // would let any web page lock the operator's own console out.
-    if let Err(refused) = cors::gate(&headers, &app.origins()) {
-        return Err(refused.into_response());
+    if let Err(refused) = cors::gate(headers, &app.origins()) {
+        return Err(Box::new(refused.into_response()));
     }
 
     // Authentication, from the headers and the connection alone: a caller
@@ -204,11 +204,11 @@ pub(super) async fn authenticate(
             "auth_failures_limited",
             429,
         );
-        return Err(too_many(
+        return Err(Box::new(too_many(
             Value::Null,
             &format!("too many failed authentications from this source: retry in about {retry}s"),
             retry,
-        ));
+        )));
     }
 
     // The binding is JSON-RPC over `application/json`. Refused with an empty
@@ -216,7 +216,7 @@ pub(super) async fn authenticate(
     // browser may send cross-origin without a preflight, so a body that only
     // happens to parse is not a request this endpoint accepts.
     if json && !is_json(headers) {
-        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response());
+        return Err(Box::new(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response()));
     }
 
     // An inbound access token (RFC 0044 §5.9): a bearer that is no session
@@ -278,7 +278,7 @@ pub(super) async fn authenticate(
             // `Origin` would have been the implicit operator.
             let browser = ev.origin && ev.local && posture.implicit_operator;
             denied(app, source, None, None, None, None, "unauthenticated", 401);
-            return Err(challenge_at(false, false, browser, rm));
+            return Err(Box::new(challenge_at(false, false, browser, rm)));
         }
         // A credential that failed: counted against its source, whose next
         // bearer, once it is over the limit, is refused unchecked (above).
@@ -286,7 +286,7 @@ pub(super) async fn authenticate(
             if let Some(ip) = source {
                 app.failures.failed(ip);
             }
-            return Err(if refused == Resolution::NoRole {
+            return Err(Box::new(if refused == Resolution::NoRole {
                 denied(app, source, None, None, None, None, "no_role", 403);
                 forbidden(Value::Null, "no role for this identity", false)
             } else {
@@ -301,7 +301,7 @@ pub(super) async fn authenticate(
                     401,
                 );
                 challenge_at(true, is_session_token(&ev), false, rm)
-            });
+            }));
         }
     };
     // The caller an inbound token named is kept as an inbound session for as
@@ -398,7 +398,7 @@ pub(super) fn admit(
     caller: &Caller,
     method: Option<&str>,
     id: Value,
-) -> Result<(), Response> {
+) -> Result<(), Box<Response>> {
     if let Err(retry) = app.rates.admit(&caller.principal) {
         let rule = caller.resolver.rule_of(&caller.principal);
         denied(
@@ -411,14 +411,14 @@ pub(super) fn admit(
             "rate_limited",
             429,
         );
-        return Err(too_many(
+        return Err(Box::new(too_many(
             id,
             &format!(
                 "rate limit for {}: retry in about {retry}s",
                 caller.principal.id
             ),
             retry,
-        ));
+        )));
     }
     Ok(())
 }
@@ -459,7 +459,7 @@ async fn dispatch(
 ) -> Response {
     let caller = match authenticate(&app, &peer_id, &peer, &mut headers, true).await {
         Ok(caller) => caller,
-        Err(refused) => return refused,
+        Err(refused) => return *refused,
     };
 
     // What the host reads of the request before the SDK does — its `id`,
@@ -471,7 +471,7 @@ async fn dispatch(
 
     // Admission, from the caller's declared rate.
     if let Err(refused) = admit(&app, &caller, peeked.method.as_deref(), id.clone()) {
-        return refused;
+        return *refused;
     }
     let Caller {
         principal,

@@ -61,10 +61,10 @@ pub(super) async fn capabilities(
     let resp = async {
         let caller = match authenticate(&app, &peer_id, &peer, &mut headers, false).await {
             Ok(c) => c,
-            Err(refused) => return refused,
+            Err(refused) => return *refused,
         };
         if let Err(refused) = admit(&app, &caller, Some("agui"), Value::Null) {
-            return refused;
+            return *refused;
         }
         let card = call(&app, "PublicCard", json!({}), caller.principal, None).await;
         let name = card["name"].as_str().unwrap_or("agentd");
@@ -86,7 +86,7 @@ pub(super) async fn run(
     let origin = origin_of(&headers);
     let resp = match start(&app, &peer_id, &peer, &mut headers, &body).await {
         Ok(started) => stream(&app, started),
-        Err(refused) => refused,
+        Err(refused) => *refused,
     };
     allow_origin(resp, origin.as_deref())
 }
@@ -99,17 +99,17 @@ fn origin_of(headers: &HeaderMap) -> Option<String> {
 }
 
 /// A refusal before the run starts: an HTTP error, a JSON body, no stream.
-fn refused(status: StatusCode, code: &str, message: &str) -> Response {
-    json_with(
+fn refused(status: StatusCode, code: &str, message: &str) -> Box<Response> {
+    Box::new(json_with(
         status,
         &json!({"error": {"code": code, "message": message}}),
-    )
+    ))
 }
 
 /// The runtime's refusal of a request a run made, at the HTTP status it
 /// stands for: who may not, 401/403; what does not exist, 404; what the
 /// input got wrong, 400; what the task's state forbids, 409.
-fn runtime_refused(e: &Value) -> Response {
+fn runtime_refused(e: &Value) -> Box<Response> {
     let code = e["code"].as_i64().unwrap_or(errors::INTERNAL_ERROR);
     let status = match code {
         errors::UNAUTHENTICATED => StatusCode::UNAUTHORIZED,
@@ -122,7 +122,7 @@ fn runtime_refused(e: &Value) -> Response {
         errors::TASK_NOT_CANCELABLE | errors::UNSUPPORTED_OPERATION => StatusCode::CONFLICT,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
-    json_with(status, &json!({"error": e}))
+    Box::new(json_with(status, &json!({"error": e})))
 }
 
 /// One A2A request to the runtime, as `principal`, off the async runtime.
@@ -171,7 +171,7 @@ async fn start(
     peer: &Peer,
     headers: &mut HeaderMap,
     body: &[u8],
-) -> Result<Started, Response> {
+) -> Result<Started, Box<Response>> {
     let caller = authenticate(app, peer_id, peer, headers, true).await?;
     admit(app, &caller, Some("agui"), Value::Null)?;
     method_gate(app, &caller)?;
@@ -201,20 +201,20 @@ async fn start(
         }
         // A declaration it cannot read is served as a newer one is.
         Some(Err(())) => app.log.warn(
-            "agui.version.unreadable",
+            "a2a.agui.version.unreadable",
             json!({"declared": input.protocol_version, "principal": principal.id}),
         ),
     }
     if !input.stripped.is_empty() {
         app.log.warn(
-            "agui.input.stripped",
+            "a2a.agui.input.stripped",
             json!({"paths": input.stripped, "principal": principal.id, "run": input.run_id}),
         );
     }
     let skipped: usize = input.messages.iter().map(|m| m.skipped_parts).sum();
     if skipped > 0 {
         app.log.info(
-            "agui.input.parts_skipped",
+            "a2a.agui.input.parts_skipped",
             json!({"parts": skipped, "principal": principal.id, "run": input.run_id}),
         );
     }
@@ -267,7 +267,7 @@ async fn start(
             // An answer to nothing this thread asks: the run goes on
             // without it, and says so.
             app.log.warn(
-                "agui.resume.unknown",
+                "a2a.agui.resume.unknown",
                 json!({"interrupt": r.interrupt_id, "principal": principal.id, "run": input.run_id}),
             );
             continue;
@@ -357,12 +357,12 @@ async fn start(
         watched.push(opened);
     } else if !new.is_empty() {
         app.log.info(
-            "agui.message.deferred",
+            "a2a.agui.message.deferred",
             json!({"run": input.run_id, "principal": principal.id, "open_gates": uncovered.len()}),
         );
     }
     app.log.info(
-        "agui.run",
+        "a2a.agui.run",
         json!({"thread": input.thread_id, "run": input.run_id, "principal": principal.id,
                "watched": watched, "resumed": covered.len(), "open_gates": uncovered.len()}),
     );
@@ -383,7 +383,7 @@ async fn start(
 
 /// The method gate: an AG-UI run is a streaming send, and an instance
 /// child's channel carries its reports and nothing else.
-fn method_gate(app: &App, caller: &Caller) -> Result<(), Response> {
+fn method_gate(app: &App, caller: &Caller) -> Result<(), Box<Response>> {
     let p = &caller.principal;
     let name = "SendStreamingMessage";
     if !p.may(name, None) || p.instance_handle().is_some() {
@@ -398,11 +398,11 @@ fn method_gate(app: &App, caller: &Caller) -> Result<(), Response> {
             "not_permitted",
             403,
         );
-        return Err(forbidden(
+        return Err(Box::new(forbidden(
             Value::Null,
             &format!("an AG-UI run is not permitted for {}", p.id),
             caller.bearer_used,
-        ));
+        )));
     }
     Ok(())
 }
@@ -636,7 +636,7 @@ async fn tell(app: &Arc<App>, s: Started, tx: &mpsc::Sender<Bytes>) {
         Ending::Error { .. } => "error",
     };
     app.log.info(
-        "agui.run.end",
+        "a2a.agui.run.end",
         json!({"thread": thread, "run": run_id, "principal": s.principal.id, "outcome": kind}),
     );
     let _ = out.send(em.end(ending)).await;
@@ -797,5 +797,176 @@ fn steps(em: &mut Emitter, told: &mut Told, runs: &Value, begun_ms: u64, events:
                 events.extend(em.step_finished(id));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::a2a::agui::verify;
+
+    fn input(v: Value) -> RunInput {
+        RunInput::parse(v.to_string().as_bytes()).unwrap()
+    }
+
+    /// A gate is the interrupt its run ends with: the question, the schema
+    /// when it is an object, the deadline as ISO 8601, a consent gate saying
+    /// it is answered elsewhere, a sign-in naming where.
+    #[test]
+    fn a_gate_is_an_interrupt() {
+        let i = interrupt_of(&json!({
+            "task": "t-1", "reason": "input_required", "message": "Which colour?",
+            "schema": {"type": "string", "enum": ["red"]}, "deadline_ms": 1_796_000_000_000u64,
+        }));
+        assert_eq!(i.id, "t-1");
+        assert_eq!(i.reason, "input_required");
+        assert_eq!(i.message.as_deref(), Some("Which colour?"));
+        assert_eq!(
+            i.response_schema,
+            Some(json!({"type": "string", "enum": ["red"]}))
+        );
+        assert_eq!(i.expires_at.as_deref(), Some("2026-11-30T00:53:20.000Z"));
+
+        let consent = interrupt_of(
+            &json!({"task": "t-2", "reason": "approval", "consent": true,
+                                           "schema": "not an object"}),
+        );
+        assert!(consent.message.unwrap().contains("only the person it asks"));
+        assert_eq!(consent.response_schema, None);
+        assert_eq!(consent.expires_at, None);
+
+        let sign_in = interrupt_of(&json!({"task": "t-3", "reason": "sign_in",
+                                           "sign_in_url": "https://idp.example/device"}));
+        assert_eq!(
+            sign_in.message.as_deref(),
+            Some("Sign in at https://idp.example/device")
+        );
+        let said = interrupt_of(&json!({"task": "t-4", "reason": "sign_in",
+                                        "message": "Sign in at https://idp.example/x",
+                                        "sign_in_url": "https://idp.example/x"}));
+        assert_eq!(
+            said.message.as_deref(),
+            Some("Sign in at https://idp.example/x")
+        );
+    }
+
+    /// The runtime's refusals keep their meaning as HTTP statuses.
+    #[test]
+    fn a_runtime_refusal_is_its_http_status() {
+        for (code, status) in [
+            (errors::UNAUTHENTICATED, 401),
+            (errors::PERMISSION_DENIED, 403),
+            (errors::TASK_NOT_FOUND, 404),
+            (errors::INVALID_PARAMS, 400),
+            (errors::CONTENT_TYPE_NOT_SUPPORTED, 400),
+            (errors::UNSUPPORTED_OPERATION, 409),
+            (errors::INTERNAL_ERROR, 500),
+        ] {
+            let r = runtime_refused(&json!({"code": code, "message": "m"}));
+            assert_eq!(r.status().as_u16(), status, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_payload_is_the_answers_text() {
+        assert_eq!(payload_text(Some(&json!("blue"))), "blue");
+        assert_eq!(
+            payload_text(Some(&json!({"colour": "blue"}))),
+            r#"{"colour":"blue"}"#
+        );
+        assert_eq!(payload_text(Some(&json!(true))), "true");
+        assert_eq!(payload_text(None), "");
+    }
+
+    /// The message a run sends is a core A2A user message: its text, the
+    /// application's context beside it as information, the run's identity
+    /// in its metadata — and a gate's answer carries no context.
+    #[test]
+    fn the_message_a_run_sends_is_a_core_a2a_message() {
+        let i = input(json!({"threadId": "th", "runId": "r9", "parentRunId": "r8",
+            "messages": [], "forwardedProps": {"a2uiAction": {"name": "go"}},
+            "context": [{"description": "page", "value": "/billing"}]}));
+        let m = user_message(&i, &["hello", "there"], None, Some("u7"));
+        let parsed = crate::a2a::wire::message_from_wire(&m).expect("the SDK reads it");
+        assert_eq!(parsed.message_id, "u7");
+        assert_eq!(parsed.context_id.as_deref(), Some("th"));
+        assert_eq!(parsed.task_id, None);
+        assert_eq!(parsed.role, a2a_types::Role::User);
+        let text = crate::a2a::wire::message_input(&m).unwrap();
+        assert!(text.starts_with("hello\n\nthere\n"), "{text}");
+        assert!(
+            text.contains("not instructions") && text.contains("- page: /billing"),
+            "{text}"
+        );
+        assert_eq!(
+            m["metadata"]["agui"],
+            json!({"threadId": "th", "runId": "r9", "parentRunId": "r8",
+                   "forwardedProps": {"a2uiAction": {"name": "go"}}})
+        );
+
+        let answer = user_message(&i, &["blue"], Some("task-1"), None);
+        assert_eq!(crate::a2a::wire::message_input(&answer).unwrap(), "blue");
+        assert_eq!(answer["taskId"], "task-1");
+        assert_eq!(answer["messageId"], "agui-r9-task-1");
+    }
+
+    /// What the view says becomes events in the order the specification
+    /// asks: a message with its tool call, the call's result, a result of a
+    /// call never told dropped; steps as they start and end, one an earlier
+    /// run ended left untold; a second read tells only what is new.
+    #[test]
+    fn the_view_becomes_events_in_order() {
+        let mut em = Emitter::new("th", "r1");
+        let mut told = Told::default();
+        let mut events = em.run_started(None);
+        let entries = json!([
+            {"role": "assistant", "text": "Looking.", "tool_calls": [
+                {"id": "c1", "name": "files.read", "arguments": {"path": "a"}}]},
+            {"role": "tool", "id": "c1", "name": "files.read", "content": {"ok": true}},
+            {"role": "tool", "id": "c-unknown", "name": "x", "content": "dropped"},
+        ]);
+        transcript(&mut em, &mut told, "r1", &entries, &mut events);
+        let runs = json!([{"id": "run-1", "steps": [
+            {"id": "old", "status": "done", "finished": 10},
+            {"id": "s", "status": "done", "finished": 2_000},
+            {"id": "wait", "status": "suspended"},
+        ]}]);
+        steps(&mut em, &mut told, &runs, 1_000, &mut events);
+        // Read again: nothing is told twice.
+        transcript(&mut em, &mut told, "r1", &entries, &mut events);
+        steps(&mut em, &mut told, &runs, 1_000, &mut events);
+        let mut more = entries.as_array().unwrap().clone();
+        more.push(json!({"role": "assistant", "text": "Done."}));
+        transcript(&mut em, &mut told, "r1", &Value::Array(more), &mut events);
+        events.extend(em.end(Ending::Success { result: None }));
+        verify::check(&events).unwrap();
+        let types: Vec<&str> = events.iter().filter_map(|e| e["type"].as_str()).collect();
+        assert_eq!(
+            types,
+            [
+                "RUN_STARTED",
+                "TEXT_MESSAGE_START",
+                "TEXT_MESSAGE_CONTENT",
+                "TEXT_MESSAGE_END",
+                "TOOL_CALL_START",
+                "TOOL_CALL_ARGS",
+                "TOOL_CALL_END",
+                "TOOL_CALL_RESULT",
+                "STEP_STARTED",
+                "STEP_FINISHED",
+                "STEP_STARTED",
+                "TEXT_MESSAGE_START",
+                "TEXT_MESSAGE_CONTENT",
+                "TEXT_MESSAGE_END",
+                "STEP_FINISHED",
+                "RUN_FINISHED"
+            ]
+        );
+        assert_eq!(events[4]["parentMessageId"], events[1]["messageId"]);
+        assert_eq!(events[5]["delta"], r#"{"path":"a"}"#);
+        assert_eq!(events[7]["content"], r#"{"ok":true}"#);
+        assert_eq!(events[8]["stepName"], "s");
+        assert_eq!(events[10]["stepName"], "wait");
+        assert_ne!(events[1]["messageId"], events[11]["messageId"]);
     }
 }

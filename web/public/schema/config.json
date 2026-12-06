@@ -142,6 +142,10 @@
           "description": "a secret — from a file it MUST be a `{{secret:NAME}}` / `{{secret-file:PATH}}` reference; env/flag values may be inline",
           "type": "string"
         },
+        "credential": {
+          "description": "kind forwarded: the issuer's forward credential sent",
+          "type": "string"
+        },
         "device_authorization_url": {
           "type": "string"
         },
@@ -151,6 +155,10 @@
             "auto",
             "off"
           ]
+        },
+        "from": {
+          "description": "kind forwarded (http.endpoints and mcp.servers only): the a2a.inbound_tokens issuer, by its name, whose verified caller forwarded the credential. The endpoint must match the credential's to; the call is made only for that caller's work (no_delegation otherwise), with a value it still holds (subject_expired otherwise), to a URL its to matches (forward_not_permitted otherwise, before a byte is sent)",
+          "type": "string"
         },
         "grant": {
           "description": "id_jag (mcp.servers only; needs the xaa feature): an enrolled person's grant, exchanged at their IdP for an ID-JAG and redeemed here; token_exchange (likewise): an RFC 8693 on-behalf-of exchange at the server's own authorization server, which is the person's IdP — both served by the supervisor alone",
@@ -197,7 +205,8 @@
             "static",
             "oauth2",
             "aws",
-            "spiffe"
+            "spiffe",
+            "forwarded"
           ]
         },
         "max_at_age": {
@@ -213,6 +222,10 @@
             "fail",
             "ask"
           ]
+        },
+        "prefix": {
+          "description": "kind forwarded: what precedes the value in header (default `Bearer `, RFC 6750); header defaults to Authorization",
+          "type": "string"
         },
         "region": {
           "type": "string"
@@ -286,7 +299,7 @@
           "type": "object"
         },
         "tools_file": {
-          "description": "grant id_jag, tools_from file: a tools/list result",
+          "description": "grant id_jag, tools_from file: a tools/list result; required under kind forwarded on an MCP server",
           "type": "string"
         },
         "tools_from": {
@@ -3230,6 +3243,14 @@
                 },
                 "type": "array"
               },
+              "claims": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "what of a verified token the caller's work reads as caller.<name> — in workflow templates, a routed run's payload caller and the prompt template: each a top-level claim name, or an RFC 6901 JSON Pointer into nested claims (`/app/installationId`; `~1` for `/`, `~0` for `~`) that must resolve to a non-empty string. Context, never a credential: a URL built from one is still held to to. Needs name. At most 16; principal and labels are the caller object's own",
+                "maxProperties": 16,
+                "type": "object"
+              },
               "clients": {
                 "description": "the front-end clients (azp, cid or client_id) that may call; a token from any other is refused. Required, except under assertion, where it is refused",
                 "items": {
@@ -3243,6 +3264,42 @@
                   "authorization_code",
                   "device_code"
                 ]
+              },
+              "forward": {
+                "additionalProperties": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "header": {
+                      "description": "the request header it arrives in: never authorization, a hop-by-hop header, or another credential's. A value over 16 KiB is dropped",
+                      "type": "string"
+                    },
+                    "to": {
+                      "description": "the URL patterns it may be sent to: https:// (plain http only to a loopback host), a host exactly, * in the path alone (any run of characters); without *, the path and any path under it",
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 16,
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "ttl": {
+                      "description": "how long a value is held, at most 24h; a value that is a JWT expires at its own exp when that is sooner",
+                      "type": [
+                        "string",
+                        "integer"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "header",
+                    "ttl",
+                    "to"
+                  ],
+                  "type": "object"
+                },
+                "description": "the credentials a verified caller of this issuer forwards in request headers, by name (RFC 0058 §5): captured only once its token or assertion verified, held in memory with its inbound session — never persisted, logged or shown to a model — and sent only by an auth: {kind: forwarded, from: <this name>, credential: <name>} block, for that caller's work, to a URL its to matches. A later request replaces the value; one without the header keeps it until it expires. Needs name. At most 8",
+                "maxProperties": 8,
+                "type": "object"
               },
               "issuer": {
                 "description": "the issuer, pinned: every token's iss must equal it byte for byte, and an authorization server's metadata's issuer too (https; plain http only to a loopback host). An assertion issuer's is any StringOrURI (RFC 7519 §2), such as forge/invocation-token",
@@ -3266,7 +3323,7 @@
                 ]
               },
               "name": {
-                "description": "the card's scheme name; default enterprise for the first issuer, enterprise-<n> for the n-th",
+                "description": "the card's scheme name; default enterprise for the first issuer, enterprise-<n> for the n-th. Required with forward or claims: auth.from names the issuer by it",
                 "type": "string"
               },
               "profile": {

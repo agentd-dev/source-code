@@ -519,6 +519,9 @@ mod tests {
             trusted_output: None,
             subject: None,
             dpop: None,
+            from: None,
+            credential: None,
+            prefix: None,
         }
     }
 

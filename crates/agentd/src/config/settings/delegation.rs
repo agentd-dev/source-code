@@ -725,6 +725,15 @@ pub fn is_delegated(m: &super::McpServer) -> bool {
         .is_some_and(|a| matches!(a.grant, Some(OAuthGrant::IdJag | OAuthGrant::TokenExchange)))
 }
 
+/// Whether `m` sends the credential the work's caller forwarded (`auth:
+/// {kind: forwarded}`, RFC 0058 §5): a server the supervisor alone dials,
+/// as a delegated one, with no grant, IdP or template.
+pub fn is_forwarded(m: &super::McpServer) -> bool {
+    m.auth
+        .as_ref()
+        .is_some_and(|a| a.kind == super::AuthKind::Forwarded)
+}
+
 /// Whether `m` is a delegated server of `grant: token_exchange` (M1b).
 pub fn is_exchange(m: &super::McpServer) -> bool {
     m.auth
@@ -905,6 +914,11 @@ pub fn document_declared(
         let Some(auth) = srv.get("auth").and_then(Value::as_object) else {
             continue;
         };
+        if auth.get("kind").and_then(Value::as_str) == Some("forwarded") {
+            out.push(format!(
+                "mcp.servers[{i}].auth.kind: forwarded (document_may_not_forward)"
+            ));
+        }
         if let Some(g) = auth.get("grant").and_then(Value::as_str)
             && matches!(g, "id_jag" | "token_exchange")
         {
@@ -916,6 +930,20 @@ pub fn document_declared(
             if auth.contains_key(*f) {
                 out.push(format!("mcp.servers[{i}].auth.{f}"));
             }
+        }
+    }
+    // A caller's forwarded credential goes where the operator pinned it.
+    for (name, ep) in fragment
+        .get("http")
+        .and_then(|h| h.get("endpoints"))
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        if ep.pointer("/auth/kind").and_then(Value::as_str) == Some("forwarded") {
+            out.push(format!(
+                "http.endpoints.{name}.auth.kind: forwarded (document_may_not_forward)"
+            ));
         }
     }
     fn walk(v: &Value, at: &str, reserved: &BTreeSet<String>, out: &mut Vec<String>) {

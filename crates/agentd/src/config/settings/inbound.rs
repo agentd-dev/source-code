@@ -27,6 +27,13 @@
 //! verified by the same issuers with the webhook's own audience, a short
 //! life and a `jti` that is never accepted twice.
 //!
+//! An issuer's `forward` names the credentials its verified callers hand
+//! over in request headers, each held for that caller's work alone and sent
+//! only to the URLs its `to` pins; its `claims` name what of a verified
+//! token the work reads as `caller.<name>` (RFC 0058 §5). Both need the
+//! issuer's explicit `name`, which an `auth: {kind: forwarded, from}` block
+//! names it by.
+//!
 //! Parsed whatever the build; without the `a2a` and `oauth` features it is
 //! refused by name.
 
@@ -113,7 +120,61 @@ pub struct InboundIssuer {
     /// nothing.
     #[serde(default)]
     pub scopes_to_skills: BTreeMap<String, Vec<String>>,
+    /// The credentials a verified caller of this issuer forwards, by name
+    /// (RFC 0058 §5): the header each arrives in, how long it is held, and
+    /// where it may be sent. Needs `name`.
+    #[serde(default)]
+    pub forward: BTreeMap<String, Forward>,
+    /// The claims of a verified token a run started by its caller reads as
+    /// `caller.<name>`: each a top-level claim name or an RFC 6901 JSON
+    /// Pointer. Needs `name`.
+    #[serde(default)]
+    pub claims: BTreeMap<String, String>,
 }
+
+/// `a2a.inbound_tokens[].forward.<name>`: a credential a verified caller
+/// hands over in a request header, for calling it back on the endpoints
+/// `to` pins (RFC 0058 §5).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Forward {
+    /// The request header it arrives in.
+    pub header: String,
+    /// How long a value is held: a JWT's own `exp`, when that is sooner.
+    pub ttl: Dur,
+    /// The URL patterns it may be sent to: `https://` (plain `http` only to
+    /// a loopback host), `*` only in the path.
+    pub to: Vec<String>,
+}
+
+/// The most credentials one issuer forwards.
+pub const FORWARD_CAP: usize = 8;
+/// The most `to` patterns one credential has.
+pub const FORWARD_TO_CAP: usize = 16;
+/// The most claims one issuer exposes.
+pub const CLAIMS_CAP: usize = 16;
+/// The longest a forwarded credential is held.
+pub const FORWARD_TTL_CAP: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+/// The largest forwarded value kept; a longer one is dropped.
+pub const FORWARD_VALUE_CAP: usize = 16 * 1024;
+/// The headers a credential may not arrive in: the caller's own
+/// credential, and the hop-by-hop and framing headers (RFC 9110 §7.6.1).
+pub const FORWARD_HEADERS_REFUSED: &[&str] = &[
+    "authorization",
+    "proxy-authorization",
+    "proxy-authenticate",
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+    "host",
+    "content-length",
+];
+/// The names a claim may not take: the `caller` object's own keys.
+const CLAIMS_RESERVED: &[&str] = &["principal", "labels"];
 
 /// An issuer's quirks pack.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -274,6 +335,304 @@ impl InboundIssuer {
                 .then(|| format!("{}/v1/keys", self.issuer.trim_end_matches('/')))
         })
     }
+}
+
+/// Whether `name` is a forwarded credential's or a claim's name: 1..=64 of
+/// `A-Z a-z 0-9 _`, a letter first, so it reads as `caller.<name>`.
+fn ident_ok(name: &str) -> bool {
+    name.len() <= 64
+        && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// Whether `h` is a header name: an RFC 9110 §5.6.2 token.
+pub fn header_name_ok(h: &str) -> bool {
+    !h.is_empty()
+        && h.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
+/// `url` as (scheme, authority lowercased, path without query or
+/// fragment); `None` for no absolute http(s) URL with a host, or one with
+/// userinfo.
+fn url_parts(url: &str) -> Option<(String, String, String)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "https" && scheme != "http" {
+        return None;
+    }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let path = tail.split(['?', '#']).next().unwrap_or("");
+    Some((scheme, authority.to_ascii_lowercase(), path.to_string()))
+}
+
+/// Why `pattern` is no `to` pattern, or `None` when it is one: an
+/// `https://` URL (plain `http` only to a loopback host) with a host and no
+/// userinfo, `*` only in its path, no query or fragment, no dot-segment.
+pub fn to_pattern_refusal(pattern: &str) -> Option<&'static str> {
+    let Some((scheme, authority, _)) = url_parts(pattern) else {
+        return Some("an absolute https:// URL with a host and no userinfo");
+    };
+    if authority.contains('*') {
+        return Some("`*` is allowed only in the path, never in the host");
+    }
+    if scheme == "http" && !super::delegation::https_or_loopback(pattern) {
+        return Some("https:// (plain http only to a loopback host)");
+    }
+    if pattern.contains(['?', '#']) {
+        return Some("no query or fragment: a pattern matches a path");
+    }
+    if super::has_dot_segment(pattern) {
+        return Some("no dot-segment (`.` or `..`) in its path");
+    }
+    None
+}
+
+/// Whether `url` falls under `to`: one pattern's scheme and host (and port)
+/// exactly, and its path — `*` matching any run of characters, `/`
+/// included; without a `*`, the pattern's path or any path under it, the
+/// rule an `http.endpoints` entry matches by. A URL with a dot-segment or
+/// userinfo, and a pattern that is no pattern, match nothing. The query is
+/// not the path.
+pub fn forward_allows(to: &[String], url: &str) -> bool {
+    if super::has_dot_segment(url) {
+        return false;
+    }
+    let Some((scheme, authority, path)) = url_parts(url) else {
+        return false;
+    };
+    to.iter().any(|p| {
+        if to_pattern_refusal(p).is_some() {
+            return false;
+        }
+        let Some((ps, pa, pp)) = url_parts(p) else {
+            return false;
+        };
+        if ps != scheme || pa != authority {
+            return false;
+        }
+        if pp.contains('*') {
+            glob(&pp, &path)
+        } else {
+            pp.is_empty()
+                || pp == "/"
+                || path == pp
+                || (path.starts_with(&pp)
+                    && (pp.ends_with('/') || path.as_bytes().get(pp.len()) == Some(&b'/')))
+        }
+    })
+}
+
+/// Whether an `http.endpoints` entry at `endpoint` reaches a URL `to`
+/// matches: the endpoint itself matches, or a pattern of its scheme and
+/// host lies under its path — the pattern's path, up to its first `*`, is
+/// the endpoint's path or one below it. A step's URL under the endpoint is
+/// still held to `to` when it is sent.
+pub fn forward_reaches(to: &[String], endpoint: &str) -> bool {
+    if forward_allows(to, endpoint) {
+        return true;
+    }
+    let Some((scheme, authority, path)) = url_parts(endpoint) else {
+        return false;
+    };
+    if super::has_dot_segment(endpoint) {
+        return false;
+    }
+    let ep = path.trim_end_matches('/');
+    to.iter().any(|p| {
+        if to_pattern_refusal(p).is_some() {
+            return false;
+        }
+        let Some((ps, pa, pp)) = url_parts(p) else {
+            return false;
+        };
+        let fixed = pp.split('*').next().unwrap_or("");
+        ps == scheme
+            && pa == authority
+            && (ep.is_empty() || fixed == ep || fixed.starts_with(&format!("{ep}/")))
+    })
+}
+
+/// A `*`-only glob over bytes: `*` matches any run, every other byte
+/// itself.
+fn glob(pattern: &str, text: &str) -> bool {
+    let (p, t) = (pattern.as_bytes(), text.as_bytes());
+    let (mut pi, mut ti) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while ti < t.len() {
+        if pi < p.len() && p[pi] == b'*' {
+            star = Some((pi, ti));
+            pi += 1;
+        } else if pi < p.len() && p[pi] == t[ti] {
+            pi += 1;
+            ti += 1;
+        } else if let Some((sp, st)) = star {
+            pi = sp + 1;
+            ti = st + 1;
+            star = Some((sp, st + 1));
+        } else {
+            return false;
+        }
+    }
+    p[pi..].iter().all(|b| *b == b'*')
+}
+
+/// The `a2a.inbound_tokens` issuer whose explicit `name` is `name`: what
+/// `auth.from` names.
+pub fn issuer_named<'a>(s: &'a Settings, name: &str) -> Option<&'a InboundIssuer> {
+    s.a2a
+        .inbound_tokens
+        .iter()
+        .find(|t| t.name.as_deref() == Some(name))
+}
+
+/// What refuses an `auth: {kind: forwarded}` block at `at` that sends to
+/// `url` — an MCP server's endpoint (`exact`), which every call goes to and
+/// `to` must match; an `http.endpoints` entry's, which must reach a URL `to`
+/// matches ([`forward_reaches`]): a `from` that names no issuer with that
+/// credential, a URL outside the credential's `to`, a `header` that is no
+/// header, and every field of another kind.
+pub fn forwarded_auth_refusals(
+    s: &Settings,
+    auth: &super::Auth,
+    at: &str,
+    url: &str,
+    exact: bool,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if !cfg!(all(feature = "a2a", feature = "oauth")) {
+        out.push(format!(
+            "{at}: auth.kind forwarded needs the `a2a` and `oauth` features (build with --features a2a,oauth)"
+        ));
+        return out;
+    }
+    let (Some(from), Some(cred)) = (auth.from.as_deref(), auth.credential.as_deref()) else {
+        out.push(format!(
+            "{at}: auth.kind forwarded needs `from` (an a2a.inbound_tokens issuer's name) and `credential` (one of its forward names)"
+        ));
+        return out;
+    };
+    match issuer_named(s, from) {
+        None => out.push(format!(
+            "{at}.auth.from {from:?} names no a2a.inbound_tokens issuer by its name"
+        )),
+        Some(t) => match t.forward.get(cred) {
+            None => out.push(format!(
+                "{at}.auth.credential {cred:?} is no forward credential of issuer {from:?}"
+            )),
+            Some(f)
+                if !(if exact {
+                    forward_allows(&f.to, url)
+                } else {
+                    forward_reaches(&f.to, url)
+                }) =>
+            {
+                out.push(format!(
+                    "{at}: {url} is outside a2a.inbound_tokens {from:?} forward.{cred}.to {:?}: the credential is sent nowhere else",
+                    f.to
+                ))
+            }
+            Some(_) => {}
+        },
+    }
+    if let Some(h) = &auth.header {
+        let lower = h.to_ascii_lowercase();
+        if !header_name_ok(h)
+            || (lower != "authorization" && FORWARD_HEADERS_REFUSED.contains(&lower.as_str()))
+        {
+            out.push(format!(
+                "{at}.auth.header {h:?}: a request header name, never a hop-by-hop one"
+            ));
+        }
+    }
+    if auth
+        .prefix
+        .as_deref()
+        .is_some_and(|p| p.chars().any(|c| c.is_control()))
+    {
+        out.push(format!("{at}.auth.prefix: no control character"));
+    }
+    let others = [
+        ("issuer", auth.issuer.is_some()),
+        ("token_url", auth.token_url.is_some()),
+        (
+            "device_authorization_url",
+            auth.device_authorization_url.is_some(),
+        ),
+        ("authorization_url", auth.authorization_url.is_some()),
+        ("client_id", auth.client_id.is_some()),
+        ("client_secret", auth.client_secret.is_some()),
+        ("client_auth", auth.client_auth.is_some()),
+        ("grant", auth.grant.is_some()),
+        ("scopes", !auth.scopes.is_empty()),
+        ("audience", auth.audience.is_some()),
+        ("resource", auth.resource.is_some()),
+        ("token", auth.token.is_some()),
+        ("value", auth.value.is_some()),
+        ("region", auth.region.is_some()),
+        ("service", auth.service.is_some()),
+        ("source", auth.source.is_some()),
+        ("svid", auth.svid.is_some()),
+        ("jwt_svid_file", auth.jwt_svid_file.is_some()),
+        ("idp", auth.idp.is_some()),
+        ("subject", auth.subject.is_some()),
+        ("id_jag", auth.id_jag.is_some()),
+        ("id_jag_reuse", auth.id_jag_reuse.is_some()),
+        ("tool_scopes", !auth.tool_scopes.is_empty()),
+        ("scope_mode", auth.scope_mode.is_some()),
+        ("allow_unbound_at", auth.allow_unbound_at.is_some()),
+        ("attribution", auth.attribution.is_some()),
+        ("max_at_age", auth.max_at_age.is_some()),
+        ("dpop", auth.dpop.is_some()),
+        ("on_revoked", auth.on_revoked.is_some()),
+    ];
+    for (f, set) in others {
+        if set {
+            out.push(format!(
+                "{at}.auth.{f}: not a field of auth.kind forwarded, which sends what the caller forwarded"
+            ));
+        }
+    }
+    out
+}
+
+/// What refuses MCP server `m`, whose `auth` is `kind: forwarded`: the
+/// block's own refusals, and what a server the supervisor alone dials
+/// needs — the `xaa` feature its machinery is built in, a `tools_file` (no
+/// enrolment lists a forwarding server's tools), and a trifecta tag, as
+/// every delegated server carries.
+pub fn forwarded_mcp_refusals(s: &Settings, m: &super::McpServer) -> Vec<String> {
+    let at = format!("mcp.servers.{}", m.name);
+    let Some(auth) = &m.auth else {
+        return Vec::new();
+    };
+    let mut out = forwarded_auth_refusals(s, auth, &at, &m.endpoint, true);
+    if !cfg!(feature = "xaa") {
+        out.push(format!(
+            "{at}: auth.kind forwarded on an MCP server needs the `xaa` feature, whose supervisor makes delegated calls (build with --features xaa); an http.endpoints entry forwards without it"
+        ));
+    }
+    match (auth.tools_from, &auth.tools_file) {
+        (None | Some(super::delegation::ToolsFrom::File), Some(_)) => {}
+        _ => out.push(format!(
+            "{at}.auth.tools_file: required under auth.kind forwarded — the server's tool catalogue, as no enrolment lists it"
+        )),
+    }
+    if m.tags.values().flatten().next().is_none() {
+        out.push(format!(
+            "{at}: a forwarding server needs a trifecta tag (sensitive, egress, untrusted_input) — what a caller's platform answers is anyone's to write"
+        ));
+    }
+    if m.oauth.is_some() || m.aauth.is_some() {
+        out.push(format!(
+            "{at}: a forwarding server presents the caller's credential alone — drop oauth and aauth"
+        ));
+    }
+    out
 }
 
 /// The card's scheme name of the `i`-th issuer.
@@ -604,6 +963,9 @@ pub(crate) fn validate(s: &Settings, d: &mut Diagnostics) {
                 }
             }
         }
+        for e in forward_refusals(&at, t) {
+            err(e);
+        }
     }
     // Rules naming a token's issuer.
     for (i, p) in a.principals.iter().enumerate() {
@@ -671,6 +1033,77 @@ pub(crate) fn validate(s: &Settings, d: &mut Diagnostics) {
             err(e);
         }
     }
+}
+
+/// What refuses issuer `t`'s `forward` and `claims`, at `at` (RFC 0058 §5).
+fn forward_refusals(at: &str, t: &InboundIssuer) -> Vec<String> {
+    let mut out = Vec::new();
+    if t.forward.is_empty() && t.claims.is_empty() {
+        return out;
+    }
+    // `auth.from` and the operator read an issuer by its name: a default
+    // one (`enterprise-<n>`) moves when an issuer is added before it.
+    if t.name.is_none() {
+        out.push(format!(
+            "{at}: forward and claims need the issuer's name, which auth.from names it by"
+        ));
+    }
+    if t.forward.len() > FORWARD_CAP {
+        out.push(format!("{at}.forward: at most {FORWARD_CAP} credentials"));
+    }
+    if t.claims.len() > CLAIMS_CAP {
+        out.push(format!("{at}.claims: at most {CLAIMS_CAP} claims"));
+    }
+    let mut headers: BTreeMap<String, &str> = BTreeMap::new();
+    for (name, f) in &t.forward {
+        let at = format!("{at}.forward.{name}");
+        if !ident_ok(name) {
+            out.push(format!(
+                "{at}: a credential's name is 1..=64 of A-Z a-z 0-9 _, a letter first"
+            ));
+        }
+        let lower = f.header.to_ascii_lowercase();
+        if !header_name_ok(&f.header) {
+            out.push(format!("{at}.header {:?}: a request header name", f.header));
+        } else if FORWARD_HEADERS_REFUSED.contains(&lower.as_str()) {
+            out.push(format!(
+                "{at}.header {:?}: the caller's own credential, or a hop-by-hop or framing header — never a forwarded one",
+                f.header
+            ));
+        }
+        if let Some(other) = headers.insert(lower, name) {
+            out.push(format!(
+                "{at}.header {:?} is also forward.{other}'s",
+                f.header
+            ));
+        }
+        if f.ttl.0.is_zero() || f.ttl.0 > FORWARD_TTL_CAP {
+            out.push(format!("{at}.ttl: between 1s and 24h"));
+        }
+        if f.to.is_empty() || f.to.len() > FORWARD_TO_CAP {
+            out.push(format!(
+                "{at}.to: 1..={FORWARD_TO_CAP} URL patterns the credential may be sent to"
+            ));
+        }
+        for p in &f.to {
+            if let Some(why) = to_pattern_refusal(p) {
+                out.push(format!("{at}.to {p:?}: {why}"));
+            }
+        }
+    }
+    for (name, claim) in &t.claims {
+        if !ident_ok(name) || CLAIMS_RESERVED.contains(&name.as_str()) {
+            out.push(format!(
+                "{at}.claims.{name}: a name is 1..=64 of A-Z a-z 0-9 _, a letter first, and none of {CLAIMS_RESERVED:?}"
+            ));
+        }
+        if !claim_ok(claim) {
+            out.push(format!(
+                "{at}.claims.{name} {claim:?}: a claim name, or an RFC 6901 JSON Pointer (a leading /, ~ only as ~0 or ~1)"
+            ));
+        }
+    }
+    out
 }
 
 /// What refuses a webhook route a person's token signs — issuer `issuer`,
@@ -889,6 +1322,306 @@ mod tests {
             errors(rule)
                 .iter()
                 .any(|m| m.contains("blocking_wait: more than 0"))
+        );
+    }
+
+    /// RFC 0058 §5: `to` holds a URL by its scheme and host exactly and its
+    /// path — `*` in the path alone, the http.endpoints rule without one —
+    /// and a dot-segment, userinfo or another host matches nothing.
+    #[test]
+    fn a_forwarded_credential_goes_only_where_to_matches() {
+        let to = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let jira = to(&["https://api.atlassian.com/ex/jira/*"]);
+        assert!(forward_allows(
+            &jira,
+            "https://api.atlassian.com/ex/jira/abc/rest/api/3/issue/P-1/comment"
+        ));
+        assert!(forward_allows(
+            &jira,
+            "https://API.atlassian.com/ex/jira/x?y=1"
+        ));
+        assert!(!forward_allows(
+            &jira,
+            "https://api.atlassian.com/ex/confluence/x"
+        ));
+        assert!(!forward_allows(&jira, "https://api.atlassian.com/ex/jira"));
+        assert!(!forward_allows(&jira, "http://api.atlassian.com/ex/jira/x"));
+        assert!(!forward_allows(
+            &jira,
+            "https://api.atlassian.com:444/ex/jira/x"
+        ));
+        assert!(!forward_allows(&jira, "https://evil.example/ex/jira/x"));
+        assert!(!forward_allows(
+            &jira,
+            "https://u@api.atlassian.com/ex/jira/x"
+        ));
+        // A dot-segment, plain or encoded, matches nothing.
+        assert!(!forward_allows(
+            &jira,
+            "https://api.atlassian.com/ex/jira/../../admin"
+        ));
+        assert!(!forward_allows(
+            &jira,
+            "https://api.atlassian.com/ex/jira/%2e%2e/x"
+        ));
+        // Without `*`: the path, and any path under it — never a sibling.
+        let api = to(&["https://api.example/v1"]);
+        assert!(forward_allows(&api, "https://api.example/v1"));
+        assert!(forward_allows(&api, "https://api.example/v1/issues"));
+        assert!(!forward_allows(&api, "https://api.example/v10"));
+        // A star in the middle.
+        let mid = to(&["https://api.example/t/*/comments"]);
+        assert!(forward_allows(&mid, "https://api.example/t/42/comments"));
+        assert!(!forward_allows(&mid, "https://api.example/t/42/likes"));
+        // An http.endpoints entry reaches a pattern below its path; an MCP
+        // server's endpoint must match one.
+        assert!(forward_reaches(&mid, "https://api.example/t"));
+        assert!(forward_reaches(&mid, "https://api.example/t/"));
+        assert!(forward_reaches(&jira, "https://api.atlassian.com/ex/jira"));
+        assert!(!forward_reaches(&mid, "https://api.example/u"));
+        assert!(!forward_reaches(&mid, "https://api.example/tt"));
+        assert!(!forward_reaches(&mid, "https://other.example/t"));
+        assert!(!forward_allows(&mid, "https://api.example/t"));
+        // A host wildcard is no pattern, and matches nothing.
+        let host = to(&["https://*.atlassian.com/ex/*"]);
+        assert!(!forward_allows(&host, "https://api.atlassian.com/ex/jira"));
+        assert_eq!(
+            to_pattern_refusal("https://*.atlassian.com/ex/*"),
+            Some("`*` is allowed only in the path, never in the host")
+        );
+        assert!(to_pattern_refusal("http://api.example/x").is_some());
+        assert!(to_pattern_refusal("http://127.0.0.1:9/x/*").is_none());
+        assert!(to_pattern_refusal("https://api.example/a/../b").is_some());
+        assert!(to_pattern_refusal("https://api.example/a?x=*").is_some());
+    }
+
+    /// RFC 0058 §5: what `forward` and `claims` refuse, and what an `auth:
+    /// {kind: forwarded}` block refuses where it may appear and everywhere
+    /// it may not.
+    #[test]
+    fn forward_claims_and_forwarded_auth_refuse_by_name() {
+        let named = || {
+            let mut p = platform();
+            p["name"] = "platform".into();
+            p["forward"] = serde_json::json!({"user": {"header": "x-forge-oauth-user", "ttl": "4h",
+                "to": ["https://api.atlassian.com/ex/jira/*"]}});
+            p["claims"] = serde_json::json!({"api_base": "/app/apiBaseUrl"});
+            p
+        };
+        let ours = |e: &Vec<String>| {
+            e.iter()
+                .filter(|m| m.contains("inbound_tokens") || m.contains("forward"))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ours(&errors(listener(serde_json::json!([named()])))),
+            Vec::<String>::new()
+        );
+        let refuses = |edit: &dyn Fn(&mut serde_json::Value), says: &str| {
+            let mut t = named();
+            edit(&mut t);
+            let e = errors(listener(serde_json::json!([t])));
+            assert!(e.iter().any(|m| m.contains(says)), "want {says:?} in {e:?}");
+        };
+        refuses(
+            &|t| {
+                t.as_object_mut().unwrap().remove("name");
+            },
+            "forward and claims need the issuer's name",
+        );
+        for h in ["Authorization", "connection", "Transfer-Encoding", "host"] {
+            refuses(
+                &|t| t["forward"]["user"]["header"] = h.into(),
+                "never a forwarded one",
+            );
+        }
+        refuses(
+            &|t| {
+                t["forward"]["system"] = serde_json::json!({"header": "X-Forge-OAuth-User",
+                    "ttl": "1h", "to": ["https://api.atlassian.com/ex/jira/*"]})
+            },
+            "is also forward.",
+        );
+        refuses(
+            &|t| t["forward"]["user"]["ttl"] = "25h".into(),
+            "ttl: between 1s and 24h",
+        );
+        // A missing `ttl` or `to` is the parse's to refuse.
+        let mut no_ttl = named();
+        no_ttl["forward"]["user"]
+            .as_object_mut()
+            .unwrap()
+            .remove("ttl");
+        assert!(serde_json::from_value::<InboundIssuer>(no_ttl).is_err());
+        refuses(
+            &|t| t["forward"]["user"]["to"] = serde_json::json!([]),
+            "1..=16 URL patterns",
+        );
+        refuses(
+            &|t| {
+                t["forward"]["user"]["to"] = serde_json::json!(
+                    (0..17)
+                        .map(|i| format!("https://a.example/{i}"))
+                        .collect::<Vec<_>>()
+                )
+            },
+            "1..=16 URL patterns",
+        );
+        refuses(
+            &|t| t["forward"]["user"]["to"] = serde_json::json!(["https://*.atlassian.com/x/*"]),
+            "never in the host",
+        );
+        refuses(
+            &|t| t["forward"]["user"]["to"] = serde_json::json!(["http://api.atlassian.com/x"]),
+            "plain http only to a loopback host",
+        );
+        refuses(
+            &|t| {
+                for i in 0..9 {
+                    t["forward"][format!("c{i}")] = serde_json::json!({"header": format!("x-c{i}"),
+                        "ttl": "1h", "to": ["https://a.example/*"]});
+                }
+            },
+            "at most 8 credentials",
+        );
+        refuses(
+            &|t| {
+                for i in 0..17 {
+                    t["claims"][format!("c{i}")] = "sub".into();
+                }
+            },
+            "at most 16 claims",
+        );
+        refuses(
+            &|t| t["claims"]["principal"] = "sub".into(),
+            "claims.principal",
+        );
+        refuses(&|t| t["claims"]["api_base"] = "/a~2".into(), "JSON Pointer");
+        // The block that spends it: where it may appear, held to `to`.
+        let with = |http: serde_json::Value, mcp: serde_json::Value| {
+            let doc = serde_json::json!({
+                "agent": {"name": "t", "instruction": "Help."},
+                "intelligence": {"endpoints": "mock:final", "model": "mock"},
+                "a2a": listener(serde_json::json!([named()])),
+                "http": {"endpoints": http},
+                "mcp": {"servers": mcp},
+            });
+            let settings =
+                Settings::from_document(doc.clone(), super::super::MERGED_DOCUMENT).unwrap();
+            let loaded = super::super::Loaded {
+                settings,
+                trace: Default::default(),
+                doc: doc.clone(),
+                file_doc: doc,
+                files: Vec::new(),
+                warnings: Vec::new(),
+            };
+            super::super::validate(&loaded).errors
+        };
+        let fwd =
+            serde_json::json!({"kind": "forwarded", "from": "platform", "credential": "user"});
+        let ok = with(
+            serde_json::json!({"jira": {"endpoint": "https://api.atlassian.com/ex/jira/", "auth": fwd}}),
+            serde_json::json!([]),
+        );
+        assert!(
+            !ok.iter()
+                .any(|m| m.contains("forwarded") || m.contains("auth")),
+            "{ok:?}"
+        );
+        let outside = with(
+            serde_json::json!({"x": {"endpoint": "https://api.atlassian.com/ex/confluence", "auth": fwd}}),
+            serde_json::json!([]),
+        );
+        assert!(
+            outside.iter().any(|m| m.contains("is outside")),
+            "{outside:?}"
+        );
+        let mut bad = fwd.clone();
+        bad["from"] = "nobody".into();
+        let e = with(
+            serde_json::json!({"x": {"endpoint": "https://api.atlassian.com/ex/jira/", "auth": bad}}),
+            serde_json::json!([]),
+        );
+        assert!(
+            e.iter()
+                .any(|m| m.contains("names no a2a.inbound_tokens issuer")),
+            "{e:?}"
+        );
+        let mut bad = fwd.clone();
+        bad["credential"] = "system".into();
+        bad["token"] = "{{secret:T}}".into();
+        let e = with(
+            serde_json::json!({"x": {"endpoint": "https://api.atlassian.com/ex/jira/", "auth": bad}}),
+            serde_json::json!([]),
+        );
+        assert!(
+            e.iter().any(|m| m.contains("no forward credential")),
+            "{e:?}"
+        );
+        assert!(
+            e.iter().any(|m| m.contains("auth.token: not a field")),
+            "{e:?}"
+        );
+        // An MCP server forwards with a tools file and a tag, under xaa.
+        let mut mcp_auth = fwd.clone();
+        mcp_auth["tools_file"] = "./jira-tools.json".into();
+        let server = |auth: serde_json::Value, tags: serde_json::Value| {
+            serde_json::json!([{"name": "jira", "endpoint": "https://api.atlassian.com/ex/jira/mcp",
+                "auth": auth, "tags": tags}])
+        };
+        let e = with(
+            serde_json::json!({}),
+            server(mcp_auth.clone(), serde_json::json!({"*": ["sensitive"]})),
+        );
+        let mcp_errs: Vec<_> = e
+            .iter()
+            .filter(|m| m.contains("mcp.servers.jira"))
+            .collect();
+        if cfg!(feature = "xaa") {
+            assert!(mcp_errs.is_empty(), "{mcp_errs:?}");
+        } else {
+            assert!(
+                mcp_errs.iter().any(|m| m.contains("`xaa` feature")),
+                "{mcp_errs:?}"
+            );
+        }
+        let e = with(
+            serde_json::json!({}),
+            server(fwd.clone(), serde_json::json!({})),
+        );
+        assert!(
+            e.iter().any(|m| m.contains("tools_file: required")),
+            "{e:?}"
+        );
+        assert!(
+            e.iter().any(|m| m.contains("needs a trifecta tag")),
+            "{e:?}"
+        );
+        // Nowhere else: not a model endpoint, not a peer.
+        let doc = serde_json::json!({
+            "agent": {"name": "t", "instruction": "Help."},
+            "intelligence": {"endpoints": "mock:final", "model": "mock", "auth": fwd},
+            "a2a": {"peers": [{"name": "p", "endpoint": "https://p.example", "auth": fwd}]},
+        });
+        let settings = Settings::from_document(doc.clone(), super::super::MERGED_DOCUMENT).unwrap();
+        let loaded = super::super::Loaded {
+            settings,
+            trace: Default::default(),
+            doc: doc.clone(),
+            file_doc: doc,
+            files: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let e = super::super::validate(&loaded).errors;
+        assert!(
+            e.iter()
+                .filter(|m| m
+                    .contains("is for http.endpoints.<name>.auth and mcp.servers[].auth alone"))
+                .count()
+                >= 2,
+            "{e:?}"
         );
     }
 

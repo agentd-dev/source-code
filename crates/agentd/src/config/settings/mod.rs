@@ -4217,7 +4217,9 @@ impl McpServer {
             rate: self.rate.clone(),
             first_request: None,
             company: self.company.as_ref().map(|c| c.entry.clone()),
-            delegated: delegation::is_delegated(self),
+            // A forwarding server is the supervisor's alone to dial, with
+            // the caller's credential, as a delegated one is.
+            delegated: delegation::is_delegated(self) || delegation::is_forwarded(self),
             tasks: self.tasks,
             registry: None,
         })
@@ -4370,6 +4372,17 @@ pub struct Auth {
     /// `auto` (the default) where both advertise it, or `off`.
     #[serde(default)]
     pub dpop: Option<delegation::DpopMode>,
+    // --- forwarded (RFC 0058 §5) ---
+    /// The `a2a.inbound_tokens` issuer, by its `name`, whose verified
+    /// caller forwarded the credential.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// The issuer's `forward` credential sent.
+    #[serde(default)]
+    pub credential: Option<String>,
+    /// What precedes the value in `header`; default `Bearer ` (RFC 6750).
+    #[serde(default)]
+    pub prefix: Option<String>,
 }
 
 impl Auth {
@@ -4382,6 +4395,7 @@ impl Auth {
                 AuthKind::Oauth2 => "oauth2",
                 AuthKind::Aws => "aws",
                 AuthKind::Spiffe => "spiffe",
+                AuthKind::Forwarded => "forwarded",
             }
             .to_string(),
             grant: self.grant.map(|g| {
@@ -4453,6 +4467,9 @@ pub enum AuthKind {
     Aws,
     /// SPIFFE/SPIRE workload identity — a JWT-SVID bearer, or X.509-SVID mTLS.
     Spiffe,
+    /// A credential the verified caller of the work forwarded (RFC 0058 §5):
+    /// on `http.endpoints.<name>.auth` and `mcp.servers[].auth` alone.
+    Forwarded,
 }
 
 /// An `oauth2` block's client authentication (RFC 6749 §2.3, RFC 7523 §2.2).
@@ -8921,6 +8938,25 @@ fn validate_auth_block(
     mcp: bool,
 ) -> Vec<String> {
     let mut out = Vec::new();
+    // A caller's forwarded credential goes only where the operator pinned
+    // it: an `http.endpoints` entry or an MCP server, each checked against
+    // its issuer's `to` (`inbound::forwarded_auth_refusals`) — never a model
+    // endpoint, a peer, a registry or a store.
+    if auth.kind == AuthKind::Forwarded {
+        out.push(format!(
+            "{ctx}: auth.kind forwarded is for http.endpoints.<name>.auth and mcp.servers[].auth alone: a caller's forwarded credential is sent nowhere else"
+        ));
+        return out;
+    }
+    for (field, set) in [
+        ("from", auth.from.is_some()),
+        ("credential", auth.credential.is_some()),
+        ("prefix", auth.prefix.is_some()),
+    ] {
+        if set {
+            out.push(format!("{ctx}: auth.{field} is for auth.kind forwarded"));
+        }
+    }
     // Credential fields must be `{{secret:…}}` references, never inline.
     let key = auth.client_auth.as_ref().and_then(|c| c.key.clone());
     for (field, s) in [
@@ -8961,6 +8997,8 @@ fn validate_auth_block(
         _ => {}
     }
     match auth.kind {
+        // Refused above.
+        AuthKind::Forwarded => {}
         AuthKind::Static => {
             let has_bearer = auth.token.is_some();
             let has_header = auth.header.is_some() && auth.value.is_some();
@@ -10403,12 +10441,17 @@ pub fn validate(loaded: &Loaded) -> Diagnostics {
             }
         }
         if let Some(auth) = &srv.auth {
-            for e in validate_auth_block(
-                auth,
-                s.security.client.as_ref(),
-                &format!("mcp server '{}'", srv.name),
-                true,
-            ) {
+            let errs = if auth.kind == AuthKind::Forwarded {
+                inbound::forwarded_mcp_refusals(s, srv)
+            } else {
+                validate_auth_block(
+                    auth,
+                    s.security.client.as_ref(),
+                    &format!("mcp server '{}'", srv.name),
+                    true,
+                )
+            };
+            for e in errs {
                 err(&mut d, e);
             }
             // A server presents one credential, and `auth` would win: an
@@ -10507,7 +10550,24 @@ pub fn validate(loaded: &Loaded) -> Diagnostics {
             }
         }
         if let Some(auth) = &ep.auth {
-            for e in validate_auth_block(auth, s.security.client.as_ref(), &at, false) {
+            let errs = if auth.kind == AuthKind::Forwarded {
+                let mut e = inbound::forwarded_auth_refusals(s, auth, &at, &ep.endpoint, false);
+                for (f, set) in [
+                    ("tools_file", auth.tools_file.is_some()),
+                    ("tools_from", auth.tools_from.is_some()),
+                    ("trusted_output", auth.trusted_output.is_some()),
+                ] {
+                    if set {
+                        e.push(format!(
+                            "{at}.auth.{f}: an MCP server's, never an http endpoint's"
+                        ));
+                    }
+                }
+                e
+            } else {
+                validate_auth_block(auth, s.security.client.as_ref(), &at, false)
+            };
+            for e in errs {
                 err(&mut d, e);
             }
             if auth.kind == AuthKind::Spiffe && auth.svid.as_deref() == Some("x509") {
@@ -10638,6 +10698,7 @@ pub fn validate(loaded: &Loaded) -> Diagnostics {
             "signing_in",
             "memory",
             "agents_md",
+            "caller",
         ];
         let mut check = |what: String, src: &str, is_default_slot: bool| {
             match crate::context::prompt::Template::parse(src) {

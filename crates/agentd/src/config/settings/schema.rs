@@ -506,7 +506,10 @@ fn auth_delegation_properties(duration: &Value) -> Map<String, Value> {
         "tool_scopes": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } }, "description": "grant id_jag: the scopes each tool needs beyond scopes" },
         "scope_mode": { "enum": ["server", "per_tool"], "description": "grant id_jag: one token per server with the union of scopes (default), or one per distinct scope set" },
         "tools_from": { "enum": ["first_grant", "file"], "description": "grant id_jag: the tool catalogue from the first delegated connection (default), or tools_file" },
-        "tools_file": { "type": "string", "description": "grant id_jag, tools_from file: a tools/list result" },
+        "tools_file": { "type": "string", "description": "grant id_jag, tools_from file: a tools/list result; required under kind forwarded on an MCP server" },
+        "from": { "type": "string", "description": "kind forwarded (http.endpoints and mcp.servers only): the a2a.inbound_tokens issuer, by its name, whose verified caller forwarded the credential. The endpoint must match the credential's to; the call is made only for that caller's work (no_delegation otherwise), with a value it still holds (subject_expired otherwise), to a URL its to matches (forward_not_permitted otherwise, before a byte is sent)" },
+        "credential": { "type": "string", "description": "kind forwarded: the issuer's forward credential sent" },
+        "prefix": { "type": "string", "description": "kind forwarded: what precedes the value in header (default `Bearer `, RFC 6750); header defaults to Authorization" },
         "id_jag": { "enum": ["discover", "assume"], "description": "grant id_jag: require the ID-JAG profile in the authorization server's metadata (default), or assume it" },
         "id_jag_reuse": { "enum": ["auto", "never"], "description": "grant id_jag: present an unexpired ID-JAG again after a 401 (default auto)" },
         "on_revoked": { "enum": ["fail", "ask"], "description": "a workflow step's call when the grant it needs was revoked or has expired, or the session its run acted through ended: fail (default), or ask — the step waits, up to identity.delegation.consent_timeout, for the person to enrol again or sign in through a live session, and is made again; never for a model's call or work that read outside text" },
@@ -551,10 +554,31 @@ fn provider() -> Value {
 fn inbound_tokens_schema() -> Value {
     let duration = json!({ "type": ["string", "integer"], "description": "a duration: `10m`, `90s`, `500ms`, or bare seconds" });
     let claim = "a top-level claim name, or an RFC 6901 JSON Pointer into nested claims (`/app/installationId`; `~1` for `/`, `~0` for `~`) that must resolve to a non-empty string";
+    let mut v = inbound_tokens_core(&duration, claim);
+    if let Some(p) = v
+        .pointer_mut("/items/properties")
+        .and_then(Value::as_object_mut)
+    {
+        p.insert("forward".into(), json!({ "type": "object", "maxProperties": 8,
+            "description": "the credentials a verified caller of this issuer forwards in request headers, by name (RFC 0058 §5): captured only once its token or assertion verified, held in memory with its inbound session — never persisted, logged or shown to a model — and sent only by an auth: {kind: forwarded, from: <this name>, credential: <name>} block, for that caller's work, to a URL its to matches. A later request replaces the value; one without the header keeps it until it expires. Needs name. At most 8",
+            "additionalProperties": { "type": "object", "additionalProperties": false, "required": ["header", "ttl", "to"], "properties": {
+                "header": { "type": "string", "description": "the request header it arrives in: never authorization, a hop-by-hop header, or another credential's. A value over 16 KiB is dropped" },
+                "ttl": { "type": ["string", "integer"], "description": "how long a value is held, at most 24h; a value that is a JWT expires at its own exp when that is sooner" },
+                "to": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "type": "string" }, "description": "the URL patterns it may be sent to: https:// (plain http only to a loopback host), a host exactly, * in the path alone (any run of characters); without *, the path and any path under it" } } } }));
+        p.insert("claims".into(), json!({ "type": "object", "maxProperties": 16,
+            "additionalProperties": { "type": "string" },
+            "description": format!("what of a verified token the caller's work reads as caller.<name> — in workflow templates, a routed run's payload caller and the prompt template: each {claim}. Context, never a credential: a URL built from one is still held to to. Needs name. At most 16; principal and labels are the caller object's own") }));
+    }
+    v
+}
+
+/// The `a2a.inbound_tokens` items without `forward` and `claims`: the
+/// literal sits near the macro's recursion limit.
+fn inbound_tokens_core(duration: &Value, claim: &str) -> Value {
     json!({ "type": "array", "description": "the enterprise authorization servers whose JWT access tokens (RFC 9068) name a caller (RFC 0044 §5.9), and the platforms whose signed invocation assertions do (profile: assertion, RFC 0058 §3); needs the a2a and oauth features. Each issuer is pinned: keys only from its own key set, an asymmetric allow-list of algorithms, a profile's typ; an access token passes as user:oidc:<iss>#<subject> from the listed clients alone, and one issued to a client alone never names a user; an assertion passes as user:assertion:<iss>#<tenant>/<subject>, or with no person agent:assertion:<iss>#<tenant>. The card declares an oauth2 scheme per authorization server whose metadata and keys are loaded, and an HTTP bearer scheme (bearerFormat JWT) per assertion issuer whose keys are. Restart-only",
         "items": { "type": "object", "additionalProperties": false, "required": ["issuer"], "properties": {
             "issuer": { "type": "string", "description": "the issuer, pinned: every token's iss must equal it byte for byte, and an authorization server's metadata's issuer too (https; plain http only to a loopback host). An assertion issuer's is any StringOrURI (RFC 7519 §2), such as forge/invocation-token" },
-            "name": { "type": "string", "description": "the card's scheme name; default enterprise for the first issuer, enterprise-<n> for the n-th" },
+            "name": { "type": "string", "description": "the card's scheme name; default enterprise for the first issuer, enterprise-<n> for the n-th. Required with forward or claims: auth.from names the issuer by it" },
             "profile": { "enum": ["generic", "okta", "assertion"], "description": "generic (default, RFC 9068): typ at+jwt, sub, client_id, scope; okta (a custom authorization server): no typ or at+jwt, the person in uid, the client in cid, the scopes in scp, keys at {issuer}/v1/keys; assertion (a platform's per-request JWT, RFC 7523 §3): jwks_uri, audiences and tenant_claim required, no metadata read, typ absent or JWT, exp required, lifetime at most max_token_age, no client or scope read — clients, scopes_to_skills and flow are refused" },
             "audiences": { "type": "array", "items": { "type": "string" }, "description": "the aud values a token may carry; default [a2a.resource]. Never a client id. Required under assertion: each a StringOrURI, a2a.resource not used" },
             "jwks_uri": { "type": "string", "description": "the key set, pinned on the issuer's origin; default the issuer's metadata's jwks_uri. Required under assertion, https (plain http only to a loopback host) on any origin, and no metadata is read. jku, x5u and keys embedded in a token are never read" },
@@ -865,7 +889,7 @@ fn defs_properties(
                 "tools": { "type": "boolean", "description": "offer the events.* tools for this event type" } } }));
     m.insert("Auth".to_string(), json!({ "type": "object", "additionalProperties": false, "required": ["kind"],
                 "description": "A unified credential provider.", "properties": {
-                "kind": { "enum": ["static", "oauth2", "aws", "spiffe"] },
+                "kind": { "enum": ["static", "oauth2", "aws", "spiffe", "forwarded"] },
                 "issuer": { "type": "string" }, "token_url": { "type": "string" },
                 "device_authorization_url": { "type": "string" }, "authorization_url": { "type": "string" },
                 "client_id": { "type": "string", "description": "the registered client; unset, agentd's Client ID Metadata Document (security.client) is the client, where the issuer's metadata advertises it" }, "client_secret": secret,

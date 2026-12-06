@@ -1260,7 +1260,7 @@ impl Runtime {
         );
         let trace = self.step_trace(&run, &step);
         if let Some(t) = self.tasks.get_mut(&task) {
-            t.ask_schema = Some(answer_schema());
+            t.open_ask(Some(answer_schema()));
             t.security_gate = true;
             t.ask_channel = None;
             t.transition(TaskState::InputRequired, Some(question));
@@ -1365,6 +1365,12 @@ impl Runtime {
                 ),
             );
         }
+        // A Structured Input answer is its data, as JSON; a message that
+        // answers nothing asks again (RFC 0059 §3.1).
+        let text = &match self.structured_answer(task, message, text) {
+            Ok((text, _)) => text,
+            Err(reply) => return reply,
+        };
         let shaped = super::human::shape_answer(text, &answer_schema());
         let decision = shaped["decision"].as_str().unwrap_or_default().to_string();
         if decision != "approve" && decision != "decline" {
@@ -1451,7 +1457,7 @@ impl Runtime {
         #[cfg(feature = "a2a")]
         {
             if let Some(t) = self.tasks.get_mut(task) {
-                t.ask_schema = None;
+                t.close_ask();
                 t.security_gate = false;
                 if !t.state.is_terminal() {
                     t.transition(state, Some(note.to_string()));

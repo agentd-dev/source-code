@@ -41,6 +41,10 @@ pub mod serve;
 /// Where a unix-socket listener binds. Always compiled, so the instance tier
 /// can choose a socket its child's listener will bind.
 pub mod socket;
+/// A2A Structured Input: a gate's answer schema and its answer as tagged
+/// DataParts (RFC 0059 §3).
+#[cfg(feature = "a2a")]
+pub mod structured_input;
 pub mod tasks;
 /// The wire projection, built from the specification's own types.
 #[cfg(feature = "a2a")]

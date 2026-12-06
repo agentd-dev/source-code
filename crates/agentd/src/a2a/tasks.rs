@@ -104,6 +104,10 @@ pub struct PushAuth {
     pub credentials: String,
 }
 
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 /// The most messages a task keeps for its `history`; the oldest go first.
 pub const MAX_TASK_MESSAGES: usize = 64;
 /// The most bytes (serialized) those messages may hold together. A count
@@ -163,8 +167,28 @@ pub struct Task {
     /// how to ask it. With the schema, "pick one of these three" renders as
     /// three options instead of a text box the person has to guess the wording
     /// for — and the answer is already the right shape when it comes back.
+    ///
+    /// On the wire it is the Structured Input extension's `input_schema`
+    /// DataPart of the `input-required` status message (RFC 0059 §3.1).
+    /// Set only through [`Task::open_ask`] and [`Task::close_ask`], which
+    /// keep [`Task::ask_id`] beside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask_schema: Option<Value>,
+    /// The id of the open input request: the `id` its `input_schema` part
+    /// carries and a `structured_input` answer must repeat. Minted per
+    /// request from [`Task::ask_seq`], so no later request on the task
+    /// reuses it, and kept through every re-ask of the same request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_id: Option<String>,
+    /// How many input requests the task has opened: what names the next.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ask_seq: u64,
+    /// Why the last structured answer to the open request was refused, in
+    /// the JSON Schema Basic output format: the re-ask's `validation_error`
+    /// part. `None` on the first ask and on a re-ask that validated nothing
+    /// (an answer for another request).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_errors: Option<Value>,
     /// Where the gate is announced: the `channel` of the instruction
     /// document's `::human` it was addressed to. A place a bridge routes the
     /// question to, never who may answer it.
@@ -321,6 +345,9 @@ impl Task {
         let now = now_ms();
         Task {
             ask_schema: None,
+            ask_id: None,
+            ask_seq: 0,
+            ask_errors: None,
             ask_channel: None,
             security_gate: false,
             consent_gate: None,
@@ -348,6 +375,28 @@ impl Task {
             dirty: true,
             unread: false,
         }
+    }
+
+    /// Open an input request on the task: `schema` is the shape its answer
+    /// must take, or `None` for a gate that takes words. A request with a
+    /// schema gets a fresh id ([`Task::ask_id`]); the errors of the last
+    /// one are gone with it.
+    pub fn open_ask(&mut self, schema: Option<Value>) {
+        self.ask_errors = None;
+        self.ask_id = schema.as_ref().map(|_| {
+            self.ask_seq += 1;
+            format!("ask-{}", self.ask_seq)
+        });
+        self.ask_schema = schema;
+        self.dirty = true;
+    }
+
+    /// Close the open input request, answered or ended.
+    pub fn close_ask(&mut self) {
+        self.ask_schema = None;
+        self.ask_id = None;
+        self.ask_errors = None;
+        self.dirty = true;
     }
 
     /// The span the task's work is done in, set once: the first unit of work

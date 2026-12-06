@@ -600,13 +600,28 @@ impl Runtime {
                     &format!("{said}; your answer was not recorded and the gate is still open"),
                 );
             }
+            // What the message answers the open request with: a Structured
+            // Input part, kept as the data it is, or the words. A message
+            // that answers nothing — data for another request, data that
+            // does not validate — asks again, and the gate stays open.
+            let (answer, data) = match self.structured_answer(tid, message, text) {
+                Ok(a) => a,
+                Err(reply) => return reply,
+            };
             // The answer enters the gate task's history before the gate
             // settles, so the transition that follows publishes it: every
             // attached client sees who answered, and with what, on the task.
             if let Some(t) = self.tasks.get_mut(tid) {
                 t.record_inbound(message);
             }
-            self.human_answer(i, text, via, Some(&principal.clone()), link.as_ref());
+            self.human_answer(
+                i,
+                &answer,
+                data,
+                via,
+                Some(&principal.clone()),
+                link.as_ref(),
+            );
             return self.task_reply(tid);
         }
         // A message on a task that answered no gate becomes a turn of the

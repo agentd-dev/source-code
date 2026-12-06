@@ -66,7 +66,6 @@ it.
 | `created` | yes | when the task was created (RFC 3339) |
 | `statusHistory` | yes | every state the task has been in, oldest first, each `{state, ts}` with the A2A `TaskState` name |
 | `principal` | no | who started the task |
-| `askSchema` | no | the JSON Schema of the answer an `INPUT_REQUIRED` gate asks for, so a client can render a control rather than a text box |
 | `askChannel` | no | where an `INPUT_REQUIRED` gate is also announced: the channel the operator's `agent.gate_channels` names for the gate. A place a bridge routes the question to; it never decides who may answer |
 | `securityGate` | no | `true` when the `INPUT_REQUIRED` gate is a security approval (a human-gated tool call), not a question |
 | `consentGate` | no | the person's consent gate the task waits on (RFC 0044 §5.10): `{gate, kind, server?, start_uri?, verification_uri?, user_code?, expires_at?}`, `kind` being `action`, `authorize` or `device` |
@@ -78,6 +77,11 @@ it.
 
 The object is closed: the bundle refuses a member it does not name, so a fact
 added to the wire without the schema fails agentd's own tests.
+
+The shape a gate's answer must take is not an annotation: it is the
+[A2A Structured Input](../a2a-extensions.md#structured-input) `input_schema`
+part of the task's `INPUT_REQUIRED` status message, which any client can
+read whether or not it activated this extension.
 
 ## Security
 

@@ -635,7 +635,7 @@ impl Runtime {
         };
         self.reserved_task_id = reserved;
         if let Some(t) = self.tasks.get_mut(&task) {
-            t.ask_schema = Some(answer_schema());
+            t.open_ask(Some(answer_schema()));
             t.security_gate = true;
             t.ask_channel = None;
             t.mcp_sign_in = Some(McpSignInGate {
@@ -672,7 +672,7 @@ impl Runtime {
         let Some(gate) = t.mcp_sign_in.take() else {
             return;
         };
-        t.ask_schema = None;
+        t.close_ask();
         t.security_gate = false;
         if t.state.is_terminal() {
             // Its work ended first: nothing to move on — but its status is
@@ -702,6 +702,12 @@ impl Runtime {
         text: &str,
         message: &Value,
     ) -> Value {
+        // A Structured Input answer is its data, as JSON; a message that
+        // answers nothing asks again (RFC 0059 §3.1).
+        let text = &match self.structured_answer(task, message, text) {
+            Ok((text, _)) => text,
+            Err(reply) => return reply,
+        };
         let shaped = super::human::shape_answer(text, &answer_schema());
         if shaped["decision"] != "cancel" {
             return super::a2a_server::err_obj(

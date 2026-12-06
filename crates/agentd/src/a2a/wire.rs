@@ -201,11 +201,22 @@ pub fn agent_message(task_id: &str, context_id: &str, seq: u64, text: &str) -> M
 /// The `TaskStatus` for a durable task: its state, when it last moved, and the
 /// explanation attached to that move (an `input-required` prompt, a terminal
 /// reason) when there is one.
+///
+/// A gate that asks for a shape publishes it with the question: an
+/// `input-required` status carries the Structured Input `input_schema` part
+/// of its open request, and — after a refused answer — the
+/// `validation_error` part saying why (RFC 0059 §3.1).
 fn status_of(t: &Task) -> TaskStatus {
-    let message = t
-        .message
-        .as_deref()
-        .map(|m| agent_message(&t.id, &t.context_id, t.status_seq, m));
+    let message = t.message.as_deref().map(|m| {
+        let mut msg = agent_message(&t.id, &t.context_id, t.status_seq, m);
+        if t.state == State::InputRequired
+            && let (Some(schema), Some(id)) = (&t.ask_schema, &t.ask_id)
+        {
+            msg.parts =
+                crate::a2a::structured_input::status_parts(m, schema, id, t.ask_errors.as_ref());
+        }
+        msg
+    });
     TaskStatus {
         state: t.state.to_wire(),
         message,
@@ -267,11 +278,6 @@ pub fn annotations(t: &Task) -> Value {
     });
     if let Some(p) = &t.principal {
         a["principal"] = json!(p);
-    }
-    // A gate's answer shape, so a client can render the right control rather
-    // than a text box.
-    if let Some(sch) = &t.ask_schema {
-        a["askSchema"] = sch.clone();
     }
     // Where the gate is also announced, for a client that shows it.
     if let Some(ch) = &t.ask_channel {
@@ -680,7 +686,7 @@ mod tests {
                 handle: "h-1".into(),
             },
         );
-        t.ask_schema = Some(json!({"type": "boolean"}));
+        t.open_ask(Some(json!({"type": "boolean"})));
         t.command = Some("workflow.run".into());
         t.record_inbound(&json!({"messageId": "m", "parts": [{"text": "go"}]}));
         t.set_result(json!({"ok": true}));
@@ -696,7 +702,9 @@ mod tests {
         assert_eq!(a["link"], json!({"kind": "subagent", "id": "h-1"}));
         assert_eq!(a["principal"], "user:a");
         assert_eq!(a["command"], "workflow.run");
-        assert_eq!(a["askSchema"], json!({"type": "boolean"}));
+        // The answer schema is the status message's Structured Input part,
+        // never an annotation.
+        assert!(a.get("askSchema").is_none(), "{a}");
         assert!(
             a["created"].as_str().is_some_and(|s| s.ends_with('Z')),
             "{a}"
@@ -851,5 +859,42 @@ mod tests {
         for id in ["m1", "7f0c-uuid", "status.1", "t.result"] {
             assert!(!is_agent_message_id(id), "{id}");
         }
+    }
+
+    /// A gate with a schema publishes it as the Structured Input
+    /// `input_schema` part of its `input-required` status, under the same id
+    /// through a re-ask, with the `validation_error` part after a refused
+    /// answer — and a gate that has moved on publishes neither.
+    #[test]
+    fn an_open_request_rides_the_status_message() {
+        use crate::a2a::structured_input::STRUCTURED_INPUT_EXTENSION as SI;
+        let mut t = Task::new("t", "c", None, Link::Turn { ctx: "c".into() });
+        let schema = json!({"type": "object", "required": ["ok"]});
+        t.open_ask(Some(schema.clone()));
+        t.transition(State::InputRequired, Some("ok?".into()));
+        let parts =
+            |t: &Task| to_wire(&task(t, Annotations::Omit))["status"]["message"]["parts"].clone();
+        let p = parts(&t);
+        assert_eq!(p[0]["text"], "ok?");
+        assert_eq!(p[1]["data"], schema);
+        assert_eq!(p[1]["mediaType"], "application/schema+json");
+        assert_eq!(
+            p[1]["metadata"][SI],
+            json!({"type": "input_schema", "id": "ask-1"})
+        );
+        assert_eq!(p.as_array().unwrap().len(), 2);
+        // A refused answer: same id, the errors beside it.
+        t.ask_errors = Some(json!({"valid": false, "errors": []}));
+        t.transition(State::InputRequired, Some("ok? (again)".into()));
+        let p = parts(&t);
+        assert_eq!(p[1]["metadata"][SI]["id"], "ask-1");
+        assert_eq!(p[2]["metadata"][SI], json!({"type": "validation_error"}));
+        // Answered: the task works on, and the status is words again.
+        t.close_ask();
+        t.transition(State::Working, Some("answered".into()));
+        assert_eq!(parts(&t).as_array().unwrap().len(), 1);
+        // The next request on the task is a new id.
+        t.open_ask(Some(schema));
+        assert_eq!(t.ask_id.as_deref(), Some("ask-2"));
     }
 }

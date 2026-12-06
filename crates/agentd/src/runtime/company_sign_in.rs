@@ -476,7 +476,7 @@ impl Runtime {
             &format!("company-sign-in-{id}"),
         );
         if let Some(t) = self.tasks.get_mut(&task) {
-            t.ask_schema = Some(sign_in_answer_schema());
+            t.open_ask(Some(sign_in_answer_schema()));
             t.security_gate = true;
             t.ask_channel = None;
             t.sign_in = Some(SignInGate {
@@ -598,7 +598,7 @@ impl Runtime {
             return;
         };
         t.sign_in = None;
-        t.ask_schema = None;
+        t.close_ask();
         t.security_gate = false;
         let said = outcome.said(company, account);
         if t.state.is_terminal() {
@@ -657,6 +657,12 @@ impl Runtime {
                 ),
             );
         }
+        // A Structured Input answer is its data, as JSON; a message that
+        // answers nothing asks again (RFC 0059 §3.1).
+        let text = &match self.structured_answer(task, message, text) {
+            Ok((text, _)) => text,
+            Err(reply) => return reply,
+        };
         let shaped = super::human::shape_answer(text, &sign_in_answer_schema());
         if shaped["decision"] != CANCEL {
             let company = self

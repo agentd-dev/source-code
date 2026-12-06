@@ -8,13 +8,6 @@
       "description": "where an INPUT_REQUIRED gate is also announced: the channel of the instruction document's human it is addressed to",
       "type": "string"
     },
-    "askSchema": {
-      "description": "the JSON Schema of the answer an INPUT_REQUIRED gate asks for",
-      "type": [
-        "object",
-        "boolean"
-      ]
-    },
     "command": {
       "description": "the command op that started the task",
       "type": "string"

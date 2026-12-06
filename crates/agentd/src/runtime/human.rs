@@ -544,7 +544,7 @@ impl Runtime {
             // asked, the schema says how to ask it. Without it a client can
             // only offer a text box and hope the person types one of the words
             // the schema would have listed.
-            t.ask_schema = schema.clone();
+            t.open_ask(schema.clone());
             // …and so does the channel it is announced on, for a client that
             // shows where the question also went. Set on every gate, so a
             // later gate on the same task that has none clears it.
@@ -594,7 +594,7 @@ impl Runtime {
     /// The alternative is failing the step, which throws away a human who is
     /// still sitting there — and the usual cause is a typo, not a refusal.
     fn reask_human(&mut self, mut p: super::reactor::PendingTool, question: &str, why: &str) {
-        let amended = format!("{question}\n\n(previous answer rejected: {why})");
+        let amended = reasked(question, why);
         if let PendingKind::Human { question: q, .. } = &mut p.kind {
             *q = amended.clone();
         }
@@ -603,6 +603,8 @@ impl Runtime {
             use crate::a2a::tasks::State;
             let task = task.clone();
             if let Some(t) = self.tasks.get_mut(&task) {
+                // Words were refused, not data: no `validation_error` part.
+                t.ask_errors = None;
                 t.transition(State::InputRequired, Some(amended));
             }
             self.task_persist(&task);
@@ -625,10 +627,15 @@ impl Runtime {
     /// answering request named, from the caller's trace: recorded on the
     /// lines and the audit record as `link`, so the answer can be followed
     /// back to whoever sent it without the gate changing traces.
+    ///
+    /// `data` is a structured answer already read off the message (a
+    /// Structured Input part, RFC 0059 §3.1): taken as the answer's value
+    /// as it came, never re-shaped from `text`.
     pub(crate) fn human_answer(
         &mut self,
         i: usize,
         text: &str,
+        data: Option<Value>,
         via: &str,
         answerer: Option<&crate::a2a::Principal>,
         link: Option<&crate::obs::trace::TraceContext>,
@@ -664,7 +671,7 @@ impl Runtime {
         // person is still there and a second try is cheaper than a dead run.
         let mut shaped: Option<Value> = None;
         if let Some(schema) = schema.clone() {
-            let value = shape_answer(text, &schema);
+            let value = data.clone().unwrap_or_else(|| shape_answer(text, &schema));
             shaped = Some(value.clone());
             if let Err(errs) = crate::jsonschema::validate(&schema, &value) {
                 let q = question.clone();
@@ -848,6 +855,8 @@ impl Runtime {
         if self.tasks.get(task).is_some_and(|t| !t.state.is_terminal()) {
             use crate::a2a::tasks::State;
             if let Some(t) = self.tasks.get_mut(task) {
+                // The request is answered: no later message answers it.
+                t.close_ask();
                 if standalone {
                     // The Q&A was this task's whole purpose.
                     t.transition(State::Completed, Some(note.to_string()));
@@ -869,6 +878,7 @@ impl Runtime {
         if self.tasks.get(task).is_some_and(|t| !t.state.is_terminal()) {
             use crate::a2a::tasks::State;
             if let Some(t) = self.tasks.get_mut(task) {
+                t.close_ask();
                 t.transition(State::Failed, Some(msg.to_string()));
             }
             self.task_persist(task);
@@ -1155,7 +1165,7 @@ impl Runtime {
         match result["answer"].as_str() {
             Some(a) if !a.trim().is_empty() && a.trim() != UNDECIDED => {
                 let answer = a.trim().to_string();
-                self.human_answer(i, &answer, "auto", None, None);
+                self.human_answer(i, &answer, None, "auto", None, None);
             }
             Some(_) => self.human_fail(i, "ask_human: the auto judge could not decide (UNDECIDED)"),
             None => {
@@ -1552,6 +1562,83 @@ fn human_decision_call(
 /// parses to, or — a reply that does not parse, which is a real answer, not a
 /// validation failure — a primitive schema's primitive (`true` for
 /// `{type: boolean}`), else the text.
+/// What precedes the reason in a re-asked question.
+const REJECTED: &str = "\n\n(previous answer rejected: ";
+
+/// `question` asked again after an answer refused for `why`: the question
+/// as first asked — an earlier refusal's reason replaced, not stacked —
+/// and this reason.
+pub(crate) fn reasked(question: &str, why: &str) -> String {
+    let asked = question.split(REJECTED).next().unwrap_or(question);
+    format!("{asked}{REJECTED}{why})")
+}
+
+#[cfg(feature = "a2a")]
+impl Runtime {
+    /// What `message` answers the open input request on task `tid` with
+    /// (RFC 0059 §3.1): `(text, data)` — the words a gate parses, and the
+    /// structured answer when there is one, whose text is its JSON. A task
+    /// with no request that has a schema takes the message's words as they
+    /// are (`text`).
+    ///
+    /// `Err` is the reply to a message that answered nothing: the request
+    /// was asked again — the same schema and id, the reason in its text,
+    /// and the Basic-output errors as its `validation_error` part when data
+    /// was validated — and the message entered the task's history. Called
+    /// once the answerer is known to be one the gate takes.
+    pub(crate) fn structured_answer(
+        &mut self,
+        tid: &str,
+        message: &Value,
+        text: &str,
+    ) -> Result<(String, Option<Value>), Value> {
+        use crate::a2a::structured_input::{Answer, read_answer};
+        use crate::a2a::tasks::State;
+        let Some((schema, id)) = self
+            .tasks
+            .get(tid)
+            .filter(|t| t.state == State::InputRequired)
+            .and_then(|t| Some((t.ask_schema.clone()?, t.ask_id.clone())))
+        else {
+            return Ok((text.to_string(), None));
+        };
+        let (why, errors) = match read_answer(message, id.as_deref(), &schema) {
+            Answer::Words(words) => return Ok((words, None)),
+            Answer::Data(v) => {
+                let text = match &v {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                return Ok((text, Some(v)));
+            }
+            Answer::Reask { why, errors } => (why, errors),
+        };
+        let trace = self.tasks.get(tid).and_then(|t| t.trace.clone());
+        self.log.in_trace(trace.as_ref()).info(
+            "human.answer.rejected",
+            json!({"task": tid, "request": id, "why": why, "errors": errors}),
+        );
+        if let Some(t) = self.tasks.get_mut(tid) {
+            t.record_inbound(message);
+            let question = reasked(t.message.as_deref().unwrap_or_default(), &why);
+            t.ask_errors = errors;
+            t.transition(State::InputRequired, Some(question));
+        }
+        // A human gate's own question is re-asked from too, so a later
+        // refusal of words replaces this reason rather than adding to it.
+        for p in &mut self.pending {
+            if let PendingKind::Human { task, question, .. } = &mut p.kind
+                && task == tid
+            {
+                *question = reasked(question, &why);
+            }
+        }
+        self.task_persist(tid);
+        self.task_sync(tid);
+        Err(self.task_reply(tid))
+    }
+}
+
 pub(crate) fn shape_answer(text: &str, schema: &Value) -> Value {
     match crate::mcp::elicit::shape_reply(&json!(text), schema) {
         ::mcp::inbound::Answer::Accept(v) => v,

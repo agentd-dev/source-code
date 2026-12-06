@@ -565,7 +565,7 @@ impl Runtime {
             use crate::a2a::tasks::State;
             if let Some(rec) = self.tasks.get_mut(&task) {
                 rec.company_gate = None;
-                rec.ask_schema = None;
+                rec.close_ask();
                 rec.security_gate = false;
                 if !rec.state.is_terminal() {
                     rec.transition(State::Failed, Some(said.clone()));
@@ -674,7 +674,7 @@ impl Runtime {
             self.close_operation_question(track, &old, was, revision, &task);
         }
         if let Some(t) = self.tasks.get_mut(&task) {
-            t.ask_schema = Some(operation_answer_schema());
+            t.open_ask(Some(operation_answer_schema()));
             t.security_gate = true;
             t.ask_channel = None;
             t.company_gate = Some(CompanyGate {
@@ -761,7 +761,7 @@ impl Runtime {
         );
         if let Some(rec) = self.tasks.get_mut(old) {
             rec.company_gate = None;
-            rec.ask_schema = None;
+            rec.close_ask();
             rec.security_gate = false;
             if !rec.state.is_terminal() {
                 rec.transition(
@@ -878,6 +878,12 @@ impl Runtime {
                 ),
             );
         }
+        // A Structured Input answer is its data, as JSON; a message that
+        // answers nothing asks again (RFC 0059 §3.1).
+        let text = &match self.structured_answer(task, message, text) {
+            Ok((text, _)) => text,
+            Err(reply) => return reply,
+        };
         let shaped = super::human::shape_answer(text, &operation_answer_schema());
         let decision = shaped["decision"].as_str().unwrap_or_default().to_string();
         if decision != APPROVE && decision != DECLINE {
@@ -1008,7 +1014,7 @@ impl Runtime {
             let standalone = t.standalone;
             if let Some(task_rec) = self.tasks.get_mut(&task) {
                 task_rec.company_gate = None;
-                task_rec.ask_schema = None;
+                task_rec.close_ask();
                 task_rec.security_gate = false;
                 if task_rec.state.is_terminal() {
                     // Its work ended first.
@@ -1266,7 +1272,7 @@ impl Runtime {
             );
             if let Some(t) = self.tasks.get_mut(&task) {
                 t.company_gate = None;
-                t.ask_schema = None;
+                t.close_ask();
                 t.security_gate = false;
                 t.transition(
                     if standalone {

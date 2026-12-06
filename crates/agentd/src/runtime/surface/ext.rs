@@ -46,12 +46,20 @@ pub const EVENTS_METHOD: &str = "agentd.events/SubscribeToEvents";
 /// The extension that declares agentd's own annotations on a task, so a peer
 /// finds them under a URI it can look up rather than in ad-hoc metadata keys.
 pub const TASK_ANNOTATIONS_EXTENSION: &str = "https://agentd.dev/a2a/ext/task-annotations";
+/// A2A Structured Input (experimental, spec 1.0.0, RFC 0059 §3): a human
+/// gate's answer schema as an `input_schema` DataPart of its
+/// `input-required` status message, the answer as a `structured_input`
+/// DataPart, a rejected answer's errors as a `validation_error` DataPart in
+/// the JSON Schema Basic output format. Not agentd's URI — the A2A
+/// project's, exactly as its spec writes it, the one name it accepts.
+pub const STRUCTURED_INPUT_EXTENSION: &str =
+    "https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1";
 /// The protocol binding a unix-socket interface declares on the card: JSON-RPC,
 /// but over a path no `https://` URL can name.
 pub const UNIX_BINDING: &str = "https://agentd.dev/a2a/binding/jsonrpc-unix";
 
 /// The most `A2A-Extensions` tokens one request has considered. agentd
-/// declares four; a header naming more than this is not a client asking for
+/// declares five; a header naming more than this is not a client asking for
 /// what it speaks, and the listener does not spend a lookup on each.
 pub const MAX_EXTENSION_TOKENS: usize = 32;
 /// The longest token considered. A URI is an identifier, not a payload.
@@ -67,12 +75,25 @@ pub enum Ext {
     Operator,
     Events,
     TaskAnnotations,
+    StructuredInput,
 }
 
 impl Ext {
     /// Every extension, in registry order — the order the card declares them
     /// in and the echo lists them in.
     pub const ALL: &[Ext] = &[
+        Ext::Command,
+        Ext::Operator,
+        Ext::Events,
+        Ext::TaskAnnotations,
+        Ext::StructuredInput,
+    ];
+
+    /// The extensions agentd defines and agentd.dev publishes — a spec
+    /// page and a schema bundle at each URI. The rest of [`Ext::ALL`] are
+    /// other projects' extensions agentd implements, specified at their
+    /// own URIs.
+    pub const PUBLISHED: &[Ext] = &[
         Ext::Command,
         Ext::Operator,
         Ext::Events,
@@ -87,6 +108,7 @@ impl Ext {
             Ext::Operator => OPERATOR_EXTENSION,
             Ext::Events => EVENTS_EXTENSION,
             Ext::TaskAnnotations => TASK_ANNOTATIONS_EXTENSION,
+            Ext::StructuredInput => STRUCTURED_INPUT_EXTENSION,
         }
     }
 
@@ -108,8 +130,10 @@ impl Ext {
             Ext::Operator | Ext::Events => false,
             // Every answer that carries a Task: the sends, the task reads and
             // the cancel, a task stream, the feed's `task` events and the
-            // Task an operator method that does work answers with.
-            Ext::TaskAnnotations => match route {
+            // Task an operator method that does work answers with. A Task's
+            // status message is where a gate's `input_schema` part rides,
+            // so Structured Input applies wherever annotations do.
+            Ext::TaskAnnotations | Ext::StructuredInput => match route {
                 Route::Spec(m) => matches!(
                     m,
                     SpecMethod::SendMessage
@@ -170,9 +194,20 @@ impl Ext {
             Ext::TaskAnnotations => json!({
                 "uri": uri,
                 "description": "agentd's facts about a task — what it is linked to, who started \
-                                it, when, its status history, a gate's answer schema — in the \
-                                task's metadata under this URI.",
+                                it, when, its status history, where a gate is announced — in \
+                                the task's metadata under this URI.",
                 "params": {"schema": schema_of(uri)},
+            }),
+            // The spec's own declaration: the draft agentd validates with.
+            // Every instance can ask a person (`ask_human`, the `human`
+            // node, approvals), so it is always declared, never required —
+            // an extension-unaware client still answers with a DataPart.
+            Ext::StructuredInput => json!({
+                "uri": uri,
+                "description": "Schema-based input requests: an INPUT_REQUIRED status message \
+                                carries the answer's JSON Schema as an input_schema DataPart; \
+                                the answer is a structured_input DataPart with the same id.",
+                "params": {"jsonschema_draft": "2020-12"},
             }),
         }
     }
@@ -321,7 +356,7 @@ impl Ext {
 
     /// The extension `name` names, matched exactly.
     pub fn of_name(name: &str) -> Option<Ext> {
-        Ext::ALL.iter().copied().find(|e| e.name() == name)
+        Ext::PUBLISHED.iter().copied().find(|e| e.name() == name)
     }
 
     /// The extension's schema bundle, published at [`schema_of`] its URI.
@@ -333,6 +368,9 @@ impl Ext {
             Ext::Operator => super::ops::operator_schema_bundle(),
             Ext::Events => super::events::schema_bundle(),
             Ext::TaskAnnotations => task_annotations_bundle(),
+            // Specified and published upstream, at its URI: agentd serves no
+            // bundle for it, and [`Ext::of_name`] never names it.
+            Ext::StructuredInput => Value::Null,
         }
     }
 }
@@ -362,7 +400,7 @@ pub fn spec_doc(uri: &str) -> String {
 /// site routes the page under; `required` is whether the card requires it
 /// (a binding is chosen, never required); `schema` is `null` for a binding.
 pub fn registry() -> Value {
-    let extensions = Ext::ALL.iter().map(|e| {
+    let extensions = Ext::PUBLISHED.iter().map(|e| {
         let uri = e.uri();
         json!({
             "uri": uri,
@@ -432,10 +470,6 @@ pub fn task_annotations_bundle() -> Value {
                 },
             },
             "principal": {"description": "who started the task", "type": "string"},
-            "askSchema": {
-                "description": "the JSON Schema of the answer an INPUT_REQUIRED gate asks for",
-                "type": ["object", "boolean"],
-            },
             "askChannel": {
                 "description": "where an INPUT_REQUIRED gate is also announced: the channel of the instruction document's human it is addressed to",
                 "type": "string",
@@ -906,7 +940,7 @@ mod tests {
     #[test]
     fn every_extension_uri_is_agentds_unversioned_and_unique() {
         let mut seen = Vec::new();
-        for uri in Ext::ALL
+        for uri in Ext::PUBLISHED
             .iter()
             .map(|e| e.uri())
             .chain(std::iter::once(UNIX_BINDING))
@@ -975,7 +1009,7 @@ mod tests {
     fn every_extension_uri_has_its_spec_and_registry_entry() {
         let registry = registry();
         let entries = registry.as_array().unwrap();
-        let uris: Vec<&str> = Ext::ALL
+        let uris: Vec<&str> = Ext::PUBLISHED
             .iter()
             .map(|e| e.uri())
             .chain(BINDINGS.iter().copied())
@@ -1217,7 +1251,7 @@ mod tests {
         );
 
         let narrowed = narrowed_keys();
-        for ext in Ext::ALL {
+        for ext in Ext::PUBLISHED {
             let public = ext.declaration()["params"].clone();
             let mut want: Vec<(String, &str)> = public
                 .as_object()

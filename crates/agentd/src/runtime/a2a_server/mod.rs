@@ -31,6 +31,8 @@ use std::sync::mpsc::{Sender, SyncSender, sync_channel};
 use std::time::Duration;
 
 mod admin;
+/// The AG-UI door's reads (RFC 0059 §4).
+mod agui;
 /// The `auth.*` command ops: the operator's side of the device grant and the
 /// session list, all on the operator floor.
 mod auth_ops;
@@ -48,10 +50,17 @@ mod routed;
 mod send;
 mod tasks;
 
+pub use agui::{AguiAsk, AguiRequest};
 pub(crate) use commands::a2a_start_node;
 pub use feed::{FeedVis, SharedFeed};
 pub(crate) use listener::{A2aServing, spawn_a2a_listener};
 pub(crate) use routed::{routed_node, routed_payload};
+
+/// The door a request came in by, as a routed run's trigger names it
+/// (RFC 0059 §4.5): the A2A endpoint.
+pub const TRANSPORT_A2A: &str = "a2a";
+/// … or the AG-UI door.
+pub const TRANSPORT_AGUI: &str = "agui";
 pub(crate) use send::command_data;
 pub use send::command_op;
 
@@ -159,6 +168,23 @@ impl A2aBridge {
     /// the listener can give without a round trip to the loop.
     pub fn declared(&self) -> Vec<Declaration> {
         declared_when(self.feed.is_some())
+    }
+
+    /// Ask the loop an AG-UI read as `principal` and wait for its answer.
+    /// Blocking, like [`A2aBridge::call`].
+    pub fn agui(&self, ask: AguiAsk, principal: Principal) -> Value {
+        let (reply_tx, reply_rx) = sync_channel(1);
+        let req = AguiRequest {
+            ask,
+            principal,
+            reply: reply_tx,
+        };
+        if self.events_tx.send(Event::Agui(Box::new(req))).is_err() {
+            return err_obj(rpc_internal(), "the runtime is shutting down");
+        }
+        reply_rx
+            .recv_timeout(self.request_timeout)
+            .unwrap_or_else(|_| err_obj(rpc_internal(), "the runtime did not answer in time"))
     }
 
     /// Hand a Direct Sign-In callback's `query` to the loop (RFC 0047 §5.7).
@@ -315,6 +341,13 @@ impl Runtime {
         // starts — cleared with the rest, so no later work continues it.
         self.a2a_trace = trace;
         self.a2a_span = None;
+        // The door: only the listener writes `_transport`, on a request its
+        // AG-UI route makes — never a caller, whose message is all it sends.
+        self.a2a_transport = if params["_transport"] == json!(TRANSPORT_AGUI) {
+            TRANSPORT_AGUI
+        } else {
+            TRANSPORT_A2A
+        };
         // Index this caller's declared budget and labels the first time they
         // appear, so everything downstream can find them by id alone — the run
         // record, the MCP `_meta` and the audit line all carry the id, never
@@ -351,6 +384,7 @@ impl Runtime {
         };
         self.reserved_task_id = None;
         self.a2a_active = Active::NONE;
+        self.a2a_transport = TRANSPORT_A2A;
         // The caller's span: its headers', else its message's `metadata`.
         let upstream = self.a2a_upstream(&params["message"]);
         self.a2a_trace = None;

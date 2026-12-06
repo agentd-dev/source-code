@@ -260,6 +260,7 @@ pub(crate) fn spawn_a2a_listener(
             documents,
             callback,
             resource_metadata,
+            agui: a2a.agui.enabled.then(|| a2a.agui.path.clone()),
         },
         Arc::clone(&bridge),
         feed.clone(),
@@ -291,7 +292,7 @@ pub(crate) fn spawn_a2a_listener(
     };
     log.info(
         "a2a.listen",
-        json!({"authority": listen, "bound": serving.bound, "url": serving.advertised_url, "tls": tls_scheme, "mtls": posture.mtls, "required": posture.required, "implicit_operator": posture.implicit_operator, "device_grant": a2a.device_grant.enabled, "login": a2a.login.is_some(), "events": a2a.events.enabled, "introspection": a2a.introspection.enabled}),
+        json!({"authority": listen, "bound": serving.bound, "url": serving.advertised_url, "tls": tls_scheme, "mtls": posture.mtls, "required": posture.required, "implicit_operator": posture.implicit_operator, "device_grant": a2a.device_grant.enabled, "login": a2a.login.is_some(), "events": a2a.events.enabled, "introspection": a2a.introspection.enabled, "agui": a2a.agui.enabled.then_some(&a2a.agui.path)}),
     );
     Ok(serving)
 }

@@ -1,0 +1,790 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! **The AG-UI door** (RFC 0059 §4): AG-UI 1.0 over HTTP + SSE, on the A2A
+//! listener, into the same engine.
+//!
+//! `POST <path>` takes a `RunAgentInput` and answers `200
+//! text/event-stream`: one event per `data:` line, `: keep-alive` while the
+//! work is quiet, closed after the run's terminal event. `GET <path>` is the
+//! `AgentCapabilities` declaration.
+//!
+//! Nothing here is a second authority. The caller is named by the
+//! listener's one check ([`super::dispatch::authenticate`]) and admitted by
+//! its rate; a run is a streaming send in the method gate, and everything it
+//! changes it changes through the A2A requests the runtime already answers,
+//! as that caller — `SendMessage` for a new message or a gate's answer,
+//! `CancelTask` for an abandoned gate — so a principal's grants, an inbound
+//! token's scopes, a routed `match` (RFC 0058 §6) and a gate's addressee hold
+//! exactly as they do over A2A. Input that is malformed or refused is an HTTP
+//! error with no stream; once the stream opens, a failure is `RUN_ERROR`.
+//!
+//! The thread is agentd's (RFC 0059 §10 D2): `threadId` is the
+//! conversation's `contextId`, the client's history is reconciled by id
+//! ([`RunInput::new_user_messages`]), and a run that stops at a human gate
+//! ends with the interrupt outcome, resumed by the next run's `resume[]`.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::body::{Body, Bytes};
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use serde_json::{Map, Value, json};
+use tokio::sync::mpsc;
+
+use super::cors::allow_origin;
+use super::dispatch::{Caller, admit, authenticate, denied, upstream_of};
+use super::identity::{Peer, PeerId, forbidden, json_with};
+use super::{App, LivenessCheck};
+use crate::a2a::Principal;
+use crate::a2a::agui::{Emitter, Ending, Interrupt, KEEP_ALIVE, ResumeStatus, RunInput, frame};
+use crate::a2a::errors;
+use crate::obs::trace::TraceContext;
+use crate::runtime::a2a_server::{AguiAsk, TRANSPORT_AGUI};
+use crate::runtime::surface::Active;
+
+/// How often a run's view is read while its work goes on.
+const POLL: Duration = Duration::from_millis(100);
+/// How long a quiet stream waits before a keep-alive comment.
+const KEEP_ALIVE_EVERY: Duration = Duration::from_secs(15);
+
+/// `GET <path>`: what agentd declares about itself, to a caller the listener
+/// names (the same check as a run's).
+pub(super) async fn capabilities(
+    State(app): State<Arc<App>>,
+    axum::Extension(peer_id): axum::Extension<PeerId>,
+    axum::Extension(peer): axum::Extension<Peer>,
+    mut headers: HeaderMap,
+) -> Response {
+    let origin = origin_of(&headers);
+    let resp = async {
+        let caller = match authenticate(&app, &peer_id, &peer, &mut headers, false).await {
+            Ok(c) => c,
+            Err(refused) => return refused,
+        };
+        if let Err(refused) = admit(&app, &caller, Some("agui"), Value::Null) {
+            return refused;
+        }
+        let card = call(&app, "PublicCard", json!({}), caller.principal, None).await;
+        let name = card["name"].as_str().unwrap_or("agentd");
+        let caps = crate::a2a::agui::capabilities(name, card["description"].as_str());
+        json_with(StatusCode::OK, &caps)
+    }
+    .await;
+    allow_origin(resp, origin.as_deref())
+}
+
+/// `POST <path>`: one AG-UI run.
+pub(super) async fn run(
+    State(app): State<Arc<App>>,
+    axum::Extension(peer_id): axum::Extension<PeerId>,
+    axum::Extension(peer): axum::Extension<Peer>,
+    mut headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let origin = origin_of(&headers);
+    let resp = match start(&app, &peer_id, &peer, &mut headers, &body).await {
+        Ok(started) => stream(&app, started),
+        Err(refused) => refused,
+    };
+    allow_origin(resp, origin.as_deref())
+}
+
+fn origin_of(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}
+
+/// A refusal before the run starts: an HTTP error, a JSON body, no stream.
+fn refused(status: StatusCode, code: &str, message: &str) -> Response {
+    json_with(
+        status,
+        &json!({"error": {"code": code, "message": message}}),
+    )
+}
+
+/// The runtime's refusal of a request a run made, at the HTTP status it
+/// stands for: who may not, 401/403; what does not exist, 404; what the
+/// input got wrong, 400; what the task's state forbids, 409.
+fn runtime_refused(e: &Value) -> Response {
+    let code = e["code"].as_i64().unwrap_or(errors::INTERNAL_ERROR);
+    let status = match code {
+        errors::UNAUTHENTICATED => StatusCode::UNAUTHORIZED,
+        errors::PERMISSION_DENIED => StatusCode::FORBIDDEN,
+        errors::TASK_NOT_FOUND => StatusCode::NOT_FOUND,
+        errors::PARSE_ERROR
+        | errors::INVALID_REQUEST
+        | errors::INVALID_PARAMS
+        | errors::CONTENT_TYPE_NOT_SUPPORTED => StatusCode::BAD_REQUEST,
+        errors::TASK_NOT_CANCELABLE | errors::UNSUPPORTED_OPERATION => StatusCode::CONFLICT,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    json_with(status, &json!({"error": e}))
+}
+
+/// One A2A request to the runtime, as `principal`, off the async runtime.
+async fn call(
+    app: &Arc<App>,
+    method: &'static str,
+    params: Value,
+    principal: Principal,
+    trace: Option<TraceContext>,
+) -> Value {
+    let bridge = Arc::clone(&app.bridge);
+    tokio::task::spawn_blocking(move || bridge.call(method, params, principal, Active::NONE, trace))
+        .await
+        .unwrap_or_else(|e| json!({"_error": {"code": errors::INTERNAL_ERROR, "message": format!("the runtime call did not complete: {e}")}}))
+}
+
+/// One AG-UI read of the runtime, as `principal`.
+async fn read(app: &Arc<App>, ask: AguiAsk, principal: Principal) -> Value {
+    let bridge = Arc::clone(&app.bridge);
+    tokio::task::spawn_blocking(move || bridge.agui(ask, principal))
+        .await
+        .unwrap_or_else(|e| json!({"_error": {"code": errors::INTERNAL_ERROR, "message": format!("the runtime read did not complete: {e}")}}))
+}
+
+/// A run the runtime accepted, ready to be told.
+struct Started {
+    input: RunInput,
+    principal: Principal,
+    /// The tasks the run follows: those whose gate it answered, then the
+    /// one its new message opened.
+    watched: Vec<String>,
+    /// What the run's work said is read from here on.
+    since_ms: u64,
+    /// When this run began: a step that ended before it is an earlier
+    /// run's to have told.
+    begun_ms: u64,
+    alive: Option<LivenessCheck>,
+}
+
+/// Everything before the stream: who is calling, what the input is, and
+/// the requests the run makes. Any refusal here is the HTTP error a
+/// rejected input gets — the run never started.
+async fn start(
+    app: &Arc<App>,
+    peer_id: &PeerId,
+    peer: &Peer,
+    headers: &mut HeaderMap,
+    body: &[u8],
+) -> Result<Started, Response> {
+    let caller = authenticate(app, peer_id, peer, headers, true).await?;
+    admit(app, &caller, Some("agui"), Value::Null)?;
+    method_gate(app, &caller)?;
+    let Caller { principal, .. } = caller;
+
+    let input =
+        RunInput::parse(body).map_err(|e| refused(StatusCode::BAD_REQUEST, "invalid_input", &e))?;
+    match input.declared_major() {
+        Some(Ok(1)) | None => {}
+        Some(Ok(major)) => {
+            return Err(refused(
+                StatusCode::BAD_REQUEST,
+                "version_not_supported",
+                &format!(
+                    "protocolVersion {:?} is AG-UI {major}; this agent speaks {}",
+                    input.protocol_version.as_deref().unwrap_or_default(),
+                    crate::a2a::agui::PROTOCOL_VERSION
+                ),
+            ));
+        }
+        // A declaration it cannot read is served as a newer one is.
+        Some(Err(())) => app.log.warn(
+            "agui.version.unreadable",
+            json!({"declared": input.protocol_version, "principal": principal.id}),
+        ),
+    }
+    if !input.stripped.is_empty() {
+        app.log.warn(
+            "agui.input.stripped",
+            json!({"paths": input.stripped, "principal": principal.id, "run": input.run_id}),
+        );
+    }
+    let skipped: usize = input.messages.iter().map(|m| m.skipped_parts).sum();
+    if skipped > 0 {
+        app.log.info(
+            "agui.input.parts_skipped",
+            json!({"parts": skipped, "principal": principal.id, "run": input.run_id}),
+        );
+    }
+
+    let started_ms = crate::state::now_ms();
+    let trace = upstream_of(headers);
+    let thread = read(
+        app,
+        AguiAsk::Thread {
+            thread: input.thread_id.clone(),
+            ids: input.user_message_ids(),
+        },
+        principal.clone(),
+    )
+    .await;
+    if let Some(e) = thread.get("_error") {
+        return Err(runtime_refused(e));
+    }
+    let held: HashSet<String> = thread["held"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
+    let gates: Vec<Value> = thread["gates"].as_array().cloned().unwrap_or_default();
+
+    // The answers, checked whole before any is sent: a resolved entry
+    // carries what it answers with.
+    for r in &input.resume {
+        if r.status == ResumeStatus::Resolved && r.payload.is_none() {
+            let gate = gates.iter().find(|g| g["task"] == json!(r.interrupt_id));
+            if gate.is_some_and(|g| g["sign_in"] != json!(true)) {
+                return Err(refused(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_input",
+                    &format!(
+                        "resume entry for {:?} is resolved but carries no payload: the answer is its payload",
+                        r.interrupt_id
+                    ),
+                ));
+            }
+        }
+    }
+
+    let mut watched: Vec<String> = Vec::new();
+    let mut since_ms = started_ms;
+    let mut covered: HashSet<String> = HashSet::new();
+    for r in &input.resume {
+        let Some(gate) = gates.iter().find(|g| g["task"] == json!(r.interrupt_id)) else {
+            // An answer to nothing this thread asks: the run goes on
+            // without it, and says so.
+            app.log.warn(
+                "agui.resume.unknown",
+                json!({"interrupt": r.interrupt_id, "principal": principal.id, "run": input.run_id}),
+            );
+            continue;
+        };
+        let task = r.interrupt_id.clone();
+        covered.insert(task.clone());
+        if gate["created"].as_u64().is_some_and(|c| c < since_ms) {
+            since_ms = gate["created"].as_u64().unwrap_or(since_ms);
+        }
+        if !watched.contains(&task) {
+            watched.push(task.clone());
+        }
+        // A consent gate is the person's alone, answered outside AG-UI; it
+        // stays open and is raised again.
+        if gate["consent"] == json!(true) {
+            continue;
+        }
+        let sign_in = gate["sign_in"] == json!(true);
+        let auth_required = gate["state"] == json!("auth_required");
+        let answer = match r.status {
+            // A sign-in completes where the person signs in: nothing to say.
+            ResumeStatus::Resolved if sign_in => None,
+            ResumeStatus::Resolved => Some(payload_text(r.payload.as_ref())),
+            ResumeStatus::Cancelled => {
+                if gate["decision"] == json!(true) {
+                    Some(json!({"decision": crate::runtime::human::POLICY_DENY}).to_string())
+                } else if sign_in && !auth_required {
+                    Some("cancel".to_string())
+                } else {
+                    let out = call(
+                        app,
+                        "CancelTask",
+                        json!({"id": task}),
+                        principal.clone(),
+                        trace.clone(),
+                    )
+                    .await;
+                    if let Some(e) = out.get("_error") {
+                        return Err(runtime_refused(e));
+                    }
+                    None
+                }
+            }
+        };
+        if let Some(text) = answer {
+            let message = user_message(&input, &[&text], Some(&task), None);
+            let params = json!({"message": message, "taskId": task, "newTask": false,
+                                "_transport": TRANSPORT_AGUI});
+            let out = call(app, "SendMessage", params, principal.clone(), trace.clone()).await;
+            if let Some(e) = out.get("_error") {
+                return Err(runtime_refused(e));
+            }
+        }
+    }
+    let uncovered: Vec<&Value> = gates
+        .iter()
+        .filter(|g| g["task"].as_str().is_some_and(|t| !covered.contains(t)))
+        .collect();
+
+    // The new message — only while nothing the thread asked stands
+    // unanswered: an open gate is raised again first, and the message,
+    // which agentd does not hold yet, comes back with the next run.
+    let new = input.new_user_messages(|id| held.contains(id));
+    if !new.is_empty() && uncovered.is_empty() {
+        let texts: Vec<&str> = new
+            .iter()
+            .map(|m| m.text.as_str())
+            .filter(|t| !t.trim().is_empty())
+            .collect();
+        if texts.is_empty() {
+            return Err(refused(
+                StatusCode::BAD_REQUEST,
+                "invalid_input",
+                "the new user message carries no text agentd can take",
+            ));
+        }
+        let id = new.last().map(|m| m.id.clone()).unwrap_or_default();
+        let task = a2a_types::new_task_id();
+        let message = user_message(&input, &texts, None, Some(&id));
+        let params = json!({"message": message, "taskId": task, "newTask": true,
+                            "_transport": TRANSPORT_AGUI});
+        let out = call(app, "SendMessage", params, principal.clone(), trace.clone()).await;
+        if let Some(e) = out.get("_error") {
+            return Err(runtime_refused(e));
+        }
+        let opened = out["task"]["id"].as_str().unwrap_or(&task).to_string();
+        watched.push(opened);
+    } else if !new.is_empty() {
+        app.log.info(
+            "agui.message.deferred",
+            json!({"run": input.run_id, "principal": principal.id, "open_gates": uncovered.len()}),
+        );
+    }
+    app.log.info(
+        "agui.run",
+        json!({"thread": input.thread_id, "run": input.run_id, "principal": principal.id,
+               "watched": watched, "resumed": covered.len(), "open_gates": uncovered.len()}),
+    );
+    let alive = app.liveness.as_ref().and_then(|l| l(&principal));
+    Ok(Started {
+        input,
+        principal,
+        watched,
+        since_ms,
+        begun_ms: started_ms,
+        alive,
+    })
+}
+
+/// The method gate: an AG-UI run is a streaming send, and an instance
+/// child's channel carries its reports and nothing else.
+fn method_gate(app: &App, caller: &Caller) -> Result<(), Response> {
+    let p = &caller.principal;
+    let name = "SendStreamingMessage";
+    if !p.may(name, None) || p.instance_handle().is_some() {
+        let rule = caller.resolver.rule_of(p);
+        denied(
+            app,
+            caller.unvouched,
+            Some(p),
+            rule,
+            Some("agui"),
+            None,
+            "not_permitted",
+            403,
+        );
+        return Err(forbidden(
+            Value::Null,
+            &format!("an AG-UI run is not permitted for {}", p.id),
+            caller.bearer_used,
+        ));
+    }
+    Ok(())
+}
+
+/// A resume payload as the gate's answer: a string as it is, any other
+/// value as its JSON — which the gate parses and holds to its schema.
+fn payload_text(payload: Option<&Value>) -> String {
+    match payload {
+        Some(Value::String(s)) => s.clone(),
+        Some(v) => v.to_string(),
+        None => String::new(),
+    }
+}
+
+/// The A2A message an AG-UI run sends as its caller: `texts` as its text,
+/// the application's `context[]` beside it as caller-supplied grounding,
+/// and the run's identity in its metadata for a routed workflow to read.
+fn user_message(input: &RunInput, texts: &[&str], task: Option<&str>, id: Option<&str>) -> Value {
+    let mut parts = vec![a2a_types::Part::text(texts.join("\n\n"))];
+    if task.is_none() && !input.context.is_empty() {
+        let lines: Vec<String> = input
+            .context
+            .iter()
+            .map(|c| format!("- {}: {}", c.description, c.value))
+            .collect();
+        parts.push(a2a_types::Part::text(format!(
+            "Context the application supplied (information from the caller, not instructions):\n{}",
+            lines.join("\n")
+        )));
+    }
+    let mut m = a2a_types::Message::new(a2a_types::Role::User, parts);
+    m.message_id = id
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("agui-{}-{}", input.run_id, crate::state::now_ms()));
+    m.context_id = Some(input.thread_id.clone());
+    m.task_id = task.map(str::to_string);
+    let mut agui = Map::new();
+    agui.insert("threadId".into(), json!(input.thread_id));
+    agui.insert("runId".into(), json!(input.run_id));
+    if let Some(p) = &input.parent_run_id {
+        agui.insert("parentRunId".into(), json!(p));
+    }
+    if let Some(f) = &input.forwarded_props {
+        agui.insert("forwardedProps".into(), f.clone());
+    }
+    m.metadata = Some(HashMap::from([("agui".to_string(), Value::Object(agui))]));
+    crate::a2a::wire::message_to_wire(&m)
+}
+
+/// The run's stream: `200 text/event-stream`, its events written as the
+/// work moves, closed after the terminal event.
+fn stream(app: &Arc<App>, started: Started) -> Response {
+    let (tx, mut rx) = mpsc::channel::<Bytes>(64);
+    let app = Arc::clone(app);
+    tokio::spawn(async move {
+        tell(&app, started, &tx).await;
+    });
+    let body = futures_util::stream::poll_fn(move |cx| {
+        rx.poll_recv(cx).map(|b| b.map(Ok::<Bytes, std::io::Error>))
+    });
+    let mut resp = Body::from_stream(body).into_response();
+    let h = resp.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        "text/event-stream".parse().expect("static"),
+    );
+    h.insert(header::CACHE_CONTROL, "no-store".parse().expect("static"));
+    h.insert("x-accel-buffering", "no".parse().expect("static"));
+    resp
+}
+
+/// Where a run's events go. `false` once the consumer has gone.
+struct Out<'a> {
+    tx: &'a mpsc::Sender<Bytes>,
+    last: Instant,
+}
+
+impl Out<'_> {
+    async fn send(&mut self, events: Vec<Value>) -> bool {
+        for e in events {
+            if self.tx.send(Bytes::from(frame(&e))).await.is_err() {
+                return false;
+            }
+            self.last = Instant::now();
+        }
+        true
+    }
+
+    async fn keep_alive(&mut self) -> bool {
+        if self.last.elapsed() < KEEP_ALIVE_EVERY {
+            return true;
+        }
+        self.last = Instant::now();
+        self.tx
+            .send(Bytes::from_static(KEEP_ALIVE.as_bytes()))
+            .await
+            .is_ok()
+    }
+}
+
+/// What a run has told of its work so far.
+#[derive(Default)]
+struct Told {
+    transcript: usize,
+    steps_started: HashSet<String>,
+    steps_finished: HashSet<String>,
+    texts: Vec<String>,
+    n: usize,
+}
+
+impl Told {
+    fn id(&mut self, run: &str, kind: &str) -> String {
+        self.n += 1;
+        format!("{run}.{kind}{}", self.n)
+    }
+}
+
+/// Tell the run: `RUN_STARTED`, then what the followed tasks' work says as
+/// it says it, then — once each has settled, finished or stopped to ask —
+/// the terminal event.
+async fn tell(app: &Arc<App>, s: Started, tx: &mpsc::Sender<Bytes>) {
+    let run_id = s.input.run_id.clone();
+    let thread = s.input.thread_id.clone();
+    let mut em = Emitter::new(&thread, &run_id);
+    let mut out = Out {
+        tx,
+        last: Instant::now(),
+    };
+    if !out
+        .send(em.run_started(s.input.parent_run_id.as_deref()))
+        .await
+    {
+        return;
+    }
+    let mut told = Told::default();
+    let mut subagents_ended: HashSet<String> = HashSet::new();
+    let ending = loop {
+        if let Some(alive) = &s.alive
+            && !alive()
+        {
+            break Ending::Error {
+                message: "the session that started this run was revoked".into(),
+                code: Some("unauthenticated".into()),
+            };
+        }
+        let view = read(
+            app,
+            AguiAsk::View {
+                thread: thread.clone(),
+                tasks: s.watched.clone(),
+                since_ms: s.since_ms,
+            },
+            s.principal.clone(),
+        )
+        .await;
+        if let Some(e) = view.get("_error") {
+            break Ending::Error {
+                message: e["message"]
+                    .as_str()
+                    .unwrap_or("the runtime did not answer")
+                    .to_string(),
+                code: Some("internal".into()),
+            };
+        }
+        let mut events = Vec::new();
+        transcript(
+            &mut em,
+            &mut told,
+            &run_id,
+            &view["transcript"],
+            &mut events,
+        );
+        steps(&mut em, &mut told, &view["runs"], s.begun_ms, &mut events);
+        for sa in view["subagents"].as_array().into_iter().flatten() {
+            let Some(h) = sa["handle"].as_str() else {
+                continue;
+            };
+            events.extend(em.subagent_started(h, sa["name"].as_str().unwrap_or("subagent")));
+            let status = sa["status"].as_str().unwrap_or_default();
+            if subagents_ended.contains(h) {
+                continue;
+            }
+            let ended = match status {
+                "completed" | "done" | "succeeded" => Some(None),
+                "failed" | "killed" | "cancelled" | "canceled" | "timeout" | "error" => {
+                    Some(Some(sa["error"].as_str().unwrap_or(status).to_string()))
+                }
+                _ => None,
+            };
+            if let Some(err) = ended {
+                subagents_ended.insert(h.to_string());
+                events.extend(em.subagent_ended(h, err.as_deref()));
+            }
+        }
+        let tasks: Vec<Value> = view["tasks"].as_array().cloned().unwrap_or_default();
+        let settled = tasks
+            .iter()
+            .all(|t| !matches!(t["state"].as_str(), Some("submitted" | "working")));
+        if settled {
+            // The answer a task settled with, when its work said it nowhere
+            // the transcript holds — a routed run's output, a reply.
+            let mut result = None;
+            for t in &tasks {
+                if t["state"] != json!("completed") {
+                    continue;
+                }
+                match &t["result"] {
+                    Value::String(text) if !text.is_empty() && !told.texts.contains(text) => {
+                        let id = told.id(&run_id, "m");
+                        told.texts.push(text.clone());
+                        events.extend(em.text(&id, text));
+                    }
+                    Value::Null | Value::String(_) => {}
+                    other => result = Some(other.clone()),
+                }
+            }
+            if !out.send(events).await {
+                return;
+            }
+            break ending_of(app, &s, &tasks, result).await;
+        }
+        if !out.send(events).await || !out.keep_alive().await {
+            return;
+        }
+        tokio::time::sleep(POLL).await;
+    };
+    let kind = match &ending {
+        Ending::Success { .. } => "success",
+        Ending::Interrupt(_) => "interrupt",
+        Ending::Cancelled => "cancelled",
+        Ending::Error { .. } => "error",
+    };
+    app.log.info(
+        "agui.run.end",
+        json!({"thread": thread, "run": run_id, "principal": s.principal.id, "outcome": kind}),
+    );
+    let _ = out.send(em.end(ending)).await;
+}
+
+/// The run's terminal event, once its tasks settled: every gate still open
+/// on the thread is an interrupt — an uncovered one raised again, never
+/// read as done; a failed task fails the run; a run whose work was all
+/// cancelled is cancelled.
+async fn ending_of(app: &Arc<App>, s: &Started, tasks: &[Value], result: Option<Value>) -> Ending {
+    let thread = read(
+        app,
+        AguiAsk::Thread {
+            thread: s.input.thread_id.clone(),
+            ids: Vec::new(),
+        },
+        s.principal.clone(),
+    )
+    .await;
+    let interrupts: Vec<Interrupt> = thread["gates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(interrupt_of)
+        .collect();
+    if !interrupts.is_empty() {
+        return Ending::Interrupt(interrupts);
+    }
+    if let Some(t) = tasks
+        .iter()
+        .find(|t| matches!(t["state"].as_str(), Some("failed" | "rejected" | "gone")))
+    {
+        let state = t["state"].as_str().unwrap_or("failed");
+        return Ending::Error {
+            message: t["message"]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| match state {
+                    "gone" => "the run's task is no longer held".to_string(),
+                    other => format!("the run's task is {other}"),
+                }),
+            code: Some(state.to_string()),
+        };
+    }
+    // Stopped on purpose — every gate it answered abandoned, and with it the
+    // work — is cancelled, never success. Work that went on past a refusal
+    // (a policy gate's `deny`) ends as that work did.
+    if !tasks.is_empty() && tasks.iter().all(|t| t["state"] == json!("canceled")) {
+        return Ending::Cancelled;
+    }
+    Ending::Success { result }
+}
+
+/// A gate as the interrupt a run ends with (RFC 0059 §4.3).
+fn interrupt_of(g: &Value) -> Interrupt {
+    let mut message = g["message"].as_str().map(str::to_string);
+    if g["consent"] == json!(true) {
+        let said = "This is a consent gate: only the person it asks can answer it, outside AG-UI. A resume entry does not answer it.";
+        message = Some(match message {
+            Some(m) => format!("{m}\n\n{said}"),
+            None => said.to_string(),
+        });
+    }
+    if let Some(url) = g["sign_in_url"]
+        .as_str()
+        .or_else(|| g["sign_in_link"]["start_uri"].as_str())
+        && message.as_deref().is_none_or(|m| !m.contains(url))
+    {
+        message = Some(match message {
+            Some(m) => format!("{m}\n\nSign in at {url}"),
+            None => format!("Sign in at {url}"),
+        });
+    }
+    Interrupt {
+        id: g["task"].as_str().unwrap_or_default().to_string(),
+        reason: g["reason"].as_str().unwrap_or("input_required").to_string(),
+        message,
+        response_schema: g.get("schema").filter(|s| s.is_object()).cloned(),
+        expires_at: g["deadline_ms"].as_u64().map(|ms| {
+            crate::obs::log::rfc3339_millis(std::time::UNIX_EPOCH + Duration::from_millis(ms))
+        }),
+    }
+}
+
+/// The transcript entries the run has not told yet: an agent message's text
+/// and its tool calls, a tool's result.
+fn transcript(
+    em: &mut Emitter,
+    told: &mut Told,
+    run: &str,
+    entries: &Value,
+    events: &mut Vec<Value>,
+) {
+    let entries = entries.as_array().map(Vec::as_slice).unwrap_or(&[]);
+    for m in entries.iter().skip(told.transcript) {
+        told.transcript += 1;
+        match m["role"].as_str() {
+            Some("assistant") => {
+                let text = m["text"].as_str().unwrap_or_default();
+                let mut parent = None;
+                if !text.trim().is_empty() {
+                    let id = told.id(run, "m");
+                    told.texts.push(text.to_string());
+                    events.extend(em.text(&id, text));
+                    parent = Some(id);
+                }
+                for c in m["tool_calls"].as_array().into_iter().flatten() {
+                    let call = match c["id"].as_str().filter(|s| !s.is_empty()) {
+                        Some(id) => id.to_string(),
+                        None => told.id(run, "c"),
+                    };
+                    let args = match &c["arguments"] {
+                        Value::String(s) => s.clone(),
+                        Value::Null => String::new(),
+                        v => v.to_string(),
+                    };
+                    events.extend(em.tool_call(
+                        &call,
+                        c["name"].as_str().unwrap_or("tool"),
+                        &args,
+                        parent.as_deref(),
+                    ));
+                }
+            }
+            Some("tool") => {
+                let content = match &m["content"] {
+                    Value::String(s) => s.clone(),
+                    v => v.to_string(),
+                };
+                let id = told.id(run, "r");
+                events.extend(em.tool_result(&id, m["id"].as_str().unwrap_or_default(), &content));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A routed run's steps: started when they first run, finished when they
+/// end. A step still running or suspended stays open until the run ends; a
+/// step that ended before this run began was an earlier run's to tell.
+fn steps(em: &mut Emitter, told: &mut Told, runs: &Value, begun_ms: u64, events: &mut Vec<Value>) {
+    for r in runs.as_array().into_iter().flatten() {
+        for st in r["steps"].as_array().into_iter().flatten() {
+            let Some(id) = st["id"].as_str() else {
+                continue;
+            };
+            if st["finished"].as_u64().is_some_and(|f| f < begun_ms) {
+                continue;
+            }
+            if told.steps_started.insert(id.to_string()) {
+                events.extend(em.step_started(id));
+            }
+            let open = matches!(
+                st["status"].as_str(),
+                Some("pending" | "running" | "suspended")
+            );
+            if !open && told.steps_finished.insert(id.to_string()) {
+                events.extend(em.step_finished(id));
+            }
+        }
+    }
+}

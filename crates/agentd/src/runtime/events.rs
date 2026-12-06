@@ -56,6 +56,9 @@ pub enum Event {
     /// computed against a single consistent view of runtime state.
     #[cfg(feature = "a2a")]
     A2a(Box<super::a2a_server::A2aRequest>),
+    /// A read the AG-UI door asks while it tells a run (RFC 0059 §4).
+    #[cfg(feature = "a2a")]
+    Agui(Box<super::a2a_server::AguiRequest>),
     /// An inbound webhook awaiting a loop-computed reply.
     #[cfg(feature = "a2a")]
     Webhook(Box<super::webhooks::WebhookRequest>),

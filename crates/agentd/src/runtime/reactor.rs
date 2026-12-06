@@ -867,6 +867,11 @@ pub struct Runtime {
     /// it — a command answered at once — which is the request's SERVER span.
     #[cfg(feature = "a2a")]
     pub(crate) a2a_span: Option<TraceContext>,
+    /// The door the request being served came in by — `a2a`, or `agui`
+    /// for the AG-UI door (RFC 0059 §4.5) — which a routed run's trigger
+    /// names. `a2a` between requests.
+    #[cfg(feature = "a2a")]
+    pub(crate) a2a_transport: &'static str,
     /// Where a task transition is published so A2A subscribers see it.
     #[cfg(feature = "a2a")]
     pub(crate) a2a_sink: Option<std::sync::Arc<crate::a2a::ports::StreamSink>>,
@@ -1208,6 +1213,8 @@ impl Runtime {
             Event::Inbox(ev) => self.inbox_queue.push_back(ev),
             #[cfg(feature = "a2a")]
             Event::A2a(req) => self.on_a2a_request(*req),
+            #[cfg(feature = "a2a")]
+            Event::Agui(req) => self.on_agui_request(*req),
             #[cfg(feature = "a2a")]
             Event::Webhook(req) => self.on_webhook_request(*req),
             Event::Background { id, result } if id == super::binding_report::BACKGROUND_ID => {

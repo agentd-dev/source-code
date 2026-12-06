@@ -46,6 +46,7 @@ pub(super) fn match_input(
     message: &Value,
     principal: &Principal,
     claims: &Map<String, Value>,
+    transport: &str,
 ) -> Value {
     let parts = message["parts"]
         .as_array()
@@ -76,6 +77,7 @@ pub(super) fn match_input(
         "data": data,
         "metadata": metadata,
         "caller": caller,
+        "transport": transport,
     })
 }
 
@@ -178,11 +180,12 @@ impl Runtime {
             }
             _ => Map::new(),
         };
-        let input = match_input(message, principal, &claims);
-        let vars: Vec<(&str, &Value)> = ["message", "text", "data", "metadata", "caller"]
-            .into_iter()
-            .map(|k| (k, &input[k]))
-            .collect();
+        let input = match_input(message, principal, &claims, self.a2a_transport);
+        let vars: Vec<(&str, &Value)> =
+            ["message", "text", "data", "metadata", "caller", "transport"]
+                .into_iter()
+                .map(|k| (k, &input[k]))
+                .collect();
         for (w, s) in nodes {
             if !roles_admit(&s.spec, role) {
                 continue;
@@ -261,7 +264,7 @@ mod tests {
             {"text": "two"},
             {"data": {"second": true}},
         ], "metadata": {"tenant": "t1"}});
-        let got = match_input(&m, &who, &Map::new());
+        let got = match_input(&m, &who, &Map::new(), "a2a");
         assert_eq!(got["message"], m);
         assert_eq!(got["text"], "one\ntwo");
         assert_eq!(got["data"]["invocationType"], "ISSUE_ASSIGNMENT");
@@ -274,18 +277,31 @@ mod tests {
         // The claims its issuer selected sit beside them (RFC 0058 §5).
         let mut claims = Map::new();
         claims.insert("api_base".into(), json!("https://api.example/ex/1"));
-        let with = match_input(&m, &who, &claims);
+        let with = match_input(&m, &who, &claims, "a2a");
         assert_eq!(
             with["caller"],
             json!({"principal": "agent:jira", "labels": {"team": "platform"},
                    "api_base": "https://api.example/ex/1"})
         );
 
-        let bare = match_input(&json!({"parts": [{"text": "hi"}]}), &who, &Map::new());
+        let bare = match_input(
+            &json!({"parts": [{"text": "hi"}]}),
+            &who,
+            &Map::new(),
+            "agui",
+        );
         assert_eq!(bare["data"], json!({}));
+        // The door it came in by (RFC 0059 §4.5).
+        assert_eq!(got["transport"], "a2a");
+        assert_eq!(bare["transport"], "agui");
         assert_eq!(bare["metadata"], json!({}));
         // A first DataPart that is no object is no object to read.
-        let list = match_input(&json!({"parts": [{"data": [1, 2]}]}), &who, &Map::new());
+        let list = match_input(
+            &json!({"parts": [{"data": [1, 2]}]}),
+            &who,
+            &Map::new(),
+            "a2a",
+        );
         assert_eq!(list["data"], json!({}));
     }
 

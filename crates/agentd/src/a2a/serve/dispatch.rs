@@ -1093,7 +1093,7 @@ fn denied_token(app: &App, source: Option<std::net::IpAddr>, issuer: Option<&str
 
 /// The span a request's `traceparent` and `tracestate` headers name, if they
 /// name one ([`crate::obs::trace::inbound`]).
-fn upstream_of(headers: &HeaderMap) -> Option<TraceContext> {
+pub(super) fn upstream_of(headers: &HeaderMap) -> Option<TraceContext> {
     let all = |name: &'static str| {
         headers
             .get_all(name)
@@ -1150,7 +1150,7 @@ fn live_session(
 /// is written every time (`source` is `None`): it is attributable, and its
 /// requests are that principal's to account for.
 #[allow(clippy::too_many_arguments)]
-fn denied(
+pub(super) fn denied(
     app: &App,
     source: Option<std::net::IpAddr>,
     principal: Option<&Principal>,

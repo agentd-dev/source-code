@@ -999,6 +999,8 @@ pub fn run_with(loaded: &Loaded, args: &[String], env: &[(String, String)], opts
         #[cfg(feature = "a2a")]
         a2a_span: None,
         #[cfg(feature = "a2a")]
+        a2a_transport: a2a_server::TRANSPORT_A2A,
+        #[cfg(feature = "a2a")]
         a2a_sink: None,
         #[cfg(feature = "a2a")]
         a2a_serving: None,

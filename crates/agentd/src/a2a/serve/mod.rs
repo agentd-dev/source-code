@@ -90,6 +90,8 @@ use crate::a2a::ports::{self, RuntimePorts};
 use crate::obs::log::Logger;
 use crate::runtime::a2a_server::{A2aBridge, SharedFeed};
 
+/// The AG-UI door (RFC 0059 §4).
+mod agui;
 mod card;
 mod cors;
 mod dispatch;
@@ -145,6 +147,9 @@ pub struct Opts {
     /// `a2a.inbound_tokens` names an issuer (RFC 0044 §5.9): served at its
     /// path, and named in every 401 and insufficient-scope 403.
     pub resource_metadata: Option<ResourceMetadata>,
+    /// Where the AG-UI door is served (`a2a.agui.path`), while
+    /// `a2a.agui.enabled` (RFC 0059 §4.1). Mounted only then.
+    pub agui: Option<String>,
 }
 
 /// The listener's RFC 9728 protected-resource metadata: where it is served,
@@ -237,6 +242,7 @@ struct App {
     documents: Vec<(String, Vec<u8>)>,
     callback: Option<String>,
     resource_metadata: Option<ResourceMetadata>,
+    agui: Option<String>,
     log: Logger,
 }
 
@@ -399,6 +405,7 @@ impl App {
             documents: opts.documents,
             callback: opts.callback,
             resource_metadata: opts.resource_metadata,
+            agui: opts.agui,
             log,
         }
     }
@@ -495,6 +502,28 @@ fn router(app: Arc<App>) -> Router {
     // page — the `state` it carries is what says whose sign-in it is.
     if let Some(path) = &app.callback {
         r = r.route(path, get(company_callback));
+    }
+    // The AG-UI door, at its path: a run is a POST, the declaration a GET,
+    // each behind the same origin gate and caller check as `POST /`. A path
+    // another route already holds is not taken from it.
+    if let Some(path) = &app.agui {
+        let taken = app.documents.iter().any(|(p, _)| p == path)
+            || app.callback.as_deref() == Some(path.as_str())
+            || app
+                .resource_metadata
+                .as_ref()
+                .is_some_and(|rm| &rm.path == path);
+        if taken {
+            app.log.error(
+                "a2a.agui.refused",
+                json!({"path": path, "why": "another route of the listener is served there"}),
+            );
+        } else {
+            r = r.route(
+                path,
+                post(agui::run).get(agui::capabilities).options(preflight),
+            );
+        }
     }
     r.with_state(app)
 }
@@ -1053,6 +1082,7 @@ mod tests {
             documents: Vec::new(),
             callback: None,
             resource_metadata: None,
+            agui: None,
         };
         let mut app = App::new(
             A2aBridge::new(tx, resolver),
@@ -2391,6 +2421,7 @@ mod tests {
                 documents: Vec::new(),
                 callback: None,
                 resource_metadata: None,
+                agui: None,
             },
             A2aBridge::new(tx, resolver),
             None,

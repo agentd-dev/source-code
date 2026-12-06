@@ -443,6 +443,7 @@ mod tests {
             documents: Vec::new(),
             callback: None,
             resource_metadata: None,
+            agui: None,
         };
         let app = App::new(
             crate::runtime::a2a_server::A2aBridge::new(tx, resolver),

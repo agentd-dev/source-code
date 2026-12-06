@@ -83,6 +83,7 @@ pub fn send_paying(
     auth: PeerAuth,
     parts: &Value,
     context: Option<&str>,
+    task: Option<&str>,
     message_id: Option<&str>,
     deadline: Instant,
 ) -> Paying<Result<Value, String>> {
@@ -95,7 +96,7 @@ pub fn send_paying(
     let message_id = message_id
         .map(str::to_string)
         .unwrap_or_else(mint_message_id);
-    let params = match a2a::send_message_params_parts(parts, context, &message_id, None) {
+    let params = match a2a::send_message_params_parts(parts, context, task, &message_id, None) {
         Ok(p) => p,
         Err(e) => return Paying::Answered(Err(e)),
     };

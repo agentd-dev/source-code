@@ -2527,6 +2527,7 @@ fn send_one(handle: &str, out: &Outgoing) -> Option<Value> {
         auth,
         &out.parts,
         None,
+        None,
         Some(&out.message_id),
         deadline,
     );
@@ -2587,6 +2588,9 @@ fn follow_child(
         let mut result = match outcome {
             DelegateOutcome::Distillate(text) => json!({"text": text}),
             DelegateOutcome::Error(e) => json!({"error": e}),
+            // The child asks for an answer in a shape: its words, and the
+            // request whose schema the answer must match.
+            DelegateOutcome::InputRequest(r) => json!({"text": r["text"], "input_request": r}),
         };
         result["seq"] = json!(seq);
         result["message_id"] = json!(message_id);

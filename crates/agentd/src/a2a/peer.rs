@@ -34,7 +34,9 @@ use serde_json::{Value, json};
 
 use crate::a2a::wire::{from_wire, message_from_wire, to_wire};
 
-use crate::runtime::surface::{A2A_PROTOCOL_VERSION, COMMAND_EXTENSION, UNIX_BINDING};
+use crate::runtime::surface::{
+    A2A_PROTOCOL_VERSION, COMMAND_EXTENSION, STRUCTURED_INPUT_EXTENSION, UNIX_BINDING,
+};
 
 /// A message on its way out, with the DataPart documents that are placed into
 /// it after serialization (by part index) rather than carried through the
@@ -190,6 +192,7 @@ pub fn send_message_params_cmd(
 pub fn send_message_params_parts(
     parts: &Value,
     context: Option<&str>,
+    task: Option<&str>,
     message_id: &str,
     tenant: Option<&str>,
 ) -> Result<Value, String> {
@@ -203,6 +206,10 @@ pub fn send_message_params_parts(
     if let Some(ctx) = context.filter(|c| !c.is_empty()) {
         out.message.context_id = Some(ctx.to_string());
     }
+    // A message that continues a task — the answer to its input request.
+    if let Some(task) = task.filter(|t| !t.is_empty()) {
+        out.message.task_id = Some(task.to_string());
+    }
     for (i, p) in raw.iter().enumerate() {
         let part: Part = serde_json::from_value(p.clone())
             .map_err(|e| format!("a2a: part {i} is not an A2A Part: {e}"))?;
@@ -214,8 +221,21 @@ pub fn send_message_params_parts(
         }
         out.message.parts.push(part);
     }
+    let mut marked = Vec::new();
     if raw.iter().any(is_command_part) {
-        out.message.extensions = Some(vec![COMMAND_EXTENSION.to_string()]);
+        marked.push(COMMAND_EXTENSION.to_string());
+    }
+    // A Structured Input answer is marked as the extension it belongs to,
+    // which activates it on the request too (RFC 0059 §3.2).
+    if raw.iter().any(|p| {
+        p.get("metadata")
+            .and_then(|m| m.get(STRUCTURED_INPUT_EXTENSION))
+            .is_some()
+    }) {
+        marked.push(STRUCTURED_INPUT_EXTENSION.to_string());
+    }
+    if !marked.is_empty() {
+        out.message.extensions = Some(marked);
     }
     Ok(out.into_params(tenant, true))
 }
@@ -609,7 +629,7 @@ mod tests {
     /// document keeps its numbers exactly.
     #[test]
     fn a_send_is_a_typed_user_message_that_returns_immediately() {
-        let p = send_message_params_parts(&json!("hello"), Some("conv-1"), "m2", Some("t1"))
+        let p = send_message_params_parts(&json!("hello"), Some("conv-1"), None, "m2", Some("t1"))
             .expect("text");
         assert_eq!(p["message"]["role"], "ROLE_USER");
         assert_eq!(p["message"]["contextId"], "conv-1");
@@ -620,15 +640,34 @@ mod tests {
 
         let seq = 9_007_199_254_740_993u64;
         let cmd = json!([{"data": {"agentd": {"op": "stream.forwarded", "seq": seq}}}]);
-        let p = send_message_params_parts(&cmd, None, "m3", None).expect("command");
+        let p = send_message_params_parts(&cmd, None, None, "m3", None).expect("command");
         assert_eq!(extensions_of(&p), vec![COMMAND_EXTENSION.to_string()]);
         assert_eq!(
             p["message"]["parts"][0]["data"]["agentd"]["seq"],
             json!(seq)
         );
 
-        let bad = send_message_params_parts(&json!([{"text": 3}]), None, "m4", None);
+        let bad = send_message_params_parts(&json!([{"text": 3}]), None, None, "m4", None);
         assert!(bad.is_err_and(|e| e.contains("part 0")));
+
+        // An answer to a peer's input request continues its task, marked
+        // with Structured Input.
+        let reply = json!([crate::a2a::structured_input::reply_part(
+            Some("ask-1"),
+            &json!({"ok": true})
+        )]);
+        let p =
+            send_message_params_parts(&reply, Some("c-1"), Some("t-1"), "m5", None).expect("reply");
+        assert_eq!(p["message"]["taskId"], "t-1");
+        assert_eq!(
+            extensions_of(&p),
+            vec![STRUCTURED_INPUT_EXTENSION.to_string()]
+        );
+        assert_eq!(
+            p["message"]["parts"][0]["metadata"][STRUCTURED_INPUT_EXTENSION]["id"],
+            "ask-1"
+        );
+        assert_eq!(p["message"]["parts"][0]["data"], json!({"ok": true}));
     }
 
     #[test]

@@ -44,6 +44,7 @@
       "parts",
       "command",
       "args",
+      "reply",
       "context",
       "timeout",
       "idempotency",

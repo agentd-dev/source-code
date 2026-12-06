@@ -651,6 +651,7 @@ pub const KINDS: &[KindInfo] = &[
             "parts",
             "command",
             "args",
+            "reply",
             "context",
             "timeout",
             "idempotency",
@@ -2740,6 +2741,40 @@ fn parse_step(
         "a2a.send" => {
             if spec.get("args").is_some() && spec.get("command").is_none() {
                 errs.push(format!("{at}: `args` needs `command`"));
+            }
+            // An answer to a peer's input request (RFC 0059 §3.2): the
+            // task it continues and the data, with the request's id. It is
+            // a message of its own, never a command.
+            if let Some(reply) = spec.get("reply") {
+                if spec.contains_key("command") {
+                    errs.push(format!(
+                        "{at}: `reply` answers a peer's input request and `command` starts work: a send is one or the other"
+                    ));
+                }
+                match reply {
+                    Value::Object(r) => {
+                        for need in ["task", "data"] {
+                            if !r.contains_key(need) {
+                                errs.push(format!(
+                                    "{at}: `reply` needs `{need}`: reply: {{task, id, data}}, from the peer's input_request"
+                                ));
+                            }
+                        }
+                        if let Some(k) = r
+                            .keys()
+                            .find(|k| !["task", "id", "data", "context"].contains(&k.as_str()))
+                        {
+                            errs.push(format!(
+                                "{at}: `reply` takes task, id, data and context, not `{k}`"
+                            ));
+                        }
+                    }
+                    // A whole `${…}` expression may render to the mapping.
+                    Value::String(s) if s.contains("${") || s.contains("{{") => {}
+                    _ => errs.push(format!(
+                        "{at}: `reply` is a mapping {{task, id, data}}: the peer's input_request and the answer"
+                    )),
+                }
             }
             // An operator op is a method call, not a message: it carries its
             // `args` and nothing a message would.

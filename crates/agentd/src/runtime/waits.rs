@@ -2136,10 +2136,57 @@ impl Runtime {
             }
             None => spec.get("parts").cloned().unwrap_or(Value::Null),
         };
+        // `reply: {task, id, data}` answers a peer's input request (RFC
+        // 0059 §3.2): the data as the Structured Input `structured_input`
+        // part tagged with the request's id, on the task that asked; any
+        // `parts` text rides along for the person reading the transcript.
+        let (parts, task, reply_context) = match spec.get("reply") {
+            None => (parts, None, None),
+            Some(Value::Object(r)) => {
+                let (Some(task), Some(data)) =
+                    (r.get("task").and_then(Value::as_str), r.get("data"))
+                else {
+                    self.finish_step_pub(
+                        run_id,
+                        step_id,
+                        StepStatus::Failed,
+                        None,
+                        Some("a2a.send: reply needs task and data: reply: {task, id, data}".into()),
+                        0,
+                    );
+                    return;
+                };
+                let mut arr = Vec::new();
+                if let Some(t) = spec.get("parts").and_then(Value::as_str) {
+                    arr.push(json!({"text": t}));
+                }
+                arr.push(crate::a2a::structured_input::reply_part(
+                    r.get("id").and_then(Value::as_str),
+                    data,
+                ));
+                (
+                    Value::Array(arr),
+                    Some(task.to_string()),
+                    r.get("context").and_then(Value::as_str).map(str::to_string),
+                )
+            }
+            Some(_) => {
+                self.finish_step_pub(
+                    run_id,
+                    step_id,
+                    StepStatus::Failed,
+                    None,
+                    Some("a2a.send: reply is a mapping {task, id, data}".into()),
+                    0,
+                );
+                return;
+            }
+        };
         let context = spec
             .get("context")
             .and_then(Value::as_str)
-            .map(str::to_string);
+            .map(str::to_string)
+            .or(reply_context);
         let timeout = spec
             .get("timeout")
             .and_then(crate::engine::model::duration_ms_opt)
@@ -2185,6 +2232,7 @@ impl Runtime {
                         auth,
                         &parts,
                         context.as_deref(),
+                        task.as_deref(),
                         message_id.as_deref(),
                         deadline,
                     ) {
@@ -2209,6 +2257,7 @@ impl Runtime {
                         auth,
                         &parts,
                         context.as_deref(),
+                        task.as_deref(),
                         message_id.as_deref(),
                         deadline,
                     )
@@ -2219,9 +2268,21 @@ impl Runtime {
                     auth,
                     &parts,
                     context.as_deref(),
+                    task.as_deref(),
                     message_id.as_deref(),
                     deadline,
                 );
+                // A task the peer answered with that asks for an answer in
+                // a shape — the first ask, or a re-ask of a refused reply —
+                // carries its request on the output, as a delegation's does.
+                let answered = answered.map(|mut v| {
+                    if let Some(r) = crate::a2a::structured_input::request_of(&v)
+                        && let Some(o) = v.as_object_mut()
+                    {
+                        o.insert("input_request".into(), r);
+                    }
+                    v
+                });
                 let (output, is_error, error) = match answered {
                     // A peer that will not act on the message until it is
                     // paid, and a step that may not pay (RFC 0049 D2).
@@ -2665,6 +2726,18 @@ impl Runtime {
                     }
                     crate::mcp::a2a_client::DelegateOutcome::Error(e) => {
                         (Value::Null, true, Some(e))
+                    }
+                    // The peer asks for an answer in a shape (RFC 0059
+                    // §3.2): the step completes with the request, which a
+                    // later `a2a.send {reply}` answers — or a `human` step
+                    // relays to this instance's own person.
+                    crate::mcp::a2a_client::DelegateOutcome::InputRequest(r) => {
+                        let v = json!({"input_request": r});
+                        if paying {
+                            (json!({"result": v, "payment": null}), false, None)
+                        } else {
+                            (v, false, None)
+                        }
                     }
                 };
                 crate::obs::otel::span(

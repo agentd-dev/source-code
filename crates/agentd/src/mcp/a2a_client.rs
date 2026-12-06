@@ -117,7 +117,9 @@ use crate::a2a::peer::{self as a2a, PeerCard};
 use crate::a2a::sdk_gaps;
 use crate::a2a::wire::{from_wire, to_wire};
 use crate::config::A2aEndpoint;
-use crate::runtime::surface::{A2A_PROTOCOL_VERSION, COMMAND_EXTENSION};
+use crate::runtime::surface::{
+    A2A_PROTOCOL_VERSION, COMMAND_EXTENSION, STRUCTURED_INPUT_EXTENSION,
+};
 use a2a_sdk_client::A2AClient;
 use a2a_sdk_client::jsonrpc::JsonRpcTransport;
 use a2a_sdk_client::middleware::CallInterceptor;
@@ -174,7 +176,7 @@ const CARD_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The extensions this client implements — the only ones it can honour when a
 /// peer's card marks them `required`.
-const CLIENT_EXTENSIONS: &[&str] = &[COMMAND_EXTENSION];
+const CLIENT_EXTENSIONS: &[&str] = &[COMMAND_EXTENSION, STRUCTURED_INPUT_EXTENSION];
 
 /// Poll cadence while the peer's task waits on a person to sign in: a wait of
 /// minutes is not read ten times a second.
@@ -214,6 +216,12 @@ pub enum DelegateOutcome {
     /// A non-success terminal state, a transport error, or the deadline — an
     /// observation the model sees as `isError`, never a crash.
     Error(String),
+    /// The peer's task stopped at `input-required` asking for an answer in a
+    /// shape (A2A Structured Input, RFC 0059 §3.2): its open request,
+    /// `{task, context, id, schema, text, errors?}`
+    /// ([`crate::a2a::structured_input::request_of`]). Not a failure — the
+    /// caller answers it, or hands it to its own person.
+    InputRequest(Value),
 }
 
 /// What a delegation sends, kept whole so the streaming attempt and the unary
@@ -437,6 +445,9 @@ pub fn send(
     auth: PeerAuth,
     parts: &Value,
     context: Option<&str>,
+    // The peer's task the message continues: an answer to its input
+    // request (RFC 0059 §3.2).
+    task: Option<&str>,
     // An explicit message id (the step's idempotency key): the A2A spec dedups
     // on `messageId`, so a retry presenting the same id is recognised as the
     // same send by a conforming peer — retry-safety with no new wire field.
@@ -446,7 +457,7 @@ pub fn send(
     let message_id = message_id
         .map(str::to_string)
         .unwrap_or_else(mint_message_id);
-    let params = a2a::send_message_params_parts(parts, context, &message_id, None)?;
+    let params = a2a::send_message_params_parts(parts, context, task, &message_id, None)?;
     if matches!(endpoint, A2aEndpoint::Parent) {
         return framed::to_parent(params, &auth, deadline);
     }
@@ -503,6 +514,9 @@ pub fn settle_sent(endpoint: &A2aEndpoint, auth: PeerAuth, sent: &Value) -> Sent
 
 /// A task's answer, when it has one: ended, or asking for input.
 fn answered(task: &Value) -> Option<DelegateOutcome> {
+    if let Some(request) = crate::a2a::structured_input::request_of(task) {
+        return Some(DelegateOutcome::InputRequest(request));
+    }
     if a2a::task_state_of(task) == TaskState::InputRequired {
         return Some(DelegateOutcome::Distillate(a2a::status_text_of(task)));
     }
@@ -637,6 +651,11 @@ fn poll_task<C: Caller>(
         };
         if crate::a2a::x402::asks(&task) {
             return Followed::Asked(task);
+        }
+        // A task that asks for an answer in a shape waits on the caller,
+        // not on time: it is handed back with its request.
+        if let Some(request) = crate::a2a::structured_input::request_of(&task) {
+            return DelegateOutcome::InputRequest(request).into();
         }
         let auth = a2a::task_state_of(&task) == TaskState::AuthRequired;
         if auth && !waiting {
@@ -1881,6 +1900,7 @@ mod tests {
         ) {
             DelegateOutcome::Distillate(s) => assert_eq!(s, "after the gate"),
             DelegateOutcome::Error(e) => panic!("expected the polled answer: {e}"),
+            DelegateOutcome::InputRequest(r) => panic!("unexpected input request: {r}"),
         }
         assert!(
             started.elapsed() < Duration::from_secs(10),
@@ -1958,6 +1978,7 @@ mod tests {
         ) {
             DelegateOutcome::Distillate(s) => assert_eq!(s, "streamed answer"),
             DelegateOutcome::Error(e) => panic!("expected streamed distillate: {e}"),
+            DelegateOutcome::InputRequest(r) => panic!("unexpected input request: {r}"),
         }
     }
 
@@ -1983,6 +2004,7 @@ mod tests {
         ) {
             DelegateOutcome::Distillate(s) => assert_eq!(s, "recovered answer"),
             DelegateOutcome::Error(e) => panic!("expected recovery: {e}"),
+            DelegateOutcome::InputRequest(r) => panic!("unexpected input request: {r}"),
         }
     }
 
@@ -2009,6 +2031,7 @@ mod tests {
         ) {
             DelegateOutcome::Error(e) => assert!(e.contains("FAILED"), "{e}"),
             DelegateOutcome::Distillate(s) => panic!("expected error, got: {s}"),
+            DelegateOutcome::InputRequest(r) => panic!("unexpected input request: {r}"),
         }
     }
 
@@ -2035,6 +2058,7 @@ mod tests {
         ) {
             DelegateOutcome::Distillate(s) => assert_eq!(s, "http distilled answer"),
             DelegateOutcome::Error(e) => panic!("expected distillate, got error: {e}"),
+            DelegateOutcome::InputRequest(r) => panic!("unexpected input request: {r}"),
         }
     }
 
@@ -2068,6 +2092,7 @@ mod tests {
         ) {
             DelegateOutcome::Distillate(s) => assert_eq!(s, "authed"),
             DelegateOutcome::Error(e) => panic!("unexpected error: {e}"),
+            DelegateOutcome::InputRequest(r) => panic!("unexpected input request: {r}"),
         }
         let seen = log.lock().unwrap().clone();
         assert_eq!(seen.len(), 2, "{seen:?}");
@@ -2114,12 +2139,13 @@ mod tests {
         ) {
             DelegateOutcome::Error(e) => e,
             DelegateOutcome::Distillate(s) => panic!("a redirect was followed: {s}"),
+            DelegateOutcome::InputRequest(r) => panic!("unexpected input request: {r}"),
         };
         assert!(
             e.contains("HTTP 307") && e.contains("does not follow redirects"),
             "{e}"
         );
-        let e = send(&ep, auth(), &json!("hello"), None, None, deadline).unwrap_err();
+        let e = send(&ep, auth(), &json!("hello"), None, None, None, deadline).unwrap_err();
         assert!(e.contains("does not follow redirects"), "{e}");
         assert_eq!(
             log.lock()
@@ -2158,6 +2184,7 @@ mod tests {
         ) {
             DelegateOutcome::Distillate(s) => assert_eq!(s, "immediate"),
             DelegateOutcome::Error(e) => panic!("unexpected error: {e}"),
+            DelegateOutcome::InputRequest(r) => panic!("unexpected input request: {r}"),
         }
     }
 
@@ -2199,6 +2226,7 @@ mod tests {
         ) {
             DelegateOutcome::Error(e) => assert!(e.contains("timed out"), "got: {e}"),
             DelegateOutcome::Distillate(s) => panic!("expected timeout, got: {s}"),
+            DelegateOutcome::InputRequest(r) => panic!("unexpected input request: {r}"),
         }
     }
 
@@ -2234,6 +2262,7 @@ mod tests {
         ) {
             DelegateOutcome::Error(e) => assert!(e.contains("timed out"), "got: {e}"),
             DelegateOutcome::Distillate(s) => panic!("expected timeout, got: {s}"),
+            DelegateOutcome::InputRequest(r) => panic!("unexpected input request: {r}"),
         }
     }
 
@@ -2254,6 +2283,7 @@ mod tests {
         ) {
             DelegateOutcome::Error(e) => assert!(e.contains("rpc error"), "got: {e}"),
             DelegateOutcome::Distillate(s) => panic!("expected error, got: {s}"),
+            DelegateOutcome::InputRequest(r) => panic!("unexpected input request: {r}"),
         }
     }
 
@@ -2335,6 +2365,7 @@ mod tests {
             match outcome {
                 DelegateOutcome::Distillate(s) => s,
                 DelegateOutcome::Error(e) => panic!("expected an answer, got: {e}"),
+                DelegateOutcome::InputRequest(r) => panic!("unexpected input request: {r}"),
             }
         }
 
@@ -2342,6 +2373,7 @@ mod tests {
             match outcome {
                 DelegateOutcome::Error(e) => e,
                 DelegateOutcome::Distillate(s) => panic!("expected a refusal, got: {s}"),
+                DelegateOutcome::InputRequest(r) => panic!("unexpected input request: {r}"),
             }
         }
 
@@ -2386,13 +2418,22 @@ mod tests {
                 PeerAuth::default(),
                 &json!("hello"),
                 Some("conv-1"),
+                None,
                 Some("m-1"),
                 deadline,
             )
             .expect("a plain send is accepted");
             let cmd = json!([{"data": {"agentd": {"op": "stream.forwarded", "seq": 7}}}]);
-            send(&ep, PeerAuth::default(), &cmd, None, Some("m-2"), deadline)
-                .expect("a command send is accepted");
+            send(
+                &ep,
+                PeerAuth::default(),
+                &cmd,
+                None,
+                None,
+                Some("m-2"),
+                deadline,
+            )
+            .expect("a command send is accepted");
 
             assert_eq!(
                 calls(&log),

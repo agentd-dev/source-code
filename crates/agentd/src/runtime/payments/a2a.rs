@@ -125,6 +125,10 @@ impl PaidCall for PeerTask {
                             None,
                         ),
                         Some(DelegateOutcome::Error(e)) => (Value::Null, Some(e)),
+                        // Paid, and now asking for an answer in a shape.
+                        Some(DelegateOutcome::InputRequest(r)) => {
+                            (json!({"input_request": r}), None)
+                        }
                         None => (
                             Value::Null,
                             Some(format!(

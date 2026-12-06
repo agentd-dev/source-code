@@ -830,6 +830,15 @@ impl SendMessage {
         Self::of(json!([{"text": text}]), false)
     }
 
+    /// A core A2A message of one DataPart, `data`, and no extension: what a
+    /// client that speaks none of agentd's sends with structured content.
+    pub fn data(data: Value) -> Self {
+        Self::of(
+            json!([{"data": data, "mediaType": "application/json"}]),
+            false,
+        )
+    }
+
     /// A command: `op` with `args` merged beside it.
     pub fn command(op: &str, args: Value) -> Self {
         let mut data = json!({"op": op});

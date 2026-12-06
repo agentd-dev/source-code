@@ -313,7 +313,16 @@ async fn start(
             }
         };
         if let Some(text) = answer {
-            let message = user_message(&input, &[&text], Some(&task), None);
+            let mut message = user_message(&input, &[&text], Some(&task), None);
+            // A structured payload to a gate that asks in a shape goes as the
+            // tagged Structured Input answer, so its JSON types survive.
+            if let (ResumeStatus::Resolved, Some(id), Some(data)) =
+                (r.status, gate["ask_id"].as_str(), r.payload.as_ref())
+                && !data.is_string()
+            {
+                message["parts"] =
+                    json!([crate::a2a::structured_input::reply_part(Some(id), data)]);
+            }
             let params = json!({"message": message, "taskId": task, "newTask": false,
                                 "_transport": TRANSPORT_AGUI});
             let out = call(app, "SendMessage", params, principal.clone(), trace.clone()).await;

@@ -157,6 +157,9 @@ impl Runtime {
         if let Some(s) = &t.ask_schema {
             g["schema"] = s.clone();
         }
+        if let Some(id) = &t.ask_id {
+            g["ask_id"] = json!(id);
+        }
         if let Some(d) = deadline_ms.filter(|d| *d > 0) {
             g["deadline_ms"] = json!(d);
         }

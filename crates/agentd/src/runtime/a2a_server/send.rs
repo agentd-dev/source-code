@@ -405,6 +405,18 @@ impl Runtime {
             },
             _ => None,
         };
+        // A new plain message is judged against an inbound token's scopes
+        // here, once its route is known: a routed one needs the workflow's
+        // skill, a turn `conversation` (RFC 0044 §5.9, RFC 0058 §6).
+        #[cfg(feature = "oauth")]
+        if command.is_none() && named.is_none() {
+            let skill = routed
+                .as_ref()
+                .map_or_else(|| "conversation".to_string(), |r| format!("workflow:{}", r.workflow));
+            if let Some(refused) = self.token_scope_refusal(principal, &skill) {
+                return refused;
+            }
+        }
         // A command DataPart carries no text, and that is not an empty
         // message; nor is a DataPart a `match` took.
         if text.trim().is_empty() && !declared && routed.is_none() {

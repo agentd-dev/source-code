@@ -261,7 +261,7 @@ pub fn feed_activation() -> &'static str {
 }
 
 /// A fresh `messageId`: no two messages the suite sends share one.
-fn message_id() -> String {
+pub fn message_id() -> String {
     static N: AtomicU64 = AtomicU64::new(0);
     format!(
         "conf-{}-{}",

@@ -516,12 +516,12 @@ async fn dispatch(
         // What an inbound token's scopes let its holder use (RFC 0044 §5.9):
         // a conversation, a workflow, a command — each a skill a scope maps
         // to. A send no scope of the token reaches is a 403 naming the scopes
-        // that would. A plain message naming a task is the runtime's to
-        // judge: an answer to a gate of the task goes to work its scope
-        // already admitted, and one that becomes a turn needs `conversation`
-        // there.
+        // that would. A plain message is the runtime's to judge: an answer
+        // to a gate of its task goes to work its scope already admitted, a
+        // message an `a2a` start's `match` routes needs that workflow, and
+        // one that becomes a turn needs `conversation` (RFC 0058 §6).
         #[cfg(feature = "oauth")]
-        if (operator.is_some() || (send && (op.is_some() || !peeked.names_a_task())))
+        if (operator.is_some() || (send && op.is_some()))
             && let (Some(v), Some(inbound)) = (&verified, &app.auth.inbound)
         {
             let skill = skill_of(op.as_deref(), &peeked.message);

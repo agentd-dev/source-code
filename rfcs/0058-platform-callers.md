@@ -2,7 +2,7 @@
 
 **Status:** Accepted 2026-12-06 by the user ("do as you recommend, but do
 not do it tightly coupled for Rovo and Jira … extensible, protocol based,
-compliant with protocols, approaches and standards"). P1 built 2026-12-06 (§3, §4.1–4.3, docs, e2e); P2 and P3 not started.
+compliant with protocols, approaches and standards"). P1 built 2026-12-06 (§3, §4.1–4.3, docs, e2e); P3 built 2026-12-06 (§6); P2 building.
 **Author:** Andrii Tsok (drafted with Claude)
 **Date:** 2026-12-06
 **Builds on:** RFC 0044 §5.9 (the listener as a resource server:
@@ -227,7 +227,15 @@ first that matches starts its workflow, whose task is the A2A task and
 whose finish output is its artifact. No match is a conversation turn, as
 today. A command DataPart (`agentd` key) never reaches `match`. The
 caller's grants still decide: a match the principal may not run is
-`-32003`, never a fallback to a turn.
+`-31403` `PERMISSION_DENIED`, never a fallback to a turn. Under
+`a2a.inbound_tokens`, a routed message needs the scope its workflow's skill
+(`workflow:<name>`) maps to, and one that becomes a turn `conversation`.
+
+As built: steps live in a sorted map, so within one workflow the order is
+by node id; across workflows it is the configuration's. A `match` node's
+`roles` filter rather than refuse. `match` excludes `command` and `schema`.
+A step already waiting on the conversation takes a message first. A
+routed node gone by the time it fires fails the task.
 
 ## 7. Workflows
 
@@ -307,7 +315,7 @@ step (§10).
 |---|---|---|
 | P1 | §3 (listener and webhooks), §4.1–4.3, docs, an e2e that signs assertions with a local key set and drives `SendMessage`, `GetTask` and a stream | gate green, pushed — **built 2026-12-06**, awaiting push |
 | P2 | §5 forwarded credentials and caller claims, on MCP servers and `http` steps | gate green, pushed |
-| P3 | §6 routed messages | gate green, pushed |
+| P3 | §6 routed messages | gate green, pushed — **built 2026-12-06** |
 | User | deploy the §8 Forge app to a Jira site and assign an issue | live interop recorded here |
 
 ## 11. Limits

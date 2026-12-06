@@ -512,6 +512,11 @@ pub fn checks() -> Vec<Check> {
             p3a::a_workflow_token_answers_its_own_runs_question,
         ),
         check(
+            "ema/inbound-scope-reaches-the-routed-workflow",
+            "a plain message an a2a start's match routes needs the scope its workflow maps to, and one that becomes a turn a conversation's: each token reaches the one its scope maps to and is a 403 insufficient_scope for the other",
+            p3a::a_routed_message_needs_its_workflows_scope,
+        ),
+        check(
             "ema/inbound-callers-tasks-are-theirs-alone",
             "another person's token reads, cancels, continues and lists none of a caller's task (TaskNotFound), while its caller reads it",
             p3a::a_callers_tasks_are_theirs_alone,

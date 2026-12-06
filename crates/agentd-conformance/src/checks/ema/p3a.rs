@@ -802,6 +802,64 @@ pub(super) fn a_workflow_token_answers_its_own_runs_question(h: &Harness) -> Out
     .and(|| completed(&run))
 }
 
+/// A plain message an `a2a` start's `match` routes needs the scope the
+/// workflow's skill maps to, and one that becomes a turn needs a
+/// conversation's (RFC 0058 §6): a token whose scope reaches workflows alone
+/// starts the routed run but gets no turn, and one that reaches a
+/// conversation alone gets a turn but not the routed run.
+pub(super) fn a_routed_message_needs_its_workflows_scope(h: &Harness) -> Outcome {
+    let flows = "  - name: routed\n    steps:\n      start: {kind: a2a, match: 'data.kind == \"go\"'}\n      done: {kind: finish, depends_on: [start], output: \"went\"}\n";
+    let s = fed(
+        h,
+        FedOpts {
+            extra: flows.into(),
+            ..FedOpts::default()
+        },
+    );
+    let _d = s.daemon(h);
+    let data = || {
+        json!({"message": {"role": "ROLE_USER", "messageId": util::message_id(),
+                           "parts": [{"data": {"kind": "go"}}]},
+               "configuration": {"returnImmediately": false}})
+    };
+    let runner = s.token(ALICE, &["agent.run"]);
+    let reader = s.token(ALICE, &["agent.read"]);
+    let (ran, _, run) = s.call_as(&runner, "SendMessage", data());
+    let (talk, twww, turn) = s.call_as(
+        &runner,
+        "SendMessage",
+        util::text_params("hello", None, true),
+    );
+    let (read, rwww, refused) = s.call_as(&reader, "SendMessage", data());
+    let (chat, _, said) = s.call_as(
+        &reader,
+        "SendMessage",
+        util::text_params("hello", None, true),
+    );
+    Outcome::require(
+        ran == 200 && run.get("error").is_none() && s.ended("routed", 0).is_ok(),
+        format!("agent.run reaches the routed workflow: {ran} {run}"),
+    )
+    .and(|| {
+        Outcome::require(
+            talk == 403 && twww.contains("insufficient_scope"),
+            format!("a turn needs a conversation's scope: {talk} {twww:?} {turn}"),
+        )
+    })
+    .and(|| {
+        Outcome::require(
+            read == 403 && rwww.contains("insufficient_scope"),
+            format!("the routed workflow needs agent.run: {read} {rwww:?} {refused}"),
+        )
+    })
+    .and(|| {
+        Outcome::require(
+            chat == 200 && said.get("error").is_none(),
+            format!("agent.read reaches a conversation: {chat} {said}"),
+        )
+    })
+}
+
 /// A peer's task waits on its person (`TASK_STATE_AUTH_REQUIRED`): the
 /// run's task says so, quoting the peer; the wait survives a restart
 /// without sending the objective again; and once the person authorizes the

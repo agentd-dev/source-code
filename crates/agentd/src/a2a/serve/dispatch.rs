@@ -41,17 +41,74 @@ pub(super) async fn rpc(
     State(app): State<Arc<App>>,
     axum::Extension(peer_id): axum::Extension<PeerId>,
     axum::Extension(peer): axum::Extension<Peer>,
-    headers: HeaderMap,
+    uri: axum::http::Uri,
+    mut headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     let allowed = headers
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
+    let version = version_param(uri.query(), &mut headers);
     allow_origin(
-        dispatch(app, peer_id, peer, headers, body).await,
+        dispatch(app, peer_id, peer, headers, body, version).await,
         allowed.as_deref(),
     )
+}
+
+/// The `A2A-Version` request parameter (A2A 1.0 §3.6.1: a client MAY send
+/// the version as a request parameter instead of a header), read from the
+/// POST URL's query: with no header it becomes the header the SDK and the
+/// extension methods read. `Err` names the two values when the request
+/// carries both and they disagree — a `VersionNotSupportedError`, answered
+/// once the caller is known, as every protocol answer is.
+fn version_param(query: Option<&str>, headers: &mut HeaderMap) -> Result<(), String> {
+    let Some(param) = query.and_then(|q| {
+        q.split('&')
+            .map(|kv| kv.split_once('=').unwrap_or((kv, "")))
+            .find(|(k, _)| k.eq_ignore_ascii_case("A2A-Version"))
+            .map(|(_, v)| query_decoded(v).trim().to_string())
+    }) else {
+        return Ok(());
+    };
+    match headers
+        .get("a2a-version")
+        .map(|h| h.to_str().map(str::trim))
+    {
+        None => match HeaderValue::from_str(&param) {
+            Ok(v) => {
+                headers.insert("a2a-version", v);
+                Ok(())
+            }
+            Err(_) => Err(format!("{param:?} (request parameter)")),
+        },
+        Some(Ok(h)) if h == param => Ok(()),
+        Some(h) => Err(format!(
+            "the A2A-Version header ({}) and request parameter ({param}) disagree",
+            h.unwrap_or("?")
+        )),
+    }
+}
+
+/// A query component, percent-decoded (`+` is a space).
+fn query_decoded(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: Option<&u8>| c.and_then(|c| (*c as char).to_digit(16));
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' if hex(b.get(i + 1)).is_some() && hex(b.get(i + 2)).is_some() => {
+                let (h, l) = (hex(b.get(i + 1)), hex(b.get(i + 2)));
+                out.push((h.unwrap_or(0) * 16 + l.unwrap_or(0)) as u8);
+                i += 2;
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The extension handshake's answer: `resp` with the `A2A-Extensions` echo
@@ -106,6 +163,7 @@ async fn dispatch(
     peer: Peer,
     headers: HeaderMap,
     body: Bytes,
+    version: Result<(), String>,
 ) -> Response {
     // A browser page on an unexpected origin must not be able to drive this
     // endpoint through a victim's browser (DNS rebinding). Checked before the
@@ -522,6 +580,13 @@ async fn dispatch(
         }
     }
 
+    // The version the request parameter and the header both state, when
+    // they disagree: the SDK's refusal, for the request the gates passed.
+    if let Err(conflict) = version {
+        let id = serde_json::from_value(id).unwrap_or(a2a_types::JsonRpcId::Null);
+        return refusal(id, &a2a_types::A2AError::version_not_supported(&conflict));
+    }
+
     // The span the caller's W3C headers name: the work this request starts
     // continues it. Read here, once, for TCP and unix alike, and only ever
     // carried as correlation — every decision above was made without it.
@@ -541,14 +606,12 @@ async fn dispatch(
                 .in_trace(trace)
                 .with_blocking_wait(wait);
             #[cfg(feature = "oauth")]
-
             let assertion = verified.as_ref().is_some_and(|v| v.assertion);
             #[cfg(not(feature = "oauth"))]
             let assertion = false;
             let identity = Identity {
                 token: via == Via::Token,
                 assertion,
-
                 resource_metadata: rm.map(str::to_string),
             };
             sdk(&app, headers, body, peeked.method, scope, identity).await
@@ -1032,4 +1095,31 @@ fn revoked() -> Response {
 
 fn json_response(v: Value) -> Response {
     json_with(StatusCode::OK, &v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A2A 1.0 §3.6.1: the version as a request parameter becomes the header
+    /// when there is none; beside a header that agrees it changes nothing,
+    /// and beside one that disagrees the request is refused.
+    #[test]
+    fn the_version_parameter_stands_in_for_the_header() {
+        let mut h = HeaderMap::new();
+        assert_eq!(version_param(Some("A2A-Version=1.0"), &mut h), Ok(()));
+        assert_eq!(h["a2a-version"], "1.0");
+        let mut h = HeaderMap::new();
+        assert_eq!(version_param(Some("x=1&a2a-version=%31.0"), &mut h), Ok(()));
+        assert_eq!(h["a2a-version"], "1.0");
+        let mut h = HeaderMap::new();
+        h.insert("a2a-version", HeaderValue::from_static("1.0"));
+        assert_eq!(version_param(Some("A2A-Version=1.0"), &mut h), Ok(()));
+        let e = version_param(Some("A2A-Version=0.3"), &mut h).unwrap_err();
+        assert!(e.contains("disagree"), "{e}");
+        let mut h = HeaderMap::new();
+        assert_eq!(version_param(None, &mut h), Ok(()));
+        assert_eq!(version_param(Some("other=1"), &mut h), Ok(()));
+        assert!(h.get("a2a-version").is_none(), "absent stays absent: 0.3");
+    }
 }

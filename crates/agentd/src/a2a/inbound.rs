@@ -137,6 +137,9 @@ pub struct Verified {
     /// A platform's invocation assertion (`profile: assertion`) rather than
     /// an access token.
     pub assertion: bool,
+    /// The claims the issuer's `claims` selects, by their names (RFC 0058
+    /// §5): context the caller's work reads as `caller.<name>`.
+    pub claims: BTreeMap<String, Value>,
 }
 
 impl Verified {
@@ -351,6 +354,21 @@ impl Inbound {
             .iter()
             .find(|i| i.cfg.issuer == iss)
             .map(|i| &i.cfg)
+    }
+
+    /// Every header an issuer's `forward` names, lowercased: what the
+    /// listener captures from a verified caller, and drops from every
+    /// request before it goes on.
+    pub fn forward_headers(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .issuers
+            .iter()
+            .flat_map(|i| i.cfg.forward.values())
+            .map(|f| f.header.to_ascii_lowercase())
+            .collect();
+        out.sort();
+        out.dedup();
+        out
     }
 
     /// Whether a token of `iss` is kept for an exchange back at it.
@@ -1090,6 +1108,7 @@ pub fn check(
         exp_ms: exp * 1000,
         jti: c["jti"].as_str().map(str::to_string),
         assertion: false,
+        claims: selected_claims(cfg, &c),
     })
 }
 
@@ -1166,7 +1185,18 @@ fn assertion(
         exp_ms: exp * 1000,
         jti: c["jti"].as_str().map(str::to_string),
         assertion: true,
+        claims: selected_claims(cfg, c),
     })
+}
+
+/// The claims `cfg.claims` selects from a verified token's claims `c`, by
+/// their names: each that resolves to a non-null value. Context the
+/// caller's work reads as `caller.<name>`, never a credential.
+fn selected_claims(cfg: &InboundIssuer, c: &Value) -> BTreeMap<String, Value> {
+    cfg.claims
+        .iter()
+        .filter_map(|(name, at)| Some((name.clone(), claim_at(c, at)?.clone())))
+        .collect()
 }
 
 /// The token's `act` chain, outermost first: recorded, bounded by

@@ -856,6 +856,10 @@ impl WebhookHandler {
                         labels: p.labels.clone(),
                         expires_ms: v.exp_ms,
                         token: inbound.keeps(&v.issuer).then_some(token),
+                        // A webhook forwards nothing: the A2A listener's
+                        // headers alone carry a forwarded credential.
+                        forwarded: Default::default(),
+                        claims: v.claims.clone(),
                     });
                     Some(sid)
                 }

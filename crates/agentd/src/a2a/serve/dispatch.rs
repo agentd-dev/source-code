@@ -161,7 +161,7 @@ async fn dispatch(
     app: Arc<App>,
     peer_id: PeerId,
     peer: Peer,
-    headers: HeaderMap,
+    #[cfg_attr(not(feature = "oauth"), allow(unused_mut))] mut headers: HeaderMap,
     body: Bytes,
     version: Result<(), String>,
 ) -> Response {
@@ -342,7 +342,21 @@ async fn dispatch(
                 .keeps(&v.issuer)
                 .then(|| ev.bearer.clone())
                 .flatten(),
+            forwarded: inbound
+                .issuer(&v.issuer)
+                .map(|cfg| forwarded_of(&app, cfg, &headers))
+                .unwrap_or_default(),
+            claims: v.claims.clone(),
         });
+    }
+    // A forwarded credential is the listener's to capture, above, and no
+    // further reader's: every header an issuer forwards is dropped before
+    // the request goes on, whoever sent it.
+    #[cfg(feature = "oauth")]
+    if let Some(inbound) = &app.auth.inbound {
+        for h in inbound.forward_headers() {
+            headers.remove(h.as_str());
+        }
     }
     // The response carries this when the credential was a bearer, so a
     // refused caller learns its token lacks the scope rather than that it is
@@ -906,6 +920,73 @@ fn skill_of(op: Option<&str>, message: &Value) -> String {
 /// An inbound token the verifier refused: logged as every refusal is,
 /// bounded per source, with the issuer and why — never the token.
 #[cfg(feature = "oauth")]
+/// The credentials a verified caller of issuer `cfg` forwarded in
+/// `headers`, each held until the sooner of its `ttl` and — a JWT — its own
+/// `exp` (RFC 0058 §5). A header sent more than once, a value over 16 KiB,
+/// and one that is no visible ASCII are dropped, said with the credential's
+/// name and the value's length alone — never the value.
+#[cfg(feature = "oauth")]
+fn forwarded_of(
+    app: &App,
+    cfg: &crate::config::settings::inbound::InboundIssuer,
+    headers: &HeaderMap,
+) -> std::collections::BTreeMap<String, crate::a2a::oauth::Forwarded> {
+    let (held, dropped) = forwarded_in(cfg, headers, crate::state::now_ms());
+    for (name, bytes, why) in dropped {
+        app.log.warn(
+            "a2a.forward.dropped",
+            json!({"issuer": cfg.issuer, "credential": name, "bytes": bytes, "why": why}),
+        );
+    }
+    held
+}
+
+/// [`forwarded_of`] at `now`, saying nothing: what is held, and what was
+/// dropped — each by the credential's name, the value's length and why.
+#[cfg(feature = "oauth")]
+#[allow(clippy::type_complexity)]
+fn forwarded_in(
+    cfg: &crate::config::settings::inbound::InboundIssuer,
+    headers: &HeaderMap,
+    now: u64,
+) -> (
+    std::collections::BTreeMap<String, crate::a2a::oauth::Forwarded>,
+    Vec<(String, usize, &'static str)>,
+) {
+    use crate::config::settings::inbound::FORWARD_VALUE_CAP;
+    let mut out = std::collections::BTreeMap::new();
+    let mut dropped = Vec::new();
+    for (name, f) in &cfg.forward {
+        let mut values = headers.get_all(f.header.as_str()).iter();
+        let Some(v) = values.next() else { continue };
+        let why = if values.next().is_some() {
+            Some("the header was sent more than once")
+        } else if v.len() > FORWARD_VALUE_CAP {
+            Some("the value is over 16 KiB")
+        } else if v.to_str().is_err() {
+            Some("the value is not visible ASCII")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            dropped.push((name.clone(), v.len(), why));
+            continue;
+        }
+        let value = v.to_str().unwrap_or_default().trim();
+        if value.is_empty() {
+            continue;
+        }
+        out.insert(
+            name.clone(),
+            crate::a2a::oauth::Forwarded {
+                value: value.to_string(),
+                expires_ms: crate::a2a::oauth::forwarded_expiry(value, f.ttl.0, now),
+            },
+        );
+    }
+    (out, dropped)
+}
+
 fn denied_token(app: &App, source: Option<std::net::IpAddr>, issuer: Option<&str>, why: &str) {
     let mut line = json!({"reason": "invalid_token", "status": 401, "issuer": issuer, "why": why});
     if let Some(ip) = source {
@@ -1111,5 +1192,57 @@ mod tests {
         assert_eq!(version_param(None, &mut h), Ok(()));
         assert_eq!(version_param(Some("other=1"), &mut h), Ok(()));
         assert!(h.get("a2a-version").is_none(), "absent stays absent: 0.3");
+    }
+
+    /// RFC 0058 §5: each configured header is captured, held for its `ttl`
+    /// — a JWT for no longer than its own `exp` — and a value over 16 KiB,
+    /// a header sent twice and one that is no visible ASCII are dropped,
+    /// said by length alone.
+    #[test]
+    #[cfg(feature = "oauth")]
+    fn forwarded_headers_are_captured_capped_and_said_without_their_value() {
+        let cfg: crate::config::settings::inbound::InboundIssuer =
+            serde_json::from_value(json!({"issuer": "p/i", "name": "p", "profile": "assertion",
+            "forward": {
+                "user": {"header": "x-user", "ttl": "4h", "to": ["https://api.example/*"]},
+                "jwt": {"header": "x-jwt", "ttl": "4h", "to": ["https://api.example/*"]},
+                "big": {"header": "x-big", "ttl": "1h", "to": ["https://api.example/*"]},
+                "twice": {"header": "x-twice", "ttl": "1h", "to": ["https://api.example/*"]},
+                "absent": {"header": "x-absent", "ttl": "1h", "to": ["https://api.example/*"]}
+            }}))
+            .unwrap();
+        let now = 1_000_000_000_000u64;
+        let exp_s = now / 1000 + 60;
+        let body = crate::b64::url_nopad(json!({"exp": exp_s}).to_string().as_bytes());
+        let jwt = format!("eyJhbGciOiJSUzI1NiJ9.{body}.c2ln");
+        let mut h = HeaderMap::new();
+        h.insert("x-user", HeaderValue::from_static("opaque-user-token"));
+        h.insert("x-jwt", HeaderValue::from_str(&jwt).unwrap());
+        h.insert(
+            "x-big",
+            HeaderValue::from_str(&"a".repeat(16 * 1024 + 1)).unwrap(),
+        );
+        h.append("x-twice", HeaderValue::from_static("one"));
+        h.append("x-twice", HeaderValue::from_static("two"));
+        let (held, dropped) = forwarded_in(&cfg, &h, now);
+        assert_eq!(held["user"].value, "opaque-user-token");
+        assert_eq!(held["user"].expires_ms, now + 4 * 3600 * 1000);
+        assert_eq!(
+            held["jwt"].expires_ms,
+            exp_s * 1000,
+            "a JWT's own exp is sooner"
+        );
+        assert!(!held.contains_key("big") && !held.contains_key("twice"));
+        assert!(!held.contains_key("absent"));
+        assert_eq!(
+            dropped,
+            vec![
+                ("big".to_string(), 16 * 1024 + 1, "the value is over 16 KiB"),
+                ("twice".to_string(), 3, "the header was sent more than once"),
+            ]
+        );
+        // The Debug form names what is held, never its value.
+        let shown = format!("{:?}", held);
+        assert!(!shown.contains("opaque-user-token") && shown.contains("[held]"));
     }
 }

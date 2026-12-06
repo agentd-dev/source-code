@@ -334,6 +334,29 @@ pub struct InboundSession {
     pub labels: BTreeMap<String, String>,
     pub expires_ms: u64,
     pub token: Option<String>,
+    /// The credentials the caller forwarded (RFC 0058 §5), by the issuer's
+    /// `forward` names: in memory alone, sent only by an `auth: {kind:
+    /// forwarded}` block for this caller's work.
+    pub forwarded: BTreeMap<String, Forwarded>,
+    /// The claims the issuer's `claims` selected from the verified token:
+    /// what the caller's work reads as `caller.<name>`.
+    pub claims: BTreeMap<String, Value>,
+}
+
+/// A credential a verified caller forwarded, and when it stops being sent.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Forwarded {
+    pub value: String,
+    pub expires_ms: u64,
+}
+
+impl std::fmt::Debug for Forwarded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Forwarded")
+            .field("value", &"[held]")
+            .field("expires_ms", &self.expires_ms)
+            .finish()
+    }
 }
 
 impl std::fmt::Debug for InboundSession {
@@ -345,8 +368,49 @@ impl std::fmt::Debug for InboundSession {
             .field("client", &self.client)
             .field("expires_ms", &self.expires_ms)
             .field("token", &self.token.as_ref().map(|_| "[held]"))
+            .field("forwarded", &self.forwarded)
+            .field("claims", &self.claims.keys().collect::<Vec<_>>())
             .finish()
     }
+}
+
+/// Why a forwarded credential is not sent (RFC 0058 §5): its code, as a
+/// delegated call's refusal says it, and the message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForwardRefused {
+    /// `no_delegation`, `subject_expired` or `forward_not_permitted`.
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl std::fmt::Display for ForwardRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "refused ({}): {}", self.code, self.message)
+    }
+}
+
+/// The code of a call made for work no caller of the issuer started.
+pub const NO_DELEGATION: &str = "no_delegation";
+/// The code of a credential the caller no longer holds here.
+pub const SUBJECT_EXPIRED: &str = "subject_expired";
+/// The code of a URL the credential's `to` does not match.
+pub const FORWARD_NOT_PERMITTED: &str = "forward_not_permitted";
+
+/// The expiry of a forwarded `value` captured at `now_ms` and held at most
+/// `ttl`: the sooner of `now + ttl` and, when the value parses as a JWT, its
+/// own `exp`. The signature is not read: the expiry only shortens the hold.
+pub fn forwarded_expiry(value: &str, ttl: Duration, now_ms: u64) -> u64 {
+    let held = now_ms.saturating_add(ms(ttl));
+    let parts = value.split('.').collect::<Vec<_>>();
+    let jwt_exp = match parts.as_slice() {
+        [_, payload, _] => crate::b64::url_decode(payload)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|c| c["exp"].as_u64())
+            .map(|s| s.saturating_mul(1000)),
+        _ => None,
+    };
+    jwt_exp.map_or(held, |e| e.min(held))
 }
 
 impl InboundSession {
@@ -430,11 +494,26 @@ impl Sessions {
 
     /// Keep `s`, an inbound token's session, replacing the one of its sid:
     /// the latest token presented is the one held.
-    pub fn inbound_upsert(&self, s: InboundSession) {
+    pub fn inbound_upsert(&self, mut s: InboundSession) {
         let now = (self.clock)();
         let mut m = self.inbound.lock().unwrap_or_else(|e| e.into_inner());
         let kept = ms(INBOUND_KEPT_AFTER);
-        m.retain(|_, x| x.expires_ms.saturating_add(kept) > now);
+        // A session is kept while its token is, and while a credential its
+        // caller forwarded is still good: a platform's assertion lives
+        // seconds, the token it hands over hours.
+        m.retain(|_, x| {
+            x.expires_ms.saturating_add(kept) > now
+                || x.forwarded.values().any(|f| f.expires_ms > now)
+        });
+        // A request without a credential keeps the one held, while it is
+        // good; one with it replaced it.
+        if let Some(old) = m.get(&s.sid) {
+            for (name, f) in &old.forwarded {
+                if f.expires_ms > now && !s.forwarded.contains_key(name) {
+                    s.forwarded.insert(name.clone(), f.clone());
+                }
+            }
+        }
         if !m.contains_key(&s.sid) && m.len() >= INBOUND_CAP {
             let first = m
                 .values()
@@ -454,6 +533,65 @@ impl Sessions {
             .unwrap_or_else(|e| e.into_inner())
             .get(sid)
             .cloned()
+    }
+
+    /// The credential `name` that the caller of inbound session `sid`
+    /// forwarded, for work by `principal` that acts through `sid`, sent on
+    /// behalf of the issuer `issuer` (RFC 0058 §5): its value and expiry.
+    /// Work no caller of `issuer` started — no session, another kind, or
+    /// another caller's — is `no_delegation`; a credential not held or past
+    /// its expiry is `subject_expired`.
+    pub fn spend_forwarded(
+        &self,
+        principal: Option<&str>,
+        sid: Option<&str>,
+        issuer: &str,
+        name: &str,
+    ) -> Result<Forwarded, ForwardRefused> {
+        let nobody = |message: String| ForwardRefused {
+            code: NO_DELEGATION,
+            message,
+        };
+        let Some(sid) = sid.filter(|s| s.starts_with(crate::a2a::INBOUND_SID_PREFIX)) else {
+            return Err(nobody(format!(
+                "this work ({}) was not started by a caller of {issuer:?}, so it holds no credential that caller forwarded",
+                principal.unwrap_or("nobody")
+            )));
+        };
+        let gone = || ForwardRefused {
+            code: SUBJECT_EXPIRED,
+            message: format!(
+                "no {name} credential from the caller is held: it expired, or was never sent — the caller sends it again"
+            ),
+        };
+        let Some(s) = self.inbound(sid) else {
+            return Err(gone());
+        };
+        if s.issuer != issuer || principal.is_some_and(|p| p != s.principal) {
+            return Err(nobody(format!(
+                "this work acts for {}, through a session of {:?}: a credential {issuer:?}'s caller forwarded is spent for that caller's work alone",
+                s.principal, s.issuer
+            )));
+        }
+        let now = (self.clock)();
+        match s.forwarded.get(name) {
+            Some(f) if f.expires_ms > now => Ok(f.clone()),
+            _ => Err(gone()),
+        }
+    }
+
+    /// The claims the caller of inbound session `sid` was verified with,
+    /// for work by `principal`: `None` for no such session, or another
+    /// caller's.
+    pub fn inbound_claims(
+        &self,
+        principal: Option<&str>,
+        sid: &str,
+    ) -> Option<BTreeMap<String, Value>> {
+        let s = self.inbound(sid)?;
+        principal
+            .is_none_or(|p| p == s.principal)
+            .then_some(s.claims)
     }
 
     /// Every inbound session kept, its token's expiry first.
@@ -3928,5 +4066,161 @@ mod tests {
         let already = vec!["http://127.0.0.1:4555".to_string()];
         assert_eq!(admitted_origins(&already, Some(&ui)), already);
         assert!(LaunchSlot::new(Some("127.0.0.1:4555")).is_err());
+    }
+
+    /// An inbound session as a platform's assertion makes it: short-lived,
+    /// with what its caller forwarded.
+    fn platform_session(expires_ms: u64, forwarded: &[(&str, &str, u64)]) -> InboundSession {
+        InboundSession {
+            sid: "it_p".into(),
+            principal: "agent:assertion:p/i#t1".into(),
+            typed: PrincipalRef::local(Source::Assertion, "t1"),
+            role: Role::Agent,
+            issuer: "p/i".into(),
+            client: String::new(),
+            scopes: Vec::new(),
+            act: Vec::new(),
+            labels: BTreeMap::new(),
+            expires_ms,
+            token: None,
+            forwarded: forwarded
+                .iter()
+                .map(|(n, v, e)| {
+                    (
+                        n.to_string(),
+                        Forwarded {
+                            value: v.to_string(),
+                            expires_ms: *e,
+                        },
+                    )
+                })
+                .collect(),
+            claims: BTreeMap::from([("api_base".to_string(), json!("https://api.example/ex/1"))]),
+        }
+    }
+
+    /// RFC 0058 §5: a later request's value replaces the held one, one
+    /// without it keeps it while it is good, and the session outlives its
+    /// seconds-long assertion while a forwarded credential is good. It is
+    /// spent only for the caller's own work and while it is good; neither
+    /// its Debug form nor `auth.sessions` shows it.
+    #[test]
+    fn a_forwarded_credential_is_replaced_kept_and_spent_for_its_caller_alone() {
+        let now = Arc::new(AtomicU64::new(1_000_000));
+        let t = Arc::clone(&now);
+        let s = Sessions::new(Arc::new(move || t.load(Ordering::SeqCst)));
+        let p = Some("agent:assertion:p/i#t1");
+        let hour = 3_600_000;
+        s.inbound_upsert(platform_session(
+            1_060_000,
+            &[("user", "first", 1_000_000 + 4 * hour)],
+        ));
+        assert_eq!(
+            s.spend_forwarded(p, Some("it_p"), "p/i", "user")
+                .unwrap()
+                .value,
+            "first"
+        );
+        // A later request carrying it replaces it.
+        s.inbound_upsert(platform_session(
+            1_120_000,
+            &[("user", "second", 1_000_000 + 4 * hour)],
+        ));
+        assert_eq!(
+            s.spend_forwarded(p, Some("it_p"), "p/i", "user")
+                .unwrap()
+                .value,
+            "second"
+        );
+        // One without it keeps it.
+        s.inbound_upsert(platform_session(1_180_000, &[]));
+        assert_eq!(
+            s.spend_forwarded(p, Some("it_p"), "p/i", "user")
+                .unwrap()
+                .value,
+            "second"
+        );
+        // Past the assertion and the hour kept after it, while the value is
+        // good, the session is kept through another caller's upsert.
+        now.store(1_180_000 + 2 * hour, Ordering::SeqCst);
+        let mut other = platform_session(1_180_000 + 2 * hour + 60_000, &[]);
+        other.sid = "it_other".into();
+        s.inbound_upsert(other);
+        assert_eq!(
+            s.spend_forwarded(p, Some("it_p"), "p/i", "user")
+                .unwrap()
+                .value,
+            "second"
+        );
+        // Who may spend it: only the caller's own work, of that issuer.
+        let code = |r: Result<Forwarded, ForwardRefused>| r.unwrap_err().code;
+        assert_eq!(
+            code(s.spend_forwarded(p, None, "p/i", "user")),
+            NO_DELEGATION
+        );
+        assert_eq!(
+            code(s.spend_forwarded(p, Some("ds_x"), "p/i", "user")),
+            NO_DELEGATION
+        );
+        assert_eq!(
+            code(s.spend_forwarded(Some("user:other"), Some("it_p"), "p/i", "user")),
+            NO_DELEGATION
+        );
+        assert_eq!(
+            code(s.spend_forwarded(p, Some("it_p"), "q/i", "user")),
+            NO_DELEGATION
+        );
+        assert_eq!(
+            code(s.spend_forwarded(p, Some("it_p"), "p/i", "system")),
+            SUBJECT_EXPIRED
+        );
+        assert_eq!(
+            code(s.spend_forwarded(p, Some("it_gone"), "p/i", "user")),
+            SUBJECT_EXPIRED
+        );
+        // Expired, it is not sent.
+        now.store(1_000_000 + 4 * hour, Ordering::SeqCst);
+        assert_eq!(
+            code(s.spend_forwarded(p, Some("it_p"), "p/i", "user")),
+            SUBJECT_EXPIRED
+        );
+        // The claims are the caller's work's alone.
+        assert_eq!(
+            s.inbound_claims(p, "it_p").unwrap()["api_base"],
+            "https://api.example/ex/1"
+        );
+        assert!(s.inbound_claims(Some("user:other"), "it_p").is_none());
+        // Never shown.
+        let held = s.inbound("it_p").unwrap();
+        let debug = format!("{held:?}");
+        assert!(
+            !debug.contains("second") && debug.contains("[held]"),
+            "{debug}"
+        );
+        let row = held.view(0).to_string();
+        assert!(
+            !row.contains("second") && !row.contains("forwarded"),
+            "{row}"
+        );
+        assert!(!row.contains("api.example"), "{row}");
+    }
+
+    /// A forwarded value is held for its `ttl`, or until its own `exp`
+    /// when it is a JWT and that is sooner; an opaque value is never read.
+    #[test]
+    fn a_forwarded_jwt_expires_at_its_own_exp() {
+        let ttl = Duration::from_secs(3600);
+        assert_eq!(forwarded_expiry("opaque", ttl, 1_000), 1_000 + 3_600_000);
+        let body = crate::b64::url_nopad(br#"{"exp":100}"#);
+        assert_eq!(
+            forwarded_expiry(&format!("h.{body}.s"), ttl, 1_000),
+            100_000
+        );
+        let late = crate::b64::url_nopad(br#"{"exp":99999999}"#);
+        assert_eq!(
+            forwarded_expiry(&format!("h.{late}.s"), ttl, 1_000),
+            1_000 + 3_600_000
+        );
+        assert_eq!(forwarded_expiry("a.!!.c", ttl, 1_000), 1_000 + 3_600_000);
     }
 }

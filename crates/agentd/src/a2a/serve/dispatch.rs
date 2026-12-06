@@ -917,9 +917,6 @@ fn skill_of(op: Option<&str>, message: &Value) -> String {
     }
 }
 
-/// An inbound token the verifier refused: logged as every refusal is,
-/// bounded per source, with the issuer and why — never the token.
-#[cfg(feature = "oauth")]
 /// The credentials a verified caller of issuer `cfg` forwarded in
 /// `headers`, each held until the sooner of its `ttl` and — a JWT — its own
 /// `exp` (RFC 0058 §5). A header sent more than once, a value over 16 KiB,
@@ -987,6 +984,9 @@ fn forwarded_in(
     (out, dropped)
 }
 
+/// An inbound token the verifier refused: logged as every refusal is,
+/// bounded per source, with the issuer and why — never the token.
+#[cfg(feature = "oauth")]
 fn denied_token(app: &App, source: Option<std::net::IpAddr>, issuer: Option<&str>, why: &str) {
     let mut line = json!({"reason": "invalid_token", "status": 401, "issuer": issuer, "why": why});
     if let Some(ip) = source {

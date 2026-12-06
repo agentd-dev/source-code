@@ -789,7 +789,9 @@ mod tests {
 
     /// RFC 0058 §3 and §4.3: an assertion issuer loads with no a2a.resource
     /// and no other client authentication on a public listener; each rule
-    /// refuses, naming the key.
+    /// refuses, naming the key. Without `a2a` and `oauth` the keys are
+    /// refused by name, which other tests hold.
+    #[cfg(all(feature = "a2a", feature = "oauth"))]
     #[test]
     fn an_assertion_issuer_loads_and_each_rule_refuses() {
         let ours = |e: &Vec<String>| {

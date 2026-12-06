@@ -6560,4 +6560,126 @@ mod tests {
             "{revoked:?}"
         );
     }
+
+    /// RFC 0058 §5: a forwarding server is a delegated server with no seal
+    /// key, IdP or grant; a call is admitted only for work its issuer's
+    /// caller started, through that caller's own session, while the value
+    /// it forwarded is held.
+    #[test]
+    #[cfg(feature = "a2a")]
+    fn a_forwarding_server_is_admitted_for_its_callers_work_alone() {
+        use crate::a2a::oauth::{Forwarded, InboundSession, Sessions};
+        use crate::obs::log::{Comp, Level, LogCtx};
+        let settings = Settings::from_document(
+            json!({"agent": {"instruction": "x"},
+                   "a2a": {"inbound_tokens": [{"name": "platform", "issuer": "p/i",
+                       "profile": "assertion", "jwks_uri": "https://keys.example/j",
+                       "audiences": ["app"], "tenant_claim": "/t",
+                       "forward": {"user": {"header": "x-user", "ttl": "1h",
+                                            "to": ["https://api.example/*"]}}}]},
+                   "mcp": {"servers": [{"name": "platform", "endpoint": "https://api.example/mcp",
+                       "tags": {"*": ["untrusted_input"]},
+                       "auth": {"kind": "forwarded", "from": "platform", "credential": "user",
+                                "header": "x-token", "prefix": "", "tools_file": "./t.json"}}]}}),
+            "test",
+        )
+        .unwrap();
+        let durable = Arc::new(Durable::new(
+            Arc::new(crate::store::memory::MemoryStore::new()),
+            "t/",
+            "t",
+            crate::state::Policy::default(),
+            None,
+        ));
+        let log = Logger::new(
+            LogCtx {
+                run_id: "r".into(),
+                agent_id: "0".into(),
+                agent_path: "0".into(),
+                comp: Comp::Supervisor,
+                pid: std::process::id(),
+                trace_id: None,
+                span_id: None,
+                parent_span_id: None,
+                trace_flags: None,
+            },
+            Level::Error,
+        );
+        let d = Delegation::build(&settings, durable, None, &log)
+            .unwrap()
+            .expect("a forwarding server is the supervisor's");
+        assert!(d.is_delegated("platform"));
+        let pin = d.servers["platform"].forward.clone().unwrap();
+        assert_eq!(
+            (pin.issuer.as_str(), pin.header.as_str()),
+            ("p/i", "x-token")
+        );
+        let code = |acting: Acting<'_>| d.admit(acting, "platform").map(|_| ()).unwrap_err().code;
+        // No listener, no session: nobody's work.
+        assert_eq!(
+            code(Acting::new(Some("operator"), None)),
+            Code::NoDelegation
+        );
+        let book = Arc::new(Sessions::new(Arc::new(now_ms)));
+        d.sessions_to(Arc::clone(&book) as Arc<dyn SessionBook>);
+        let session = |sid: &str, issuer: &str, value: Option<&str>| InboundSession {
+            sid: sid.into(),
+            principal: format!("agent:assertion:{issuer}#t1"),
+            typed: PrincipalRef::local(Source::Assertion, "t1"),
+            role: crate::config::settings::Role::Agent,
+            issuer: issuer.into(),
+            client: String::new(),
+            scopes: Vec::new(),
+            act: Vec::new(),
+            labels: BTreeMap::new(),
+            expires_ms: now_ms() + 60_000,
+            token: None,
+            forwarded: value
+                .map(|v| {
+                    BTreeMap::from([(
+                        "user".to_string(),
+                        Forwarded {
+                            value: v.into(),
+                            expires_ms: now_ms() + 60_000,
+                        },
+                    )])
+                })
+                .unwrap_or_default(),
+            claims: BTreeMap::new(),
+        };
+        let p = "agent:assertion:p/i#t1";
+        // An autonomous run, or an operator's: no_delegation.
+        assert_eq!(
+            code(Acting::new(Some("operator"), None)),
+            Code::NoDelegation
+        );
+        // The caller's session holds no value: subject_expired.
+        book.inbound_upsert(session("it_a", "p/i", None));
+        assert_eq!(
+            code(Acting::new(Some(p), Some("it_a"))),
+            Code::SubjectExpired
+        );
+        // Another issuer's caller: no_delegation.
+        book.inbound_upsert(session("it_b", "q/i", Some("other")));
+        assert_eq!(
+            code(Acting::new(Some("agent:assertion:q/i#t1"), Some("it_b"))),
+            Code::NoDelegation
+        );
+        // The caller's own work, its value held: admitted, under a template
+        // of this server alone that lets no subagent act with it.
+        book.inbound_upsert(session("it_a", "p/i", Some("v-1")));
+        let a = d
+            .admit(Acting::new(Some(p), Some("it_a")), "platform")
+            .unwrap();
+        assert_eq!(a.who.id, p);
+        assert_eq!(a.template.subagents, cfg::SubagentsMode::None);
+        assert!(d.usable(Acting::new(Some(p), Some("it_a")), "platform"));
+        // Another principal's work through that session: no_delegation.
+        assert_eq!(
+            code(Acting::new(Some("user:someone"), Some("it_a"))),
+            Code::NoDelegation
+        );
+        // It holds no grant: nothing is listed.
+        assert!(d.list().is_empty());
+    }
 }

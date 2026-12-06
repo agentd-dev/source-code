@@ -70,11 +70,75 @@ pub fn validate_with(
     )
 }
 
+/// One violation in the JSON Schema **Basic** output format (2019-09 §12.4):
+/// where in the schema the failing keyword is (`keywordLocation`, a JSON
+/// pointer through every `$ref` and applicator walked to reach it), where in
+/// the instance the failing value is (`instanceLocation`, `""` for the root),
+/// and what is wrong.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Miss {
+    pub keyword_location: String,
+    pub instance_location: String,
+    pub error: String,
+}
+
+impl Miss {
+    fn new(keyword_location: String, instance_location: &str, error: String) -> Miss {
+        Miss {
+            keyword_location,
+            instance_location: instance_location.to_string(),
+            error,
+        }
+    }
+
+    /// The one-line rendering [`validate`] reports: `"<pointer>: <message>"`.
+    pub fn line(&self) -> String {
+        format!("{}: {}", ptr(&self.instance_location), self.error)
+    }
+}
+
+fn render(errs: &[Miss]) -> Vec<String> {
+    errs.iter().map(Miss::line).collect()
+}
+
+/// [`validate`], each violation kept whole as a [`Miss`] rather than
+/// rendered to a line.
+pub fn validate_detailed(schema: &Value, value: &Value) -> Result<(), Vec<Miss>> {
+    let cx = Cx {
+        root: schema,
+        resolver: None,
+    };
+    let mut errs = Vec::new();
+    let mut depth = 0u32;
+    walk(cx, cx.root, value, "", "", &mut errs, &mut depth);
+    if errs.is_empty() { Ok(()) } else { Err(errs) }
+}
+
+/// Violations as the JSON Schema Basic output unit:
+/// `{"valid": false, "errors": [{keywordLocation, instanceLocation, error}]}`.
+pub fn basic_output(errs: &[Miss]) -> Value {
+    let errors: Vec<Value> = errs
+        .iter()
+        .map(|m| {
+            serde_json::json!({
+                "keywordLocation": m.keyword_location,
+                "instanceLocation": m.instance_location,
+                "error": m.error,
+            })
+        })
+        .collect();
+    serde_json::json!({"valid": false, "errors": errors})
+}
+
 fn run(cx: Cx<'_>, value: &Value) -> Result<(), Vec<String>> {
     let mut errs = Vec::new();
     let mut depth = 0u32;
-    walk(cx, cx.root, value, "", &mut errs, &mut depth);
-    if errs.is_empty() { Ok(()) } else { Err(errs) }
+    walk(cx, cx.root, value, "", "", &mut errs, &mut depth);
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        Err(render(&errs))
+    }
 }
 
 /// Where a walk is: the document its local `#…` references are read from,
@@ -128,15 +192,20 @@ fn walk(
     schema: &Value,
     value: &Value,
     path: &str,
-    errs: &mut Vec<String>,
+    kp: &str,
+    errs: &mut Vec<Miss>,
     depth: &mut u32,
 ) {
     if *depth > MAX_DEPTH {
-        errs.push(format!("{}: schema nesting exceeds {MAX_DEPTH}", ptr(path)));
+        errs.push(Miss::new(
+            kp.to_string(),
+            path,
+            format!("schema nesting exceeds {MAX_DEPTH}"),
+        ));
         return;
     }
     *depth += 1;
-    walk_inner(cx, schema, value, path, errs, depth);
+    walk_inner(cx, schema, value, path, kp, errs, depth);
     *depth -= 1;
 }
 
@@ -145,20 +214,26 @@ fn walk_inner(
     schema: &Value,
     value: &Value,
     path: &str,
-    errs: &mut Vec<String>,
+    kp: &str,
+    errs: &mut Vec<Miss>,
     depth: &mut u32,
 ) {
     let s = match schema {
         Value::Bool(true) => return,
         Value::Bool(false) => {
-            errs.push(format!("{}: no value is allowed here", ptr(path)));
+            errs.push(Miss::new(
+                kp.to_string(),
+                path,
+                "no value is allowed here".to_string(),
+            ));
             return;
         }
         Value::Object(s) => s,
         _ => {
-            errs.push(format!(
-                "{}: invalid schema (not an object or boolean)",
-                ptr(path)
+            errs.push(Miss::new(
+                kp.to_string(),
+                path,
+                "invalid schema (not an object or boolean)".to_string(),
             ));
             return;
         }
@@ -166,8 +241,12 @@ fn walk_inner(
     // $ref (draft 2020-12: siblings apply too).
     if let Some(Value::String(r)) = s.get("$ref") {
         match cx.resolve(r) {
-            Some((at, target)) => walk(at, target, value, path, errs, depth),
-            None => errs.push(format!("{}: unresolvable $ref {r:?}", ptr(path))),
+            Some((at, target)) => walk(at, target, value, path, &format!("{kp}/$ref"), errs, depth),
+            None => errs.push(Miss::new(
+                format!("{kp}/$ref"),
+                path,
+                format!("unresolvable $ref {r:?}"),
+            )),
         }
     }
     // nullable sugar.
@@ -184,11 +263,10 @@ fn walk_inner(
             _ => true,
         };
         if !ok {
-            errs.push(format!(
-                "{}: expected type {}, got {}",
-                ptr(path),
-                render_type(t),
-                type_name(value)
+            errs.push(Miss::new(
+                format!("{kp}/type"),
+                path,
+                format!("expected type {}, got {}", render_type(t), type_name(value)),
             ));
             // A type miss makes most other keywords moot; keep going only for
             // combinators so `anyOf` failures still explain themselves.
@@ -198,37 +276,60 @@ fn walk_inner(
     if let Some(Value::Array(e)) = s.get("enum")
         && !e.iter().any(|x| x == value)
     {
-        errs.push(format!(
-            "{}: value is not one of the allowed values ({})",
-            ptr(path),
-            short(&Value::Array(e.clone()))
+        errs.push(Miss::new(
+            format!("{kp}/enum"),
+            path,
+            format!(
+                "value is not one of the allowed values ({})",
+                short(&Value::Array(e.clone()))
+            ),
         ));
     }
     if let Some(c) = s.get("const")
         && c != value
     {
-        errs.push(format!("{}: value must equal {}", ptr(path), short(c)));
+        errs.push(Miss::new(
+            format!("{kp}/const"),
+            path,
+            format!("value must equal {}", short(c)),
+        ));
     }
     // Per-type keywords.
     match value {
-        Value::Object(obj) => object_keywords(cx, s, obj, path, errs, depth),
-        Value::Array(arr) => array_keywords(cx, s, arr, path, errs, depth),
-        Value::String(st) => string_keywords(cx, s, st, path, errs),
-        Value::Number(n) => number_keywords(s, n, path, errs),
+        Value::Object(obj) => object_keywords(cx, s, obj, path, kp, errs, depth),
+        Value::Array(arr) => array_keywords(cx, s, arr, path, kp, errs, depth),
+        Value::String(st) => string_keywords(cx, s, st, path, kp, errs),
+        Value::Number(n) => number_keywords(s, n, path, kp, errs),
         _ => {}
     }
     // Combinators.
     if let Some(Value::Array(all)) = s.get("allOf") {
-        for sub in all {
-            walk(cx, sub, value, path, errs, depth);
+        for (i, sub) in all.iter().enumerate() {
+            walk(
+                cx,
+                sub,
+                value,
+                path,
+                &format!("{kp}/allOf/{i}"),
+                errs,
+                depth,
+            );
         }
     }
     if let Some(Value::Array(any)) = s.get("anyOf") {
-        let mut best: Option<Vec<String>> = None;
+        let mut best: Option<Vec<Miss>> = None;
         let mut matched = false;
-        for sub in any {
+        for (i, sub) in any.iter().enumerate() {
             let mut e = Vec::new();
-            walk(cx, sub, value, path, &mut e, depth);
+            walk(
+                cx,
+                sub,
+                value,
+                path,
+                &format!("{kp}/anyOf/{i}"),
+                &mut e,
+                depth,
+            );
             if e.is_empty() {
                 matched = true;
                 break;
@@ -238,19 +339,30 @@ fn walk_inner(
             }
         }
         if !matched {
-            errs.push(format!(
-                "{}: matches none of anyOf ({})",
-                ptr(path),
-                best.map(|b| b.join("; ")).unwrap_or_default()
+            errs.push(Miss::new(
+                format!("{kp}/anyOf"),
+                path,
+                format!(
+                    "matches none of anyOf ({})",
+                    best.map(|b| render(&b).join("; ")).unwrap_or_default()
+                ),
             ));
         }
     }
     if let Some(Value::Array(one)) = s.get("oneOf") {
         let mut n = 0;
-        let mut best: Option<Vec<String>> = None;
-        for sub in one {
+        let mut best: Option<Vec<Miss>> = None;
+        for (i, sub) in one.iter().enumerate() {
             let mut e = Vec::new();
-            walk(cx, sub, value, path, &mut e, depth);
+            walk(
+                cx,
+                sub,
+                value,
+                path,
+                &format!("{kp}/oneOf/{i}"),
+                &mut e,
+                depth,
+            );
             if e.is_empty() {
                 n += 1;
             } else if best.as_ref().is_none_or(|b| e.len() < b.len()) {
@@ -258,34 +370,40 @@ fn walk_inner(
             }
         }
         if n != 1 {
-            errs.push(format!(
-                "{}: must match exactly one of oneOf (matched {n}{})",
-                ptr(path),
-                if n == 0 {
-                    format!("; {}", best.map(|b| b.join("; ")).unwrap_or_default())
-                } else {
-                    String::new()
-                }
+            errs.push(Miss::new(
+                format!("{kp}/oneOf"),
+                path,
+                format!(
+                    "must match exactly one of oneOf (matched {n}{})",
+                    if n == 0 {
+                        format!(
+                            "; {}",
+                            best.map(|b| render(&b).join("; ")).unwrap_or_default()
+                        )
+                    } else {
+                        String::new()
+                    }
+                ),
             ));
         }
     }
     if let Some(not) = s.get("not") {
         let mut e = Vec::new();
-        walk(cx, not, value, path, &mut e, depth);
+        walk(cx, not, value, path, &format!("{kp}/not"), &mut e, depth);
         if e.is_empty() {
-            errs.push(format!("{}: must not match the `not` schema", ptr(path)));
+            errs.push(Miss::new(
+                format!("{kp}/not"),
+                path,
+                "must not match the `not` schema".to_string(),
+            ));
         }
     }
     if let Some(cond) = s.get("if") {
         let mut e = Vec::new();
-        walk(cx, cond, value, path, &mut e, depth);
-        let branch = if e.is_empty() {
-            s.get("then")
-        } else {
-            s.get("else")
-        };
-        if let Some(b) = branch {
-            walk(cx, b, value, path, errs, depth);
+        walk(cx, cond, value, path, &format!("{kp}/if"), &mut e, depth);
+        let key = if e.is_empty() { "then" } else { "else" };
+        if let Some(b) = s.get(key) {
+            walk(cx, b, value, path, &format!("{kp}/{key}"), errs, depth);
         }
     }
 }
@@ -295,7 +413,8 @@ fn object_keywords(
     s: &Map<String, Value>,
     obj: &Map<String, Value>,
     path: &str,
-    errs: &mut Vec<String>,
+    kp: &str,
+    errs: &mut Vec<Miss>,
     depth: &mut u32,
 ) {
     if let Some(Value::Array(req)) = s.get("required") {
@@ -303,7 +422,11 @@ fn object_keywords(
             if let Some(r) = r.as_str()
                 && !obj.contains_key(r)
             {
-                errs.push(format!("{}: missing required property {r:?}", ptr(path)));
+                errs.push(Miss::new(
+                    format!("{kp}/required"),
+                    path,
+                    format!("missing required property {r:?}"),
+                ));
             }
         }
     }
@@ -315,22 +438,48 @@ fn object_keywords(
         let mut covered = false;
         if let Some(sub) = props.and_then(|p| p.get(k)) {
             covered = true;
-            walk(cx, sub, v, &child, errs, depth);
+            walk(
+                cx,
+                sub,
+                v,
+                &child,
+                &format!("{kp}/properties/{}", escape(k)),
+                errs,
+                depth,
+            );
         }
         if let Some(pp) = pattern_props {
             for (pat, sub) in pp {
                 if literal_pattern_matches(pat, k) {
                     covered = true;
-                    walk(cx, sub, v, &child, errs, depth);
+                    walk(
+                        cx,
+                        sub,
+                        v,
+                        &child,
+                        &format!("{kp}/patternProperties/{}", escape(pat)),
+                        errs,
+                        depth,
+                    );
                 }
             }
         }
         if !covered {
             match additional {
-                Some(Value::Bool(false)) => {
-                    errs.push(format!("{}: unknown property {k:?}", ptr(path)))
-                }
-                Some(sub @ Value::Object(_)) => walk(cx, sub, v, &child, errs, depth),
+                Some(Value::Bool(false)) => errs.push(Miss::new(
+                    format!("{kp}/additionalProperties"),
+                    path,
+                    format!("unknown property {k:?}"),
+                )),
+                Some(sub @ Value::Object(_)) => walk(
+                    cx,
+                    sub,
+                    v,
+                    &child,
+                    &format!("{kp}/additionalProperties"),
+                    errs,
+                    depth,
+                ),
                 _ => {}
             }
         }
@@ -338,12 +487,20 @@ fn object_keywords(
     if let Some(n) = s.get("minProperties").and_then(Value::as_u64)
         && (obj.len() as u64) < n
     {
-        errs.push(format!("{}: at least {n} properties required", ptr(path)));
+        errs.push(Miss::new(
+            format!("{kp}/minProperties"),
+            path,
+            format!("at least {n} properties required"),
+        ));
     }
     if let Some(n) = s.get("maxProperties").and_then(Value::as_u64)
         && (obj.len() as u64) > n
     {
-        errs.push(format!("{}: at most {n} properties allowed", ptr(path)));
+        errs.push(Miss::new(
+            format!("{kp}/maxProperties"),
+            path,
+            format!("at most {n} properties allowed"),
+        ));
     }
     if let Some(Value::Object(deps)) = s.get("dependentRequired") {
         for (k, needs) in deps {
@@ -352,7 +509,11 @@ fn object_keywords(
             {
                 for n in needs.iter().filter_map(Value::as_str) {
                     if !obj.contains_key(n) {
-                        errs.push(format!("{}: property {k:?} requires {n:?}", ptr(path)));
+                        errs.push(Miss::new(
+                            format!("{kp}/dependentRequired"),
+                            path,
+                            format!("property {k:?} requires {n:?}"),
+                        ));
                     }
                 }
             }
@@ -365,7 +526,8 @@ fn array_keywords(
     s: &Map<String, Value>,
     arr: &[Value],
     path: &str,
-    errs: &mut Vec<String>,
+    kp: &str,
+    errs: &mut Vec<Miss>,
     depth: &mut u32,
 ) {
     let prefix = s.get("prefixItems").and_then(Value::as_array);
@@ -373,15 +535,27 @@ fn array_keywords(
     for (i, v) in arr.iter().enumerate() {
         let child = format!("{path}/{i}");
         if let Some(p) = prefix.and_then(|p| p.get(i)) {
-            walk(cx, p, v, &child, errs, depth);
+            walk(
+                cx,
+                p,
+                v,
+                &child,
+                &format!("{kp}/prefixItems/{i}"),
+                errs,
+                depth,
+            );
             continue;
         }
         match items {
             Some(Value::Bool(false)) if prefix.is_some() => {
-                errs.push(format!("{}: no additional items allowed", ptr(&child)));
+                errs.push(Miss::new(
+                    format!("{kp}/items"),
+                    &child,
+                    "no additional items allowed".to_string(),
+                ));
             }
             Some(sub @ (Value::Object(_) | Value::Bool(_))) => {
-                walk(cx, sub, v, &child, errs, depth)
+                walk(cx, sub, v, &child, &format!("{kp}/items"), errs, depth)
             }
             _ => {}
         }
@@ -389,19 +563,28 @@ fn array_keywords(
     if let Some(n) = s.get("minItems").and_then(Value::as_u64)
         && (arr.len() as u64) < n
     {
-        errs.push(format!("{}: at least {n} items required", ptr(path)));
+        errs.push(Miss::new(
+            format!("{kp}/minItems"),
+            path,
+            format!("at least {n} items required"),
+        ));
     }
     if let Some(n) = s.get("maxItems").and_then(Value::as_u64)
         && (arr.len() as u64) > n
     {
-        errs.push(format!("{}: at most {n} items allowed", ptr(path)));
+        errs.push(Miss::new(
+            format!("{kp}/maxItems"),
+            path,
+            format!("at most {n} items allowed"),
+        ));
     }
     if s.get("uniqueItems") == Some(&Value::Bool(true)) {
         for i in 0..arr.len() {
             if arr[i + 1..].contains(&arr[i]) {
-                errs.push(format!(
-                    "{}: items must be unique (duplicate at {i})",
-                    ptr(path)
+                errs.push(Miss::new(
+                    format!("{kp}/uniqueItems"),
+                    path,
+                    format!("items must be unique (duplicate at {i})"),
                 ));
                 break;
             }
@@ -410,11 +593,15 @@ fn array_keywords(
     if let Some(c) = s.get("contains") {
         let any = arr.iter().any(|v| {
             let mut e = Vec::new();
-            walk(cx, c, v, path, &mut e, depth);
+            walk(cx, c, v, path, &format!("{kp}/contains"), &mut e, depth);
             e.is_empty()
         });
         if !any {
-            errs.push(format!("{}: no item matches `contains`", ptr(path)));
+            errs.push(Miss::new(
+                format!("{kp}/contains"),
+                path,
+                "no item matches `contains`".to_string(),
+            ));
         }
     }
 }
@@ -424,18 +611,27 @@ fn string_keywords(
     s: &Map<String, Value>,
     st: &str,
     path: &str,
-    errs: &mut Vec<String>,
+    kp: &str,
+    errs: &mut Vec<Miss>,
 ) {
     let len = st.chars().count() as u64;
     if let Some(n) = s.get("minLength").and_then(Value::as_u64)
         && len < n
     {
-        errs.push(format!("{}: at least {n} characters required", ptr(path)));
+        errs.push(Miss::new(
+            format!("{kp}/minLength"),
+            path,
+            format!("at least {n} characters required"),
+        ));
     }
     if let Some(n) = s.get("maxLength").and_then(Value::as_u64)
         && len > n
     {
-        errs.push(format!("{}: at most {n} characters allowed", ptr(path)));
+        errs.push(Miss::new(
+            format!("{kp}/maxLength"),
+            path,
+            format!("at most {n} characters allowed"),
+        ));
     }
     if let Some(Value::String(p)) = s.get("pattern") {
         let matched = if is_literal_pattern(p) {
@@ -448,8 +644,16 @@ fn string_keywords(
         };
         match matched {
             Some(true) => {}
-            Some(false) => errs.push(format!("{}: does not match pattern {p:?}", ptr(path))),
-            None => errs.push(format!("{}: no check for pattern {p:?}", ptr(path))),
+            Some(false) => errs.push(Miss::new(
+                format!("{kp}/pattern"),
+                path,
+                format!("does not match pattern {p:?}"),
+            )),
+            None => errs.push(Miss::new(
+                format!("{kp}/pattern"),
+                path,
+                format!("no check for pattern {p:?}"),
+            )),
         }
     }
 }
@@ -458,36 +662,57 @@ fn number_keywords(
     s: &Map<String, Value>,
     n: &serde_json::Number,
     path: &str,
-    errs: &mut Vec<String>,
+    kp: &str,
+    errs: &mut Vec<Miss>,
 ) {
     let Some(x) = n.as_f64() else { return };
     let num = |k: &str| s.get(k).and_then(Value::as_f64);
     if let Some(m) = num("minimum")
         && x < m
     {
-        errs.push(format!("{}: must be >= {m}", ptr(path)));
+        errs.push(Miss::new(
+            format!("{kp}/minimum"),
+            path,
+            format!("must be >= {m}"),
+        ));
     }
     if let Some(m) = num("maximum")
         && x > m
     {
-        errs.push(format!("{}: must be <= {m}", ptr(path)));
+        errs.push(Miss::new(
+            format!("{kp}/maximum"),
+            path,
+            format!("must be <= {m}"),
+        ));
     }
     if let Some(m) = num("exclusiveMinimum")
         && x <= m
     {
-        errs.push(format!("{}: must be > {m}", ptr(path)));
+        errs.push(Miss::new(
+            format!("{kp}/exclusiveMinimum"),
+            path,
+            format!("must be > {m}"),
+        ));
     }
     if let Some(m) = num("exclusiveMaximum")
         && x >= m
     {
-        errs.push(format!("{}: must be < {m}", ptr(path)));
+        errs.push(Miss::new(
+            format!("{kp}/exclusiveMaximum"),
+            path,
+            format!("must be < {m}"),
+        ));
     }
     if let Some(m) = num("multipleOf")
         && m > 0.0
     {
         let q = x / m;
         if (q - q.round()).abs() > 1e-9 {
-            errs.push(format!("{}: must be a multiple of {m}", ptr(path)));
+            errs.push(Miss::new(
+                format!("{kp}/multipleOf"),
+                path,
+                format!("must be a multiple of {m}"),
+            ));
         }
     }
 }
@@ -956,5 +1181,56 @@ mod tests {
         assert!(validate(&event, &json!({"other": "x"})).is_ok());
         let e = validate_with(&json!({"$ref": "nope.schema.json"}), &json!(1), &two).unwrap_err();
         assert!(e[0].contains("unresolvable $ref"), "{e:?}");
+    }
+
+    #[test]
+    fn basic_output_names_the_keyword_and_the_instance() {
+        let s = json!({
+            "$defs": {"who": {"type": "string", "minLength": 2}},
+            "type": "object",
+            "properties": {
+                "status": {"enum": ["approved", "rejected"]},
+                "approver": {"$ref": "#/$defs/who"},
+                "tags": {"type": "array", "items": {"type": "string"}}
+            },
+            "required": ["status", "approver"],
+            "anyOf": [{"required": ["ticket"]}, {"required": ["note"]}]
+        });
+        let e = validate_detailed(
+            &s,
+            &json!({"status": "maybe", "approver": "a", "tags": [1]}),
+        )
+        .unwrap_err();
+        let has = |k: &str, i: &str| {
+            e.iter()
+                .any(|m| m.keyword_location == k && m.instance_location == i)
+        };
+        assert!(has("/properties/status/enum", "/status"), "{e:?}");
+        assert!(
+            has("/properties/approver/$ref/minLength", "/approver"),
+            "{e:?}"
+        );
+        assert!(has("/properties/tags/items/type", "/tags/0"), "{e:?}");
+        assert!(has("/anyOf", ""), "{e:?}");
+        let e = validate_detailed(&s, &json!({"status": "approved", "note": 1})).unwrap_err();
+        assert_eq!(e.len(), 1, "{e:?}");
+        let out = basic_output(&e);
+        assert_eq!(
+            out,
+            json!({"valid": false, "errors": [{
+                "keywordLocation": "/required",
+                "instanceLocation": "",
+                "error": "missing required property \"approver\""
+            }]})
+        );
+        // The line rendering is what it always was.
+        assert_eq!(e[0].line(), "/: missing required property \"approver\"");
+        assert!(
+            validate_detailed(
+                &s,
+                &json!({"status": "approved", "approver": "al", "note": "x"})
+            )
+            .is_ok()
+        );
     }
 }

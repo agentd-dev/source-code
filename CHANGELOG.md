@@ -5,7 +5,7 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 [Keep a Changelog](https://keepachangelog.com); versions are the released git tags
 (`vX.Y.Z`) and the published image `ghcr.io/agentd-dev/agentd:X.Y.Z`.
 
-## Unreleased
+## v1.31.0 — a work platform calls agentd as its remote agent
 
 - **Platform callers: signed invocation assertions.** A work platform that
   calls a remote agent with a short-lived JWT it signs per request (an RFC

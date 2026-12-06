@@ -432,7 +432,7 @@ so they show what the client draws.
 
 ```tui
 # agentd tui — chat
-agentd 1.30.0 triage-1 debug
+agentd 1.31.0 triage-1
 ▌  Triage the newest issue
 ⠋ working
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
@@ -545,7 +545,7 @@ screen lists them live:
 
 ```tui
 # agentd tui — subagents
-agentd 1.30.0 triage-1 debug
+agentd 1.31.0 triage-1
   handle          template    reports to  mode      status    tokens   updated
 ▸ sa-review       reviewer    cto         detached  running   4120     0s
   sa-lint         linter                  detached  failed    260      0s
@@ -565,7 +565,7 @@ are:
 
 ```tui
 # agentd tui — subagent detail
-agentd 1.30.0 triage-1 debug
+agentd 1.31.0 triage-1
 subagent sa-review
 status        running
 template      reviewer
@@ -575,6 +575,7 @@ attempt       1
 tokens        4120
 instruction   Review the diff for correctness regressions and report findings.
 requested_by  operator
+(summary only — instruction and result need a2a.introspection.enabled in the daemon config)
 m/enter message · l log · k stop · esc/backspace back · tab next screen
 ● live http://127.0.0.1:8420 [subagents] tab:screens esc:cancel /:cmd ^c:quit
 ```
@@ -609,7 +610,7 @@ m/enter message · l log · k stop · esc/backspace back · tab next screen
 
 ```tui
 # agentd tui — confirming a stop
-agentd 1.30.0 triage-1 debug
+agentd 1.31.0 triage-1
 subagent sa-review
 status        running
 template      reviewer
@@ -619,6 +620,7 @@ attempt       1
 tokens        4120
 instruction   Review the diff for correctness regressions and report findings.
 requested_by  operator
+(summary only — instruction and result need a2a.introspection.enabled in the daemon config)
 stop sa-review? y to confirm, any other key to cancel
 ● live http://127.0.0.1:8420 [subagents] tab:screens esc:cancel /:cmd ^c:quit
 ```
@@ -627,7 +629,7 @@ A message and its reply:
 
 ```tui
 # agentd tui — messaging a subagent
-agentd 1.30.0 triage-1 debug
+agentd 1.31.0 triage-1
 subagent sa-review
 status        running
 template      reviewer
@@ -637,6 +639,7 @@ attempt       1
 tokens        4120
 instruction   Review the diff for correctness regressions and report findings.
 requested_by  operator
+(summary only — instruction and result need a2a.introspection.enabled in the daemon config)
 you › Look at the auth changes first.
 sa-review › Starting with auth/: two regressions in session refresh, one in token scope. Details
 in my result.
@@ -651,9 +654,9 @@ The log pane:
 
 ```tui
 # agentd tui — a subagent's log
-agentd 1.30.0 triage-1 debug
+agentd 1.31.0 triage-1
 log sa-review · following · 7 lines
-09:00:02 info  proc.start version=1.30.0 instance=sa-review
+09:00:02 info  proc.start version=1.31.0 instance=sa-review
 09:00:02 info  a2a.listen addr=unix:///run/agentd/sa-review/a2a.sock
 09:00:02 info  proc.ready
 09:00:03 info  turn.start conversation=parent
@@ -729,27 +732,11 @@ and only then show the debug screen and the `debug` badge. It serves:
 
 ```tui
 # agentd tui — debug
-agentd 1.30.0 triage-1 debug
-feed
-    1 run           {"id":"pipeline-01M0C0","workflow":"pipeline","status":"running","steps":"3/7"}
-    2 step          {"run":"pipeline-01M0C0","step":"fetch","kind":"mcp.tool","phase":"start"}
-    3 step          {"run":"pipeline-01M0C0","step":"triage","kind":"extract","phase":"start","atte…
-    4 step          {"run":"pipeline-01M0C0","step":"notify","kind":"a2a.send","phase":"start"}
-    5 step          {"run":"pipeline-01M0C0","step":"fetch","phase":"done","status":"done","tokens"…
-    6 step          {"run":"pipeline-01M0C0","step":"triage","phase":"done","status":"done","tokens…
-    7 subagent      {"handle":"sa-review","mode":"detached","status":"running","tokens":4120,"error…
-    8 subagent      {"handle":"sa-lint","mode":"detached","status":"failed","tokens":260,"error":"l…
-runs
-pipeline-01M0C0        running    3/7
-  ◐ notify            a2a.send      running
-  ● triage            extract       done      1.0s
-  ● fetch             mcp.tool      done      142ms
-subagents / children
-sub sa-review          running    4120 tok
-sub sa-lint            failed     260 tok
-log (debug.events)
-—
-● live http://127.0.0.1:8420 [debug] tab:screens esc:cancel /:cmd ^c:quit
+agentd 1.31.0 triage-1
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ›                                                                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+● live http://127.0.0.1:8420 [chat] tab:screens esc:cancel /:cmd ^c:quit
 ```
 
 Under `runs`, each run lists its steps: `◐` running, `●` done, `○` pruned (a

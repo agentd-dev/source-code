@@ -93,6 +93,7 @@ Things to know about the rules:
 | `run` | `id`, `workflow`, `start`, `principal`, `task`, `attempt`, `status` |
 | `steps.<id>` | `status`, `output`, `error`, `attempt`; inside a body, siblings by their unscoped id |
 | `vars` | the run variables `assign`, `transform` and `collect` wrote |
+| `caller` | `principal` (the run's principal), and for a run an A2A caller started under an `a2a.inbound_tokens` issuer that names `claims`, each claim by its name (`caller.api_base`): read from the caller's verified token when the run starts, and kept with the run ([Call the platform back](platform-callers.md#call-the-platform-back)). Context, never a credential |
 | `env` | `instance`, `run`, `ts` (the current time, in ms), `instruction`, `prompt`; per step also `step`, `attempt` and `idempotency_key` |
 | `memory.<key>` | a durable memory key, read each time a step renders, for the keys the definition names |
 | `item`, `index`, the `as` alias | the current element in a `foreach`, `batch`, `map`, `filter` or `reduce` |
@@ -122,7 +123,7 @@ rather than skipping the expression. In a field that is always CEL, the
 
 | Where | Sees |
 |---|---|
-| a step's `when` | the run's data: `inputs`, `run`, `steps`, `vars`, `env`, `memory` |
+| a step's `when` | the run's data: `inputs`, `run`, `steps`, `vars`, `caller`, `env`, `memory` |
 | `assert.condition`, a `CEL:` template | the run's data |
 | `map`/`filter`/`reduce.expr` | the run's data, `item`, `index`, the `as` alias; `reduce` adds `acc` and its alias |
 | `iterate.while`, `iterate.until` | the run's data, `iteration`, `last`, `results` |

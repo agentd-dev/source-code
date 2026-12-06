@@ -5,7 +5,8 @@ their own UI and call it over A2A when a person assigns it work. The
 platform, not the person, is the caller on the wire, and it proves itself
 with a short-lived JWT it signs for each request. This page shows how to
 configure agentd's A2A listener to accept those calls, who the caller is
-once it is accepted, and what the listener refuses.
+once it is accepted, what the listener refuses, and how the work a caller
+starts calls the platform back with the token it handed over.
 
 agentd has no code for any one platform. A platform is described by data:
 its issuer, its key set, its audience and where its token names the tenant
@@ -166,6 +167,92 @@ With no header, the parameter is read as the header. A request that carries
 both must give the same version in each, or it is refused with
 `VersionNotSupportedError` (`-32009`).
 
+## Call the platform back
+
+A platform may hand the agent a token for calling its own API on the
+person's behalf, in a request header beside its assertion. agentd holds such
+a token only when the issuer names it under `forward`, and sends it only
+where the operator pinned it. The issuer needs a `name`, which the blocks
+that spend the token name it by.
+
+```yaml
+# fragment: under a2a.inbound_tokens[0] — the issuer in "Configure the listener"
+forward:
+  user:
+    header: x-platform-user
+    ttl: 4h
+    to: ["https://api.platform.example/site/*"]
+claims:
+  api_base: /app/apiBaseUrl
+```
+
+| Key | What it does |
+|---|---|
+| `forward.<name>.header` | the request header the token arrives in. Never `authorization`, a hop-by-hop header, or another credential's |
+| `forward.<name>.ttl` | required, at most `24h`: how long it is held. A token that is a JWT is held no longer than its own `exp` |
+| `forward.<name>.to` | required, 1 to 16 URL patterns it may be sent to: `https://`, the host exactly, `*` only in the path |
+| `claims.<name>` | a claim of the verified assertion — a name or a JSON Pointer — that the caller's work reads as `caller.<name>` |
+
+How the token is kept:
+
+- It is captured only from a request whose assertion verified, and kept with
+  that caller's inbound session, in memory alone: never persisted, logged,
+  listed by `auth.sessions`, shown on the observation feed or in task
+  history, or put in a model's context. The header is dropped from the
+  request before anything else reads it.
+- A later request carrying the header replaces it. A request without it
+  keeps the held token until it expires.
+- A value over 16 KiB, or a header sent twice, is dropped, and logged as
+  `a2a.forward.dropped` with its length, never its value.
+
+The token is spent by an `auth` block of `kind: forwarded`, on an
+`http.endpoints` entry or an MCP server, and nowhere else:
+
+```yaml
+# fragment: beside the a2a section above
+http:
+  endpoints:
+    platform:
+      endpoint: https://api.platform.example/site
+      auth: {kind: forwarded, from: platform, credential: user}
+mcp:
+  servers:
+    - name: platform
+      endpoint: https://api.platform.example/site/rest/mcp
+      tags: {"*": [untrusted_input]}
+      auth: {kind: forwarded, from: platform, credential: user, tools_file: ./platform-tools.json}
+```
+
+| Field | What it does |
+|---|---|
+| `from` | the issuer, by its `name` |
+| `credential` | the issuer's `forward` name |
+| `header` | where the token goes; default `Authorization` |
+| `prefix` | what precedes it; default `Bearer ` (RFC 6750) |
+
+The rules a call is held to:
+
+| When | Rule | Refusal |
+|---|---|---|
+| load | `from` names an issuer that forwards `credential`; an MCP server's endpoint matches the credential's `to`; an http endpoint reaches a URL it matches | the configuration is refused |
+| each call | the work was started by a caller of that issuer: its run or conversation acts through the caller's inbound session. A schedule, a manual or `once` run, another caller's work and a subagent's work hold no such token | `no_delegation` |
+| each call | the caller's token is held and unexpired | `subject_expired` |
+| each call | the request's URL matches `to`, checked before a byte is sent — a URL built from a claim too | `forward_not_permitted` |
+
+An MCP server that forwards is called by the delegation supervisor (the
+`xaa` feature), as an RFC 0044 delegated server is: its tools are offered
+only to work that can use them, its results taint the work unless
+`trusted_output` says nobody outside writes them, and the delegated
+servers' consent rules apply. It needs a `tools_file`, since no enrolment
+lists its tools, and a trifecta tag. An `http.endpoints` entry forwards with
+the `a2a` and `oauth` features alone.
+
+The claims are context, never credentials. A run started by the caller
+reads them in every template as `caller.<name>`, beside `caller.principal`;
+a routed message's `match` reads them in `caller`, beside `principal` and
+`labels`; a conversation turn's prompt template reads them as `caller`. A
+run copies them when it starts and keeps them to its end.
+
 ## Start a workflow from a platform's lifecycle call
 
 A platform that calls a webhook when an app is installed or removed can sign
@@ -245,6 +332,9 @@ inbound_tokens:
     tenant_claim: /app/installationId
     subject_claim: /principal
     require_user_token: false
+    forward:
+      user: {header: x-forge-oauth-user, ttl: 4h, to: ["https://api.atlassian.com/ex/jira/*"]}
+    claims: {api_base: /app/apiBaseUrl}
 principals:
   - match: {token_iss: forge/invocation-token}
     role: agent
@@ -254,6 +344,59 @@ principals:
 Jira holds a non-streaming send for 55 seconds, so a 45-second
 `blocking_wait` answers before it gives up.
 
+Forge hands the agent an access token for Jira's REST API on the user's
+behalf in `x-forge-oauth-user`, and names the site's API base in the
+token's `app.apiBaseUrl` (`https://api.atlassian.com/ex/jira/<cloudId>`).
+`forward` holds the token for the work the call starts, and `claims` puts
+the API base in reach of its templates as `caller.api_base`. The token is
+spent only through an endpoint that names it:
+
+```yaml
+# fragment: under http:
+endpoints:
+  jira:
+    endpoint: https://api.atlassian.com/ex/jira
+    auth: {kind: forwarded, from: jira, credential: user}
+```
+
+A workflow that a Jira assignment starts and that comments on the issue
+when it is done. The `data` fields it reads are an example: read the
+payload your platform sends before you rely on them.
+
+```yaml
+# fragment: under workflows:
+- name: work-issue
+  steps:
+    start:
+      kind: a2a
+      match: 'data.invocationType == "ISSUE_ASSIGNMENT"'
+    work:
+      kind: agent
+      depends_on: [start]
+      instruction: "Work this issue and say what you did: {{ steps.start.output.data }}"
+    comment:
+      kind: http
+      depends_on: [work]
+      method: POST
+      url: "{{ caller.api_base }}/rest/api/3/issue/{{ steps.start.output.data.issue.key }}/comment"
+      json:
+        body:
+          type: doc
+          version: 1
+          content:
+            - type: paragraph
+              content: [{type: text, text: "{{ steps.work.output }}"}]
+    done: {kind: finish, depends_on: [comment], output: "{{ steps.work.output }}"}
+```
+
+The `comment` request goes to the `jira` endpoint, so it carries
+`Authorization: Bearer <the user's token>`. Its URL is built from a claim
+and is still held to `to`: a site whose API base fell outside
+`https://api.atlassian.com/ex/jira/*` would fail `forward_not_permitted`
+before a byte was sent. The same workflow started any other way — by an
+operator, on a schedule — fails `no_delegation`, because no caller's token
+is held for it.
+
 ## Limits
 
 | What | Value |
@@ -261,11 +404,13 @@ Jira holds a non-streaming send for 55 seconds, so a 45-second
 | An assertion | 16 KiB; times checked with 60 s of skew |
 | Assertion lifetime | `max_token_age`: default 1 h, at most 24 h |
 | The key set | kept an hour; read again when a token names a key it lacks, at most every 30 s |
-| Inbound sessions | 4096, each kept an hour past its assertion's expiry |
+| Inbound sessions | 4096, each kept an hour past its assertion's expiry, or while a token its caller forwarded is good |
+| Forwarded credentials | 8 per issuer; a value 16 KiB; held at most 24 h |
+| `to` patterns | 16 per credential |
+| Claims | 16 per issuer |
 
-agentd does not take credentials a platform forwards for calling it back,
-and does not route a platform's structured message to a workflow by its
-content; a message is a conversation turn, or a command.
+A platform's structured message can start a workflow by its content: see
+the `a2a` start node's [`match`](node-registry.md#a2a).
 
 ## Next steps
 

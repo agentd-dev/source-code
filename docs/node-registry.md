@@ -271,7 +271,8 @@ plain message its `match` condition holds for.
   parsed it), `text` (its text parts joined by a newline), `data` (its
   first DataPart's object, or `{}`), `metadata` (the message's metadata, or
   `{}`) and `caller` (`{principal, labels}`: the principal's id and its
-  labels). The condition compiles at load, so a bad one refuses the
+  labels, and beside them each claim the caller's issuer names in `claims`,
+  by its name). The condition compiles at load, so a bad one refuses the
   configuration; it needs the `cel` build feature, as every CEL field does.
   `match` excludes `command` and `schema`.
 - A new plain message is offered to the `match` starts in declaration
@@ -996,6 +997,11 @@ outside world.
   fails if it has not connected by then. The server's `rate` paces calls
   (a dry bucket fails the call, which the step's `retry` can absorb), and
   its `breaker` is the step's default breaker.
+- A server whose `auth` is `{kind: forwarded}` is called with the
+  credential the run's A2A caller forwarded, by the delegation supervisor,
+  as a delegated server is: only for a run that caller started
+  (`no_delegation`), with a value it still holds (`subject_expired`). See
+  [Call the platform back](platform-callers.md#call-the-platform-back).
 - With `registry`, `server` is a server's name in that `mcp.registries`
   entry (`registry: official, server: io.github.github/github-mcp-server`,
   `version` `latest` or exact), and needs no `mcp.servers` entry: the
@@ -1142,6 +1148,18 @@ One outbound HTTP request.
   `security.egress: closed` the URL must match an entry.
 - `headers` and `sign.secret` resolve `{{secret:NAME}}` references; nothing
   else in the step does.
+- An entry whose `auth` is `{kind: forwarded, from, credential}` sends the
+  credential the run's A2A caller forwarded (RFC 0058 §5), as
+  `Authorization: Bearer` or the block's `header` and `prefix`, after every
+  secret reference resolved: only for a run that caller started
+  (`no_delegation` otherwise — a schedule, a manual run, another caller's
+  run, a subagent's), with a value it still holds (`subject_expired`), to a
+  URL the credential's `to` matches (`forward_not_permitted`, before a byte
+  is sent). A URL built from `caller.<claim>` is held to `to` alike. See
+  [Call the platform back](platform-callers.md#call-the-platform-back).
+- Every template in the step reads `caller`: `caller.principal`, and the
+  claims of the run's A2A caller (`caller.api_base`), as
+  [the workflow language](workflow-language.md#namespaces) lists.
 - `sign: {secret, header?, prefix?}` adds an HMAC-SHA256 of the body,
   default header `X-Signature`, prefix `sha256=`.
 - `idempotency: {header}` or `{query}` sends the step's key there;

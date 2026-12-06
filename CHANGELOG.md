@@ -35,6 +35,26 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 - **Inbound tokens are client authentication.** A non-loopback A2A listener
   loads with `a2a.inbound_tokens` and no `a2a.bearer` or client CA.
 
+- **Forwarded credentials and caller claims (RFC 0058 §5).** An
+  `a2a.inbound_tokens` issuer names, under `forward: {<name>: {header, ttl,
+  to}}`, the request headers its verified callers hand a token over in, for
+  calling them back: captured only after the caller's token or assertion
+  verified, held in memory with its inbound session (never persisted,
+  logged, listed, or shown to a model), replaced by a later request that
+  carries it, kept while it is good, a JWT no longer than its own `exp`; a
+  value over 16 KiB is dropped. A new credential kind, `auth: {kind:
+  forwarded, from, credential, header?, prefix?}`, on `http.endpoints.<name>`
+  and `mcp.servers[]` alone, sends it as `Authorization: Bearer` (or the
+  named header): only for work that caller started (`no_delegation`
+  otherwise), while it is held (`subject_expired`), to a URL its `to`
+  matches (`forward_not_permitted`, before a byte is sent). An MCP server
+  that forwards is a delegated server of the supervisor's (the `xaa`
+  feature), with a `tools_file` and a trifecta tag. `claims: {<name>:
+  <claim or JSON Pointer>}` names what the caller's work reads as
+  `caller.<name>`: in every workflow template beside `caller.principal`, in
+  a routed message's `caller`, and in the prompt template's `caller`. Both
+  need the issuer's `name`.
+
 - **A core A2A message starts a workflow (RFC 0058 §6).** An `a2a` start
   node takes `match`, a CEL condition over a plain message — `message` (its
   ProtoJSON shape), `text` (its text parts joined), `data` (its first

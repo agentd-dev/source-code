@@ -2,7 +2,7 @@
 
 **Status:** Accepted 2026-12-06 by the user ("do as you recommend, but do
 not do it tightly coupled for Rovo and Jira … extensible, protocol based,
-compliant with protocols, approaches and standards"). P1 built 2026-12-06 (§3, §4.1–4.3, docs, e2e); P3 built 2026-12-06 (§6); P2 building.
+compliant with protocols, approaches and standards"). P1 built 2026-12-06 (§3, §4.1–4.3, docs, e2e); P3 built 2026-12-06 (§6); P2 built 2026-12-06 (§5, caller claims, §7).
 **Author:** Andrii Tsok (drafted with Claude)
 **Date:** 2026-12-06
 **Builds on:** RFC 0044 §5.9 (the listener as a resource server:
@@ -208,6 +208,55 @@ a2a:
   in workflow templates and the prompt template. A URL built from a claim
   is still held to `to`.
 
+As built (P2), with the decisions the section left open:
+
+- **The issuer's `name` is required** beside `forward` or `claims`: a
+  default name (`enterprise-<n>`) moves when an issuer is inserted before
+  it, and `auth.from` must not start naming another issuer.
+- **`header`** refuses `authorization`, the hop-by-hop and framing headers
+  (RFC 9110 §7.6.1, plus `host` and `content-length`) and a duplicate within
+  the issuer. A header sent twice, a value over 16 KiB or one that is no
+  visible ASCII is dropped and logged (`a2a.forward.dropped`) with its
+  length alone. Every forwarded header is removed from the request before
+  the SDK or anything else reads it, whoever sent it.
+- **Expiry**: `now + ttl`, or a JWT value's own `exp` when sooner (its
+  signature unread). The inbound session is kept while any forwarded value
+  is good, past the assertion's expiry and the hour kept after it.
+- **`to`**: the host exactly, `*` in the path alone matching any run of
+  characters, `/` included; a pattern without `*` matches as an
+  `http.endpoints` entry does (its path and every path under it); a URL
+  with a dot-segment or userinfo matches nothing; the query is not matched.
+  At load an MCP server's endpoint must match a pattern (it is the URL
+  every call goes to); an `http.endpoints` entry's must *reach* one — match
+  it, or be at or above the path where a pattern's fixed part begins — so
+  `endpoint: https://api.atlassian.com/ex/jira` serves
+  `https://api.atlassian.com/ex/jira/*`. Each request URL is held to `to`
+  again before it is sent.
+- **Who may spend it**: the run or turn acts through an inbound session
+  (`it_…`) of the `from` issuer, and its principal is that session's.
+  Work a subagent asked for spends none (`no_delegation`), as an RFC 0044
+  template's default `subagents: none` would have it. A session gone (a
+  restart, `auth.sessions.revoke`, pruning) is `subject_expired`: the
+  caller sends the value again.
+- **MCP servers** reuse the delegation supervisor as `ServerKind::Forwarded`
+  (so `xaa` is required; refused by name without it, while `http` forwarding
+  needs only `a2a` + `oauth`). Its admission reads the caller's session and
+  synthesises a grant and a template of the server alone (`subagents:
+  none`, `approvers: [principal]`) so the routing, hiding, taint and
+  consent machinery apply unchanged; its "mint" presents the held value on a
+  pooled connection of that caller's session alone, re-read at every call.
+  No seal key is asked for when forwarding servers are all the supervisor
+  has. A forwarding server needs `tools_file` — no enrolment lists its
+  tools — and a trifecta tag. A 401 or 403 is
+  `delegation_rejected_by_resource`, not retried.
+- **Claims** may not be named `principal` or `labels` (the `caller`
+  object's own keys). A run copies them at its start into its durable
+  record (`RunState.caller`): they are context, the same for the whole run
+  and across a restart; the session's copy stays in memory. A turn reads
+  them from its session each time its prompt is built.
+- A served document may not declare `kind: forwarded`
+  (`document_may_not_forward`).
+
 ## 6. Routed messages
 
 An `a2a` start node today fires only on agentd's command extension. It
@@ -314,7 +363,7 @@ step (§10).
 | Phase | Scope | Exit |
 |---|---|---|
 | P1 | §3 (listener and webhooks), §4.1–4.3, docs, an e2e that signs assertions with a local key set and drives `SendMessage`, `GetTask` and a stream | gate green, pushed — **built 2026-12-06**, awaiting push |
-| P2 | §5 forwarded credentials and caller claims, on MCP servers and `http` steps | gate green, pushed |
+| P2 | §5 forwarded credentials and caller claims, on MCP servers and `http` steps | gate green, pushed — **built 2026-12-06** |
 | P3 | §6 routed messages | gate green, pushed — **built 2026-12-06** |
 | User | deploy the §8 Forge app to a Jira site and assign an issue | live interop recorded here |
 

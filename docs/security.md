@@ -608,6 +608,25 @@ forwarded: no peer, MCP server, model or log is sent it. Its one way out is
 a same-domain exchange (`subject: inbound`) at the very issuer that issued
 it.
 
+**A credential a caller forwards is spent where the operator pinned it,
+for that caller alone.** An issuer's `forward` names the request headers a
+verified caller may hand a token over in (RFC 0058 §5). The token is
+captured only after the caller's token or assertion verified, held in
+memory with its inbound session — never persisted, logged, listed, put on
+the feed, in task history or in a model's context — and dropped from the
+request before anything else reads it. It leaves only through an `auth:
+{kind: forwarded}` block on an `http.endpoints` entry or an MCP server,
+which the load refuses anywhere else and a served document may not declare
+(`document_may_not_forward`); only for work that caller started, through
+its own inbound session (`no_delegation` for autonomous work, an operator's
+run, another caller's work and a subagent's); only while its value is good
+(`subject_expired`); and only to a URL the credential's `to` matches,
+checked before a byte is sent (`forward_not_permitted`) — a URL built from
+a caller's claim included. A caller's value is placed in the header after
+the operator's secret references resolved, so it is never read as one. An
+MCP server that forwards is a delegated server: offered only to work that
+can use it, its results tainting the work, held to the consent rules.
+
 **Principal ids are what work is owned by.** A `user` or `agent` is
 `<role>:<id>` when its rule declares `id`, and otherwise `<role>:cn=<CN>` or
 `<role>:san=<first SAN>` from its certificate. The `=` is in neither the

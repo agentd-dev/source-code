@@ -529,6 +529,22 @@ named by `auth.kind`.
 | `oauth2` | `client_id`, or `security.client` and `issuer`; `token_url` or `issuer` — on an MCP server neither, the server's RFC 9728 metadata naming it; for `grant: device`, `device_authorization_url` or `issuer` (or neither, on an MCP server); for `grant: client_credentials` with a `client_id`, `client_secret` or `client_auth: {method: private_key_jwt}` | `grant` (`device` default, `authorization_code`, `client_credentials`), `scopes`, `audience`, `resource` (`auto`, `omit` or a URI; unset, `auto` on an MCP server, `omit` elsewhere), `authorization_url`, `client_auth` (`method`: `private_key_jwt` default with `key`, `kid`, `assertion_aud`; `client_secret_basic`; `client_secret_post`; with no `client_id`, `assertion_aud` only) |
 | `aws` | `region`, `service` (for example `bedrock`); for `source: sso`, `sso_start_url`, `account_id`, `role_name` | `source` (`env` default, `static`, `imds`, `irsa`, `sso`) |
 | `spiffe` | for `svid: jwt` (the default), `jwt_svid_file`; for `svid: x509`, `svid_file` + `key_file` | `audience` |
+| `forwarded` | `from` (an `a2a.inbound_tokens` issuer's `name`), `credential` (one of its `forward` names); on an MCP server, `tools_file` and a trifecta tag | `header` (default `Authorization`), `prefix` (default `Bearer `); on an MCP server, `trusted_output` |
+
+`kind: forwarded` sends the credential the work's verified A2A caller
+forwarded (RFC 0058 §5), on `http.endpoints.<name>.auth` and
+`mcp.servers[].auth` alone — never a model endpoint, a peer, a registry or a
+store. At load, `from` must name an issuer that forwards `credential`, an MCP
+server's endpoint must match the credential's `to`, and an http endpoint must
+reach a URL it matches. At each call, the work must have been started by a
+caller of that issuer — its run or turn acts through the caller's inbound
+session — or the call fails `no_delegation` (autonomous runs, a schedule, an
+operator's run, another caller's work, a subagent's); a value the caller no
+longer holds fails `subject_expired`; a URL outside `to` fails
+`forward_not_permitted` before a byte is sent. An MCP server that forwards is
+reached by the delegation supervisor (the `xaa` feature), hidden from work
+that cannot use it, with a delegated server's taint and consent rules. See
+[Call the platform back](platform-callers.md#call-the-platform-back).
 
 `token`, `value`, `client_secret` and `client_auth.key` must be references in a file. Interactive
 grants are completed with `agentd --login <target>`, where the target is
@@ -1247,7 +1263,11 @@ An expression is a path first and CEL second. Bare paths (`{{instance}}`,
 feature, with two helpers CEL lacks: `take(list, n)` and `join(list, sep)`.
 The data names are `instance`, `instruction`, `agents_md`, `workflows`,
 `endpoints`, `egress_closed`, `streams`, `templates`, `skills`, `peers`,
-`signals`, `signing_in`, `memory` and `tools.internal`. `signing_in` lists
+`signals`, `signing_in`, `memory`, `tools.internal` and `caller`. `caller` is
+the work's caller: `principal`, and — for a conversation or run an A2A
+caller started under an issuer that names `claims` — each claim by its name
+([Call the platform back](platform-callers.md#call-the-platform-back)).
+`signing_in` lists
 the MCP servers a person is signing in to
 ([Sign in on use](authentication.md#sign-in-on-use)). `agents_md` is the list of
 `agent.workspace`'s AGENTS.md files, root first, each `{path, text}`.
@@ -1440,7 +1460,7 @@ is [A2A API reference](a2a-reference.md).
 | `a2a.push.allow_private` | bool | `false` | live · op | Permit push targets on private or loopback addresses. |
 | `a2a.push.allow` | list of URLs | `[]` | live · op | Push targets agentd may deliver to beyond its peers. Under `security.egress: closed` a push target must match a peer's endpoint or an entry here (scheme, `host[:port]`, path prefix on a segment boundary). |
 | `a2a.resource` | URI | — | restart · op | The resource identifier enterprise access tokens are issued for (their `aud`), canonical, on the listener's origin; its RFC 9728 metadata is served under it. Needs an access-token issuer in `a2a.inbound_tokens`; refused when every issuer is an `assertion` issuer. |
-| `a2a.inbound_tokens[]` | list | `[]` | restart · op | The authorization servers whose JWT access tokens (RFC 9068) name a caller, and the platforms whose signed invocation assertions (RFC 7523 §3, `profile: assertion`) do: `{issuer, name?, profile?, audiences?, jwks_uri?, algs?, typ?, subject_claim?, tenant_claim?, clients?, require_user_token?, max_token_age?, max_chain_depth?, flow?, scopes_to_skills?}`. An access-token issuer needs `clients` and `a2a.resource`; an `assertion` issuer needs `jwks_uri`, `audiences` and `tenant_claim`, and refuses `clients`, `scopes_to_skills` and `flow`. `subject_claim` and `tenant_claim` take an RFC 6901 JSON Pointer. A TCP listener only; an issuer is the listener's client authentication. Needs `a2a` and `oauth` ([Enterprise access tokens](a2a.md#enterprise-access-tokens), [Platform callers](platform-callers.md); every field in the [A2A API reference](a2a-reference.md#listener-settings)). |
+| `a2a.inbound_tokens[]` | list | `[]` | restart · op | The authorization servers whose JWT access tokens (RFC 9068) name a caller, and the platforms whose signed invocation assertions (RFC 7523 §3, `profile: assertion`) do: `{issuer, name?, profile?, audiences?, jwks_uri?, algs?, typ?, subject_claim?, tenant_claim?, clients?, require_user_token?, max_token_age?, max_chain_depth?, flow?, scopes_to_skills?, forward?, claims?}`. An access-token issuer needs `clients` and `a2a.resource`; an `assertion` issuer needs `jwks_uri`, `audiences` and `tenant_claim`, and refuses `clients`, `scopes_to_skills` and `flow`. `subject_claim` and `tenant_claim` take an RFC 6901 JSON Pointer. `forward: {<name>: {header, ttl, to}}` names the credentials a verified caller hands over in request headers, held in memory for its work and spent only by an `auth: {kind: forwarded}` block to a URL `to` matches; `claims: {<name>: <claim or pointer>}` names what of its token the work reads as `caller.<name>`. Both need `name`; at most 8 credentials and 16 claims. A TCP listener only; an issuer is the listener's client authentication. Needs `a2a` and `oauth` ([Enterprise access tokens](a2a.md#enterprise-access-tokens), [Platform callers](platform-callers.md); every field in the [A2A API reference](a2a-reference.md#listener-settings)). |
 
 With no credential at all, a loopback listener treats a local caller that
 presents nothing as the operator and warns at startup. Any credential

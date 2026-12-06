@@ -796,7 +796,7 @@ path is also a flag (`--a2a-<path>`) and an environment variable
 | `a2a.peers` | `[]` | reload | agents this instance dials |
 | `a2a.blocking_wait` | none | restart | the longest a blocking `SendMessage` waits before answering with the task as it stands; a principal rule's `blocking_wait` overrides it for its callers |
 | `a2a.resource` | none | restart | the resource identifier inbound access tokens are issued for, their `aud`: a canonical URI on the listener's origin; needs an access-token issuer in `a2a.inbound_tokens` |
-| `a2a.inbound_tokens` | `[]` | restart | the enterprise authorization servers whose JWT access tokens (RFC 9068) name a caller, and the platforms whose signed invocation assertions (RFC 7523 §3) do; needs a TCP listener, `a2a.resource` beside an access-token issuer, and the `a2a` and `oauth` features; counts as the listener's client authentication |
+| `a2a.inbound_tokens` | `[]` | restart | the enterprise authorization servers whose JWT access tokens (RFC 9068) name a caller, and the platforms whose signed invocation assertions (RFC 7523 §3) do; each may forward credentials (`forward`) and expose claims (`claims`) to its callers' work; needs a TCP listener, `a2a.resource` beside an access-token issuer, and the `a2a` and `oauth` features; counts as the listener's client authentication |
 
 A rotated certificate is served on the next connection without a restart; a
 bad intermediate write keeps the last good identity. Whether client
@@ -839,6 +839,27 @@ assertions in the sense of RFC 7523 §3 ([Platform callers](platform-callers.md)
 | `max_chain_depth` | how deep its `act` chain may nest; default `4`, at most `16`; deeper is refused | the same |
 | `flow` | the flow the card declares: `authorization_code` (default) or `device_code` | refused: there is no flow |
 | `scopes_to_skills` | each scope's skills: `conversation`, `workflow:<name glob>`, `command:<op>`; empty, the scopes narrow nothing | refused: an assertion carries no scope; narrow its callers with a principal rule's `grants` |
+| `forward` | the credentials a verified caller hands over in request headers, by name: `{<name>: {header, ttl, to}}`; at most 8; needs `name` | the same |
+| `claims` | what of a verified token the caller's work reads as `caller.<name>`: `{<name>: <claim name or JSON Pointer>}`; at most 16; needs `name` | the same |
+
+**Forwarded credentials** (`forward.<name>`, RFC 0058 §5). A credential is
+captured only from a request whose token or assertion verified, held in
+memory with the caller's inbound session, and spent only by an `auth:
+{kind: forwarded, from: <issuer name>, credential: <name>}` block on an
+`http.endpoints` entry or an MCP server, for that caller's work, to a URL
+its `to` matches ([Platform callers](platform-callers.md#call-the-platform-back)):
+
+| Key | Meaning |
+|---|---|
+| `header` | the request header it arrives in. Never `authorization`, a hop-by-hop or framing header, or another credential's of the issuer. A value over 16 KiB, or sent twice, is dropped and logged with its length alone. The listener drops every forwarded header before the request goes on |
+| `ttl` | required, at most `24h`: how long a value is held. A value that is a JWT is held until its own `exp` when that is sooner; its signature is not read |
+| `to` | required, 1–16 URL patterns: `https://` (`http://` to a loopback host), the host and port exactly, `*` in the path alone (any run of characters, `/` included); a pattern without `*` matches its path and every path under it. A URL with a dot-segment or userinfo matches nothing; the query is not the path |
+
+A later request carrying the header replaces the value; one without it
+keeps the held value until it expires. The session is kept while a
+forwarded value is good, past its assertion's expiry. A forwarded value is
+never persisted, logged, listed by `auth.sessions`, shown on the
+observation feed or in task history, or put in a model's context.
 
 In every profile `alg: none`, an HMAC algorithm and a `crit` header are
 refused, and `jku`, `x5u`, `jwk` and `x5c` in a token's header are never
@@ -878,6 +899,9 @@ The load refuses these with exit code 2, before anything starts.
 | an access-token issuer not `https://`, listed twice, with no `clients`, an audience that is a client, `none` or `HS*` among its `algs`, or a `jwks_uri` off its origin | each would let a token through that names nobody this agent should trust |
 | an `assertion` issuer that is no StringOrURI, without `jwks_uri` (or with one not `https://`), `audiences` or `tenant_claim`, or with `clients`, `scopes_to_skills` or `flow` | an assertion is no access token: its keys are pinned, its audience named, its tenant read, and no client or scope is |
 | a `subject_claim` or `tenant_claim` that is empty or a malformed JSON Pointer | a claim must name one value |
+| `forward` or `claims` on an issuer without `name`; more than 8 credentials or 16 claims; a credential's `header` that is `authorization`, a hop-by-hop header or another credential's; a `ttl` missing or over 24 h; a `to` with no pattern, more than 16, one not `https://`, or a `*` in its host; a claim named `principal` or `labels` | a credential goes only where it is pinned, for a caller named by a stable reference |
+| `auth: {kind: forwarded}` anywhere but `http.endpoints.<name>.auth` and `mcp.servers[].auth`; one whose `from` names no issuer by its `name`, or whose `credential` the issuer does not forward; an MCP server's endpoint outside the credential's `to`, or an http endpoint that reaches no URL it matches; a field of another kind | the credential is sent nowhere else |
+| a forwarding MCP server without `tools_file` or a trifecta tag, or in a build without `xaa` | no enrolment lists its tools; what the platform answers is anyone's to write; the delegation supervisor makes its calls |
 | an `identity.providers.*.equivalent_issuers` entry naming an `assertion` issuer | an assertion's subject is the platform's, never an identity provider's |
 | a principal rule's `blocking_wait` of 0 | a caller that wants no wait sends `returnImmediately` |
 | a `token_iss` rule naming no issuer, with other evidence, an `id` or an `idp_subject`, or a role other than `user` or `agent` | the token names the person |
@@ -919,7 +943,9 @@ The load refuses these with exit code 2, before anything starts.
 | Inbound token | 16 KiB; times checked with 60 s of skew |
 | Invocation assertion lifetime | `max_token_age`: default 1 h, at most 24 h; an assertion's expiry does not cut the answer to the request it was presented with |
 | An issuer's key set | kept an hour; read again when a token names a key it lacks, at most every 30 s |
-| Inbound sessions | 4096, each kept an hour past its token's expiry |
+| Inbound sessions | 4096, each kept an hour past its token's expiry, or while a credential its caller forwarded is good |
+| Forwarded credentials | 8 per issuer; a value 16 KiB; held its `ttl` (at most 24 h) or to its own JWT `exp`; 16 `to` patterns each |
+| Caller claims | 16 per issuer |
 | A webhook's token | lives at most `max_lifetime` (5 min, at most 15 min); 65 536 `jti`s remembered until they expire |
 | Admission sign-ins | 3 per principal per 10 minutes; a start link opens once, within 60 s |
 
@@ -937,6 +963,7 @@ cached, and a delegation that fails drops the card it used.
 | `a2a.push.failed` | a webhook delivery failed and was dropped |
 | `a2a.delegate`, `a2a.send` | a workflow step dialled a peer |
 | `a2a.inbound.ready`, `a2a.inbound.unavailable` | an inbound-token issuer's metadata and keys were loaded, or could not be |
+| `a2a.forward.dropped` | a verified caller's forwarded header was not held: over 16 KiB, sent twice, or no visible ASCII — the issuer, the credential's name and the value's length, never the value |
 | `a2a.task.auth_required` | a task waits on its caller's sign-in at admission, or its decision: `signed_in`, `refused`, `not_offered` |
 | `a2a.peer.auth_required` | a peer's task waits on a person's sign-in, or went on (`decision: resumed`) |
 

@@ -37,6 +37,7 @@ import {
   activityLine,
   applySuggestion,
   askAnswer,
+  askData,
   askForm,
   gateBadge,
   availableCommands,
@@ -505,7 +506,7 @@ export function App(props: AppProps): React.JSX.Element {
   const waiting = gate ?? authWait(s, ctx) ?? consent;
   // The form the gate's schema describes. A gate that declared no schema keeps
   // the old behaviour exactly: type an answer into the composer.
-  const gateForm = useMemo(() => askForm(gate?.askSchema), [gate?.id, gate?.askSchema]);
+  const gateForm = useMemo(() => askForm(gate?.inputRequest?.schema), [gate?.id, gate?.inputRequest?.schema]);
   const [gatePick, setGatePick] = useState<string[]>([]);
   // A new gate must not inherit the previous one's selection.
   useEffect(() => {
@@ -1037,10 +1038,13 @@ export function App(props: AppProps): React.JSX.Element {
         if (key.return && gatePick.length > 0 && !gatePick.includes('__other__')) {
           const answer = askAnswer(gateForm, gatePick, '');
           const text = typeof answer === 'string' ? answer : JSON.stringify(answer);
+          const request = gate.inputRequest;
           setGatePick([]);
-          if (!client) return;
+          if (!client || !request) return;
+          // The answer is the document the schema describes, tagged with
+          // the request's id (A2A Structured Input).
           void client
-            .send(text, { taskId: gate.id })
+            .answer(gate.id, request, askData(request.schema, gateForm, gatePick, ''))
             .then((sent) => landed(sent, text, gate.id))
             .catch((e: unknown) => mirror.note(failureText(e), 'error'));
           return;

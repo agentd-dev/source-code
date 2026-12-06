@@ -397,7 +397,6 @@ test("a command's reply is read from where the extension puts it", () => {
     assert.equal(r.task.principal, ann.principal, f);
     assert.deepEqual(r.task.link, ann.link, f);
     assert.equal(r.task.command, ann.command, f);
-    assert.deepEqual(r.task.askSchema, ann.askSchema, f);
     assert.equal(r.task.askChannel, ann.askChannel, f);
     assert.equal(r.task.securityGate, ann.securityGate, f);
     // An answer that did not activate the extension: what sits under the

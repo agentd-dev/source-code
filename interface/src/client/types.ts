@@ -85,8 +85,14 @@ export interface TaskView {
   created?: number;
   /** Each state the task passed through, with when (epoch ms). */
   statusHistory?: { state: TaskState; ts: number }[];
-  /** The shape a gate's answer must take, if the gate declared one. */
-  askSchema?: Json;
+  /**
+   * The open A2A Structured Input request, read from the status message's
+   * `input_schema` part: the shape the gate's answer must take, the id an
+   * answer repeats, and — after a refused answer — the `validation_error`
+   * part's Basic output. Core protocol data: read with or without any of
+   * agentd's extensions.
+   */
+  inputRequest?: InputRequest;
   /**
    * Where a gate is also announced: the channel the operator's
    * `agent.gate_channels` names for it. It never decides who answers.
@@ -110,6 +116,16 @@ export interface TaskView {
   signIn?: { idp?: string; startUri: string; expiresAt?: number };
   /** Epoch ms of `status.timestamp`; 0 when the task carries none. */
   updated: number;
+}
+
+/** An open Structured Input request ({@link TaskView.inputRequest}). */
+export interface InputRequest {
+  /** The request's id, which a `structured_input` answer carries back. */
+  id?: string;
+  /** The JSON Schema the answer must satisfy. */
+  schema: Json;
+  /** Why the last answer was refused: `{valid: false, errors: [...]}`. */
+  errors?: Json;
 }
 
 /** A consent gate a task waits on, as its annotation says. */

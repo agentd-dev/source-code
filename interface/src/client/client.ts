@@ -23,13 +23,14 @@ import {
   FeedGoodbye,
   FeedHello,
   HistoryMessage,
+  InputRequest,
   Json,
   TaskLink,
   TaskState,
   TaskView,
 } from './types.js';
 import { call, CallOptions, rpcStream } from './wire.js';
-import { A2aClient, commandMessage, ListQuery, userMessage } from './a2a.js';
+import { A2aClient, commandMessage, ListQuery, structuredMessage, userMessage } from './a2a.js';
 import type { Capabilities } from './discovery.js';
 import {
   COMMAND_EXTENSION,
@@ -39,6 +40,7 @@ import {
   OPERATOR_OPS,
   operatorMethod,
   OPS,
+  STRUCTURED_INPUT_EXTENSION,
   TASK_ANNOTATIONS_EXTENSION,
 } from './ext.js';
 import { requireSecureUrl } from './auth.js';
@@ -73,6 +75,30 @@ function partsOf(parts: Json | undefined): { text: string[]; data: Json[] } {
   return { text, data };
 }
 
+/**
+ * The Structured Input request a status message's parts carry: its one
+ * `input_schema` part, and the `validation_error` part beside it after a
+ * refused answer. None when no part is tagged as a schema.
+ */
+export function inputRequestOf(parts: Json | undefined): InputRequest | undefined {
+  let request: InputRequest | undefined;
+  let errors: Json | undefined;
+  for (const raw of Array.isArray(parts) ? parts : []) {
+    const p = obj(raw);
+    const tag = obj(obj(p?.metadata)?.[STRUCTURED_INPUT_EXTENSION]);
+    if (!p || !tag || p.data === undefined) continue;
+    if (tag.type === 'input_schema' && request === undefined) {
+      request = { schema: p.data };
+      const id = str(tag.id);
+      if (id !== undefined) request.id = id;
+    } else if (tag.type === 'validation_error') {
+      errors = p.data;
+    }
+  }
+  if (request && errors !== undefined) request.errors = errors;
+  return request;
+}
+
 const LINK_KINDS: ReadonlySet<string> = new Set(['run', 'subagent', 'turn']);
 
 /** Read the task-annotations object into the view's annotation fields. */
@@ -100,7 +126,6 @@ function annotationsOf(a: Obj): Partial<TaskView> {
     }
     out.statusHistory = hist;
   }
-  if (a.askSchema !== undefined && a.askSchema !== null) out.askSchema = a.askSchema;
   const askChannel = str(a.askChannel);
   if (askChannel !== undefined) out.askChannel = askChannel;
   if (a.securityGate === true) out.securityGate = true;
@@ -190,6 +215,8 @@ export function normalizeTask(t: Json, o: NormalizeOptions = {}): TaskView | nul
     updated: epochMs(status?.timestamp) ?? 0,
   };
   if (message.length > 0) view.message = message.join('\n');
+  const request = inputRequestOf(obj(status?.message)?.parts);
+  if (request) view.inputRequest = request;
   const ann = o.annotations === false ? undefined : obj(obj(task.metadata)?.[TASK_ANNOTATIONS_EXTENSION]);
   return ann ? { ...view, ...annotationsOf(ann) } : view;
 }
@@ -309,6 +336,24 @@ export class AgentdClient {
     const message = userMessage(text, opts);
     const messageId = message.messageId as string;
     const r = await this.a2a.sendMessage(message, { returnImmediately: opts.returnImmediately ?? true }, this.core());
+    const task = r.task ? normalizeTask(r.task, this.annotationsIn(r.echo)) : null;
+    return r.message ? { task, reply: r.message, messageId } : { task, messageId };
+  }
+
+  /**
+   * Answer a task's open Structured Input request with `data`: one
+   * `structured_input` DataPart carrying the request's id, marked with the
+   * extension. The agent validates it against the request's schema; one it
+   * refuses comes back as the task asking again, with the errors.
+   */
+  async answer(
+    taskId: string,
+    request: InputRequest,
+    data: Json,
+  ): Promise<{ task: TaskView | null; reply?: Json; messageId: string }> {
+    const message = structuredMessage(data, { taskId, requestId: request.id });
+    const messageId = message.messageId as string;
+    const r = await this.a2a.sendMessage(message, { returnImmediately: true }, this.core());
     const task = r.task ? normalizeTask(r.task, this.annotationsIn(r.echo)) : null;
     return r.message ? { task, reply: r.message, messageId } : { task, messageId };
   }

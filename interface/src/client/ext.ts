@@ -45,8 +45,18 @@ export function operatorMethod(op: string): string {
 export const EVENTS_EXTENSION = 'https://agentd.dev/a2a/ext/events';
 
 /**
+ * A2A Structured Input — the A2A project's extension (not agentd's): a
+ * gate's answer schema rides its `input-required` status message as an
+ * `input_schema` DataPart with the request's id, and the answer goes back as
+ * a `structured_input` DataPart with that id. Read from every task, whether
+ * or not the card declares it: the parts say what they are.
+ * Spec: https://github.com/a2aproject/experimental-ext-structured-input
+ */
+export const STRUCTURED_INPUT_EXTENSION = 'https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1';
+
+/**
  * task-annotations — agentd's own facts about a task (what it is linked
- * to, its principal, its status history, a gate's answer schema), carried
+ * to, its principal, its status history, where a gate is announced), carried
  * under `metadata[<this URI>]` only while the extension is active.
  * Spec: https://agentd.dev/a2a/ext/task-annotations
  */
@@ -62,6 +72,7 @@ export const CLIENT_EXTENSIONS: ReadonlySet<string> = new Set([
   OPERATOR_EXTENSION,
   EVENTS_EXTENSION,
   TASK_ANNOTATIONS_EXTENSION,
+  STRUCTURED_INPUT_EXTENSION,
 ]);
 
 /**

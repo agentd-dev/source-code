@@ -112,6 +112,19 @@ export function askAnswer(form: AskForm, picked: string[], other: string): Json 
 }
 
 /**
+ * The answer a form produces, as the whole document the schema describes:
+ * {@link askAnswer}'s value, put back under the property a single-property
+ * object schema was unwrapped from — what a Structured Input answer carries.
+ */
+export function askData(schema: Json | undefined, form: AskForm, picked: string[], other: string): Json {
+  const value = askAnswer(form, picked, other);
+  const s = schema && typeof schema === 'object' && !Array.isArray(schema) ? (schema as { [k: string]: Json }) : null;
+  const props = s?.type === 'object' ? (s.properties as { [k: string]: Json } | undefined) : undefined;
+  const keys = props ? Object.keys(props) : [];
+  return keys.length === 1 ? { [keys[0]]: value } : value;
+}
+
+/**
  * The badge a waiting task's gate is shown with, before anything it asks:
  * `agentd security gate` for a gate agentd raised itself (`securityGate`),
  * which no question's own words can produce, and nothing for anyone else's.

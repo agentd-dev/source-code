@@ -17,6 +17,7 @@ import {
 import { A2aClient, CORE_METHODS, commandMessage, userMessage } from '../dist/client/a2a.js';
 import {
   CLIENT_EXTENSIONS,
+  STRUCTURED_INPUT_EXTENSION,
   COMMAND_DATA_KEY,
   COMMAND_EXTENSION,
   EVENTS_EXTENSION,
@@ -521,10 +522,19 @@ test('capabilities come from the card', async (t) => {
 // ---- the vocabulary and the core client ----------------------------------------
 
 test('a2a.ts messages', async (t) => {
-  // The vocabulary: three URIs under one module, and no agentd-owned name
-  // carries a version.
-  assert.deepEqual([...CLIENT_EXTENSIONS], [COMMAND_EXTENSION, OPERATOR_EXTENSION, EVENTS_EXTENSION, TASK_ANNOTATIONS_EXTENSION]);
-  for (const uri of [...CLIENT_EXTENSIONS, UNIX_BINDING]) assert.doesNotMatch(uri, /\/v\d+$/);
+  // The vocabulary: agentd's URIs and A2A Structured Input's, under one
+  // module. No agentd-owned name carries a version; Structured Input's
+  // `/v1` is its own specification's, and the only name it accepts.
+  assert.deepEqual([...CLIENT_EXTENSIONS], [
+    COMMAND_EXTENSION,
+    OPERATOR_EXTENSION,
+    EVENTS_EXTENSION,
+    TASK_ANNOTATIONS_EXTENSION,
+    STRUCTURED_INPUT_EXTENSION,
+  ]);
+  for (const uri of [...CLIENT_EXTENSIONS, UNIX_BINDING].filter((u) => u !== STRUCTURED_INPUT_EXTENSION)) {
+    assert.doesNotMatch(uri, /\/v\d+$/);
+  }
   assert.equal(SLASH_OPS.set, 'admin.set');
   assert.ok(INTROSPECTION_OPS.every((op) => !Object.values(SLASH_OPS).includes(op)));
 

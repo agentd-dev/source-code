@@ -21,6 +21,7 @@ import {
   Mirror,
   OPS,
   TASK_ANNOTATIONS_EXTENSION,
+  STRUCTURED_INPUT_EXTENSION,
   capabilitiesOf,
 } from '../dist/client/index.js';
 import { App } from '../dist/tui/app.js';
@@ -258,17 +259,21 @@ await capture('debug', async (m, ui) => {
  * A gate in the conversation this console is in: the task the person's prompt
  * opened stops to ask. Stamped after the prompt, as the daemon would.
  */
-async function gate(m, ui, text, askSchema) {
+async function gate(m, ui, text, schema) {
   await type(ui, 'Ship the release?');
   feed(m, 'task', { task: {
     id: 't-ship', contextId: 'c1',
     status: {
       state: 'TASK_STATE_INPUT_REQUIRED',
       timestamp: new Date(Date.now() + 1000).toISOString(),
-      message: { role: 'ROLE_AGENT', messageId: 'ask-1', parts: [{ text }] },
+      // The question, and the schema as its A2A Structured Input part.
+      message: { role: 'ROLE_AGENT', messageId: 'ask-1', parts: [
+        { text },
+        { data: schema, mediaType: 'application/schema+json',
+          metadata: { [STRUCTURED_INPUT_EXTENSION]: { type: 'input_schema', id: 'ask-1' } } },
+      ] },
     },
     history: [{ role: 'ROLE_USER', messageId: 'typed', parts: [{ text: 'Ship the release?' }] }],
-    metadata: { [TASK_ANNOTATIONS_EXTENSION]: { askSchema } },
   } });
   await tick(80);
 }

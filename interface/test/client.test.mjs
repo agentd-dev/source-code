@@ -20,6 +20,10 @@ import {
   OPERATOR_EXTENSION,
   OPS,
   TASK_ANNOTATIONS_EXTENSION,
+  STRUCTURED_INPUT_EXTENSION,
+  askData,
+  askForm,
+  structuredMessage,
   capabilitiesOf,
   operatorMethod,
   commandReply,
@@ -329,7 +333,24 @@ test('normalizeTask reads only URI-keyed annotations and core history', () => {
     status: {
       state: 'TASK_STATE_INPUT_REQUIRED',
       timestamp: '2026-08-17T13:41:27.824Z',
-      message: { role: 'ROLE_AGENT', parts: [{ text: 'Which' }, { text: 'region?' }] },
+      message: {
+        role: 'ROLE_AGENT',
+        parts: [
+          { text: 'Which' },
+          { text: 'region?' },
+          // The gate's answer schema: an A2A Structured Input part, core
+          // data any client reads — never an annotation.
+          {
+            data: { type: 'string', enum: ['eu', 'us'] },
+            mediaType: 'application/schema+json',
+            metadata: { [STRUCTURED_INPUT_EXTENSION]: { type: 'input_schema', id: 'ask-2' } },
+          },
+          {
+            data: { valid: false, errors: [] },
+            metadata: { [STRUCTURED_INPUT_EXTENSION]: { type: 'validation_error' } },
+          },
+        ],
+      },
     },
     artifacts: [{ artifactId: 't1.result', parts: [{ text: 'The answer' }, { data: { n: 1 } }] }],
     history: [
@@ -345,7 +366,6 @@ test('normalizeTask reads only URI-keyed annotations and core history', () => {
         command: 'workflow.run',
         created: '2026-08-17T13:41:00Z',
         statusHistory: [{ state: 'TASK_STATE_SUBMITTED', ts: '2026-08-17T13:41:00Z' }],
-        askSchema: { type: 'string', enum: ['eu', 'us'] },
         askChannel: '@channel/ops',
         securityGate: true,
       },
@@ -365,7 +385,11 @@ test('normalizeTask reads only URI-keyed annotations and core history', () => {
   assert.equal(full.command, 'workflow.run');
   assert.equal(full.created, Date.parse('2026-08-17T13:41:00Z'));
   assert.deepEqual(full.statusHistory, [{ state: 'TASK_STATE_SUBMITTED', ts: Date.parse('2026-08-17T13:41:00Z') }]);
-  assert.deepEqual(full.askSchema, { type: 'string', enum: ['eu', 'us'] });
+  assert.deepEqual(full.inputRequest, {
+    id: 'ask-2',
+    schema: { type: 'string', enum: ['eu', 'us'] },
+    errors: { valid: false, errors: [] },
+  });
   assert.equal(full.askChannel, '@channel/ops');
   assert.equal(full.securityGate, true);
   // RFC 3339 on the wire, epoch ms in the view: the TUI sorts and subtracts it.
@@ -677,4 +701,27 @@ test('durations are measured, formatted at the right precision, and honest about
   m.apply({ seq: 3, ts: 3, kind: 'step', data: { run: 'r', step: 'late', phase: 'done', status: 'done' } });
   const late = m.state.steps.get('r').find((x) => x.step === 'late');
   assert.equal(late.ms, undefined, 'an unobserved start must not be invented');
+});
+
+test('a gate form answers its Structured Input request with the whole document, tagged', () => {
+  // A single-property object schema is asked as its property, and answered
+  // as the object again.
+  const schema = { type: 'object', properties: { decision: { enum: ['approve', 'deny'] } }, required: ['decision'] };
+  const form = askForm(schema);
+  assert.equal(form.kind, 'one');
+  assert.deepEqual(askData(schema, form, ['approve'], ''), { decision: 'approve' });
+  // A bare enum is its value.
+  const bare = { type: 'string', enum: ['eu', 'us'] };
+  assert.equal(askData(bare, askForm(bare), ['eu'], ''), 'eu');
+
+  const m = structuredMessage({ decision: 'approve' }, { taskId: 't-1', requestId: 'ask-3' });
+  assert.equal(m.role, 'ROLE_USER');
+  assert.equal(m.taskId, 't-1');
+  assert.deepEqual(m.extensions, [STRUCTURED_INPUT_EXTENSION]);
+  assert.deepEqual(m.parts, [
+    { data: { decision: 'approve' }, metadata: { [STRUCTURED_INPUT_EXTENSION]: { type: 'structured_input', id: 'ask-3' } } },
+  ]);
+  // A request without an id is answered without one.
+  const anon = structuredMessage(true, { taskId: 't-2' });
+  assert.deepEqual(anon.parts[0].metadata[STRUCTURED_INPUT_EXTENSION], { type: 'structured_input' });
 });

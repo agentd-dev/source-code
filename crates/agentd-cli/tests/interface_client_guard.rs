@@ -113,6 +113,10 @@ fn the_clients_extension_vocabulary_is_the_daemons() {
             "TASK_ANNOTATIONS_EXTENSION",
             daemon::TASK_ANNOTATIONS_EXTENSION,
         ),
+        (
+            "STRUCTURED_INPUT_EXTENSION",
+            daemon::STRUCTURED_INPUT_EXTENSION,
+        ),
         ("UNIX_BINDING", daemon::UNIX_BINDING),
         ("EVENTS_METHOD", daemon::EVENTS_METHOD),
         ("OPERATOR_EXTENSION", daemon::OPERATOR_EXTENSION),

@@ -47,6 +47,7 @@ import {
   activityLine,
   applySuggestion,
   askAnswer,
+  askData,
   askForm,
   gateBadge,
   availableCommands,
@@ -238,12 +239,15 @@ function Chat({
   gate,
   consent,
   onSend,
+  onAnswer,
 }: {
   mirror: Mirror;
   gate: TaskView | undefined;
   /** The consent gate this conversation waits on: answered here, never by a message. */
   consent: TaskView | undefined;
   onSend: (text: string) => void;
+  /** Answer `task`'s Structured Input request with `data`; `text` is what the transcript shows. */
+  onAnswer: (task: TaskView, data: Json, text: string) => void;
 }): React.JSX.Element {
   const s = mirror.getState();
   const [input, setInput] = useState('');
@@ -265,7 +269,7 @@ function Chat({
   // The open gate — this conversation's, the one a plain reply answers — and
   // the form its schema describes. A gate that declared no schema falls
   // through to the composer, which is what always happened.
-  const gateForm = useMemo(() => askForm(gate?.askSchema), [gate?.id, gate?.askSchema]);
+  const gateForm = useMemo(() => askForm(gate?.inputRequest?.schema), [gate?.id, gate?.inputRequest?.schema]);
   const suggestions: Suggestion[] = suggest(input, s);
   const accept = (i: number) => setInput(applySuggestion(input, suggestions[i] ?? suggestions[0]));
   return (
@@ -279,12 +283,11 @@ function Chat({
           <GateForm
             task={gate}
             form={gateForm}
-            onAnswer={(value) => {
-              // The same path a typed reply takes. The parent owns the client
-              // and the conversation id, and it already routes a plain message
-              // to the open gate — so an answer picked from the form should not
-              // need its own way in.
-              onSend(typeof value === 'string' ? value : JSON.stringify(value));
+            onAnswer={(value, data) => {
+              // The document the schema describes, tagged with the gate's
+              // request id (A2A Structured Input); the transcript shows the
+              // choice as the person made it.
+              onAnswer(gate, data, typeof value === 'string' ? value : JSON.stringify(value));
             }}
           />
         ) : null}
@@ -1644,6 +1647,24 @@ function Connected({
     [runSlash, need, mirror, s, ctx, landed],
   );
 
+  // A gate's form answers its Structured Input request: the document the
+  // schema describes, tagged with the request's id. A gate with no request
+  // takes the words, as a typed reply does.
+  const onAnswer = useCallback(
+    (task: TaskView, data: Json, text: string) => {
+      const request = task.inputRequest;
+      if (!request) {
+        onSend(text);
+        return;
+      }
+      void need()
+        .answer(task.id, request, data)
+        .then((sent) => landed(sent, text, task.id))
+        .catch((e: unknown) => mirror.note(failureText(e), 'error'));
+    },
+    [need, landed, mirror, onSend],
+  );
+
   const approve = useCallback(
     (userCode: string, name: string, operator: boolean) => {
       setApproving(null);
@@ -1699,7 +1720,13 @@ function Connected({
       ) : null}
       <div className="main">
         {shown === 'chat' ? (
-          <Chat mirror={mirror} gate={currentGate(s, ctx)} consent={consentWait(s, ctx)} onSend={onSend} />
+          <Chat
+            mirror={mirror}
+            gate={currentGate(s, ctx)}
+            consent={consentWait(s, ctx)}
+            onSend={onSend}
+            onAnswer={onAnswer}
+          />
         ) : !client ? (
           <div className="pane">
             <div className="scroll">
@@ -1734,7 +1761,8 @@ function GateForm({
 }: {
   task: TaskView;
   form: AskForm;
-  onAnswer: (value: Json) => void;
+  /** `value` as the form picked it, and `data` the document the schema describes. */
+  onAnswer: (value: Json, data: Json) => void;
 }): React.JSX.Element {
   const [picked, setPicked] = useState<string[]>(() =>
     form.kind === 'many' ? (form.def ?? []) : form.kind === 'one' && form.def ? [form.def] : [],
@@ -1761,7 +1789,9 @@ function GateForm({
       className="gate"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ready) onAnswer(askAnswer(form, picked, other));
+        if (ready) {
+          onAnswer(askAnswer(form, picked, other), askData(task.inputRequest?.schema, form, picked, other));
+        }
       }}
     >
       <div className="gate-q">{task.message ?? 'The agent needs your input.'}</div>

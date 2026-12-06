@@ -12,7 +12,7 @@
 
 import { ClientError, Endpoint, Json } from './types.js';
 import { call, CallOptions, rpcStream } from './wire.js';
-import { COMMAND_DATA_KEY, COMMAND_EXTENSION } from './ext.js';
+import { COMMAND_DATA_KEY, COMMAND_EXTENSION, STRUCTURED_INPUT_EXTENSION } from './ext.js';
 
 /**
  * The eleven JSON-RPC methods of A2A 1.0 (the `A2AService` rpcs). The client
@@ -70,6 +70,23 @@ export function userMessage(text: string, to: MessageTarget = {}): Obj {
   if (to.taskId) m.taskId = to.taskId;
   else if (to.contextId) m.contextId = to.contextId;
   return m;
+}
+
+/**
+ * The answer to a task's open Structured Input request: one DataPart of
+ * `data`, tagged `structured_input` with the request's id, on the task, and
+ * marked with the extension in `Message.extensions`.
+ */
+export function structuredMessage(data: Json, to: { taskId: string; requestId?: string; messageId?: string }): Obj {
+  const tag: Obj = { type: 'structured_input' };
+  if (to.requestId !== undefined) tag.id = to.requestId;
+  return {
+    role: 'ROLE_USER',
+    messageId: to.messageId ?? newMessageId(),
+    taskId: to.taskId,
+    parts: [{ data, metadata: { [STRUCTURED_INPUT_EXTENSION]: tag } }],
+    extensions: [STRUCTURED_INPUT_EXTENSION],
+  };
 }
 
 /**

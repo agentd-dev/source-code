@@ -270,7 +270,6 @@ mod tests {
             "an assertion's person is not an IdP's"
         );
         assert!(PrincipalRef::operator().is_bare_operator());
-
         assert!(!PrincipalRef::local(Source::Operator, "alice").is_bare_operator());
         assert_eq!(
             PrincipalRef::local(Source::Operator, "alice").display(),

@@ -809,7 +809,6 @@ async fn sdk(
         .filter(|_| !identity.assertion)
         .and_then(|l| l(&scope.caller));
     let span = Arc::clone(&scope.span);
-
     let protocol = app.protocol.clone();
     let answered = ports::with_request(scope, async move {
         match protocol.oneshot(request).await {

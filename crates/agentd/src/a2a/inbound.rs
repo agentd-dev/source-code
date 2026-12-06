@@ -879,7 +879,6 @@ fn claim_str<'a>(claims: &'a Value, name: &str) -> Option<&'a str> {
 
 /// Whether `aud` (a string or an array) names one of `audiences`, and the
 /// values it names.
-
 fn aud_values(aud: &Value) -> Vec<String> {
     match aud {
         Value::String(s) => vec![s.clone()],

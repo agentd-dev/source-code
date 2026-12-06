@@ -478,7 +478,6 @@ impl Resolver {
     }
 
     /// The declared id of the rule a principal was named by, when a rule with
-
     /// an id named it — for the audit line, which must tell rules apart even
     /// when their callers share a role. Every operator is `operator`, so the id
     /// alone cannot say which rule named one; that is not a guess this makes.

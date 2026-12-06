@@ -1469,7 +1469,6 @@ live · op.
 | `a2a.principals[].quotas.budget` | budget | — | A token budget charged by the work done for this principal. |
 | `a2a.principals[].blocking_wait` | duration | `a2a.blocking_wait` | How long a blocking `SendMessage` from a caller this rule names waits before answering with the task as it stands, over `a2a.blocking_wait`; more than 0. |
 
-
 A rule matches only a caller that every field its `match` names admits:
 `san` and `sub` together admit a certificate both match, and `bearer_ref`
 beside either admits the bearer only with a certificate they match. `any`

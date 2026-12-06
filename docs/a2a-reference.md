@@ -59,7 +59,6 @@ may call none. The public card is not a method; it is the document at
 |---|---|---|
 | `Content-Type` | request | `application/json`, parameters allowed; anything else is `415` with an empty body |
 | `A2A-Version` | request | required on every `POST /`; `1.0` with any patch component (`1.0.3`). A2A 1.0 §3.6.1 lets a client send it as a request parameter instead: `POST /?A2A-Version=1.0` with no header is read as the header. With both, they must agree, or the request is `-32009` |
-
 | `A2A-Extensions` | request | comma-separated extension URIs; may repeat; the first 32 tokens are considered, and a token over 512 bytes is ignored |
 | `A2A-Extensions` | response | the extensions this request activated; absent when none was |
 | `Authorization` | request | `Bearer <token>`, scheme case-insensitive |
@@ -919,7 +918,6 @@ The load refuses these with exit code 2, before anything starts.
 | Peer task in `AUTH_REQUIRED` | polled once a second; followed `auth_timeout` (default 1 h) past the step's timeout |
 | Inbound token | 16 KiB; times checked with 60 s of skew |
 | Invocation assertion lifetime | `max_token_age`: default 1 h, at most 24 h; an assertion's expiry does not cut the answer to the request it was presented with |
-
 | An issuer's key set | kept an hour; read again when a token names a key it lacks, at most every 30 s |
 | Inbound sessions | 4096, each kept an hour past its token's expiry |
 | A webhook's token | lives at most `max_lifetime` (5 min, at most 15 min); 65 536 `jti`s remembered until they expire |

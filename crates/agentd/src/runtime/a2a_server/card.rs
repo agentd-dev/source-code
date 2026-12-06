@@ -192,7 +192,6 @@ fn token_schemes(serving: Option<&super::A2aServing>) -> Vec<TokenScheme> {
             })
             .collect()
     }
-
     #[cfg(not(feature = "oauth"))]
     {
         let _ = serving;

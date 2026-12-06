@@ -651,7 +651,6 @@ pub(crate) fn validate(s: &Settings, d: &mut Diagnostics) {
                 )),
                 Some(_) => {}
             }
-
             if e == &p.issuer {
                 err(format!(
                     "{at}: {e:?} is the provider's own issuer, its subjects its own already"

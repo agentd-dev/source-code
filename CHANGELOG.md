@@ -5,6 +5,38 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 [Keep a Changelog](https://keepachangelog.com); versions are the released git tags
 (`vX.Y.Z`) and the published image `ghcr.io/agentd-dev/agentd:X.Y.Z`.
 
+## Unreleased
+
+- **A2A Structured Input (RFC 0059 P1).** agentd speaks the A2A project's
+  Structured Input extension
+  (`https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1`,
+  spec 1.0.0, experimental), declared on the card with
+  `params: {jsonschema_draft: "2020-12"}`, never required. A gate that asks
+  for a shape — a `human` step or `ask_human` with a `schema`, a policy or
+  payment approval, a Company or MCP sign-in, an operation approval —
+  publishes it as an `input_schema` DataPart of its `input-required`
+  status message, tagged with a request id that a re-ask keeps. A
+  `structured_input` DataPart with that id is the answer, taken as the
+  data it is rather than flattened to text; data that does not validate
+  is asked again with a `validation_error` part in the JSON Schema Basic
+  output format (`keywordLocation`, `instanceLocation`, `error`); an
+  answer tagged for another request is asked again without one; one
+  untagged DataPart that validates answers too.
+- **Answer a peer's request from a workflow.** `a2a.delegate` ends with
+  `output.input_request: {task, context, id, schema, text, errors?}` when
+  the peer's task asks for input in a shape, instead of waiting out its
+  timeout; `a2a.send` takes `reply: {task, id, data}` and sends the tagged
+  answer; a `human` step with `schema: "{{ steps.<id>.output.input_request.schema }}"`
+  relays the question to this instance's person. An instance child's
+  reply to `subagent.send` carries its `input_request`.
+- **The web UI and TUI** build a gate's form from the `input_schema` part
+  and answer with a tagged `structured_input` part.
+- **Breaking: `askSchema` is gone** from the task-annotations extension
+  and its schema bundle. A gate's answer schema is the status message's
+  `input_schema` part; there is no second spelling.
+- The JSON Schema validator reports each violation's keyword location
+  beside its instance location.
+
 ## v1.31.0 — a work platform calls agentd as its remote agent
 
 - **Platform callers: signed invocation assertions.** A work platform that

@@ -110,11 +110,16 @@ curl -s http://127.0.0.1:8420/ \
 
 The reply carries the task id in `result.task.id` and the question in
 `result.task.status.message`, with the state `TASK_STATE_INPUT_REQUIRED`.
+The status message carries the gate's `schema` too, as an
+[A2A Structured Input](a2a-extensions.md#structured-input) `input_schema`
+part with the request's id, so any client can render the right control.
 
 The gate's `schema` is enforced. A reply that does not match is not
 accepted: the question is asked again with the reason appended, such as
 `(previous answer rejected: /: value is not one of the allowed values
-(["publish","revise","drop"]))`.
+(["publish","revise","drop"]))`. A structured answer that does not match
+is asked again with a `validation_error` part as well, which names each
+failing keyword and value.
 
 ## Route on the answer
 
@@ -681,9 +686,72 @@ curl -s http://127.0.0.1:8420/ \
   -d '{"jsonrpc":"2.0","id":2,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","messageId":"answer-1","taskId":"<task id>","parts":[{"text":"publish"}]}}}'
 ```
 
-A data part is accepted too; it reaches the gate as JSON text. Who may send
-the answer is the ordinary A2A rule: the task's owner or an operator, then
-narrowed by the gate's `to`.
+A gate with a schema takes the answer as data too: one DataPart tagged
+`structured_input` with the request's id from the status message, or, from
+a client that does not know the extension, one plain DataPart that
+validates. Either is the answer as it came, not text to parse:
+
+```sh
+curl -s http://127.0.0.1:8420/ \
+  -H 'content-type: application/json' -H 'A2A-Version: 1.0' \
+  -H "Authorization: Bearer $A2A_BEARER" \
+  -d '{"jsonrpc":"2.0","id":3,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","messageId":"answer-2","taskId":"<task id>","parts":[{"data":"publish","metadata":{"https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1":{"type":"structured_input","id":"<request id>"}}}]}}}'
+```
+
+[A2A extensions](a2a-extensions.md#structured-input) covers every case of
+the validation loop. Who may send the answer is the ordinary A2A rule: the
+task's owner or an operator, then narrowed by the gate's `to`.
+
+## Relay a peer's question
+
+A peer agent's gate can be answered by this instance's own person. When a
+peer's task stops at `input-required` with a Structured Input request,
+`a2a.delegate` completes with the request as
+`output.input_request: {task, context, id, schema, text, errors?}` rather
+than waiting for its timeout. A `human` step asks it here, in the peer's
+schema, and `a2a.send` answers the peer with `reply: {task, id, data}`:
+
+```yaml
+a2a:
+  listen: http://127.0.0.1:8420
+  bearer: "{{secret:A2A_BEARER}}"
+  peers:
+    - name: deployer
+      endpoint: https://deployer.internal:8443
+      headers: {Authorization: "Bearer {{secret:DEPLOYER_TOKEN}}"}
+workflows:
+  - name: release
+    steps:
+      start: {kind: manual}
+      ask:
+        kind: a2a.delegate
+        depends_on: [start]
+        peer: deployer
+        command: deploy.start
+        args: {service: payments}
+      approve:
+        kind: human
+        depends_on: [ask]
+        question: "{{ steps.ask.output.input_request.text }}"
+        schema: "{{ steps.ask.output.input_request.schema }}"
+      answer:
+        kind: a2a.send
+        depends_on: [approve]
+        to: deployer
+        reply:
+          task: "{{ steps.ask.output.input_request.task }}"
+          id: "{{ steps.ask.output.input_request.id }}"
+          data: "{{ steps.approve.output }}"
+      done: {kind: finish, depends_on: [answer]}
+```
+
+The answer is validated twice: here against the relayed schema, before it
+leaves, and by the peer. `answer`'s output is the peer's task as the reply
+left it; when the peer refused the data its output carries the request
+again, with the peer's `errors`. A workflow that knows the answer itself
+skips the `human` step and puts the data in `reply` directly. A peer
+question with no schema is not a request: `a2a.delegate` follows that
+task as before.
 
 ## Escalate a question
 

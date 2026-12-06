@@ -196,9 +196,13 @@ the task also carries agentd's facts about it:
   `contextId`.
 - **Answer a question.** A task that stops at `TASK_STATE_INPUT_REQUIRED` is
   waiting for a person. Send the answer as a message with that task's
-  `taskId` (and no `contextId`). When the annotations carry `askSchema`, the
-  question has a typed answer: render a control from the schema instead of a
-  text box. [Human in the loop](human-in-the-loop.md) covers who may answer.
+  `taskId` (and no `contextId`). When the status message carries a
+  [Structured Input](a2a-extensions.md#structured-input) `input_schema`
+  part, the question has a typed answer: render a control from the schema
+  instead of a text box, and answer with one `structured_input` DataPart
+  carrying the part's `id`. A refused answer comes back as the same
+  request with a `validation_error` part. [Human in the loop](human-in-the-loop.md)
+  covers who may answer.
 - **Cancel** with `CancelTask`.
 - **List** with `ListTasks`. A caller sees its own tasks; an operator sees
   all of them.

@@ -1205,7 +1205,7 @@ notify:
 
 Sends a message to a peer and continues: a notification.
 
-- **Fields:** **`to`**, `parts`, `command`, `args`, `context`, `timeout`,
+- **Fields:** **`to`**, `parts`, `command`, `args`, `reply`, `context`, `timeout`,
   `idempotency`, `breaker`, `rate`, `payment`.
 - **Output:** the peer's answer to the send. With `payment`,
   `{result, payment}`.
@@ -1226,6 +1226,15 @@ Sends a message to a peer and continues: a notification.
   up to `timeout`; a payment refused or declined is answered
   `payment-rejected`. Without `payment`, a peer that asks to be paid fails
   the step. See [Pay with x402](pay-with-x402.md#pay-another-agent-over-a2a).
+- `reply: {task, id, data, context?}` answers a peer's
+  [Structured Input](a2a-extensions.md#structured-input) request — the
+  `input_request` an `a2a.delegate` or an earlier `a2a.send` output: `data`
+  goes as the `structured_input` part tagged with `id`, on the peer's
+  `task`, and a `parts` string rides along as text. Not with `command`.
+- When the peer answers with a task that asks for input in a shape, the
+  output carries `input_request: {task, context, id, schema, text,
+  errors?}` beside the reply — after a `reply` the peer refused, with its
+  `errors`.
 - The request carries the send's span as `traceparent` and `tracestate`; an
   agentd peer continues it.
 - Needs the `a2a` build feature.
@@ -1233,6 +1242,11 @@ Sends a message to a peer and continues: a notification.
 ```yaml
 # fragment: under workflows[].steps
 ask: {kind: a2a.send, depends_on: [start], to: reviewer, parts: [{text: "Review PR {{ inputs.pr }}"}], idempotency: true}
+```
+
+```yaml
+# fragment: under workflows[].steps
+answer: {kind: a2a.send, depends_on: [gate], to: deployer, reply: {task: "{{ steps.ask.output.input_request.task }}", id: "{{ steps.ask.output.input_request.id }}", data: "{{ steps.gate.output }}"}}
 ```
 
 ```yaml
@@ -1249,7 +1263,11 @@ response.
   `timeout`, `idempotency`, `breaker`, `rate`, `auth_to`, `auth_timeout`,
   `payment`.
 - **Output:** the peer's result, parsed as JSON when it parses. With
-  `payment`, `{result, payment}`.
+  `payment`, `{result, payment}`. A peer's task that stops at
+  `input-required` with a [Structured Input](a2a-extensions.md#structured-input)
+  request ends the step with `{input_request: {task, context, id, schema,
+  text, errors?}}`, which a `human` step can relay and `a2a.send {reply}`
+  answers ([Relay a peer's question](human-in-the-loop.md#relay-a-peers-question)).
 - `payment: {wallet, max, approve?}` lets the step pay a peer whose task
   asks to be paid (a2a-x402, the `x402` feature), within
   `security.payments`: the task is answered with the payment and followed

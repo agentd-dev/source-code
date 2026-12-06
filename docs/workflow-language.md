@@ -69,6 +69,14 @@ the step runs, except the fields the step evaluates itself (below).
 
 Things to know about the rules:
 
+- A whole-placeholder string carries structure from step to step. That is
+  how a workflow relays a peer's question to its own person: a `human`
+  step's `schema: "{{ steps.ask.output.input_request.schema }}"` asks in
+  the schema a peer's A2A Structured Input request named, and
+  `a2a.send`'s `reply: {data: "{{ steps.approve.output }}", …}` sends the
+  answer back as the document it is
+  ([Relay a peer's question](human-in-the-loop.md#relay-a-peers-question)).
+
 - A fallback applies only when a path is missing. A step that was pruned,
   skipped or has not run yet has `output: null`, which is present, so the
   fallback does not apply.

@@ -492,7 +492,12 @@ question. An older open question is marked `⏎ answer with #<task> <reply>`:
 start your message with that `#<task>` to answer it. When the question
 declares an answer schema with a fixed set of choices, both clients offer the
 choices: in the TUI, with an empty composer, a number key picks an option
-and `Enter` sends it.
+and `Enter` sends it. The schema is the
+[A2A Structured Input](a2a-extensions.md#structured-input) `input_schema`
+part of the task's status message, so the clients offer the same form for
+any agent that publishes one, and a picked choice is sent as the
+`structured_input` answer to that request: the document the schema
+describes, tagged with the request's id.
 
 - **Gates survive restarts.** A gate on a workflow run keeps its addressee and
   answer schema across a daemon restart.

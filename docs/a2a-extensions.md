@@ -4,7 +4,7 @@ A2A 1.0 defines eleven JSON-RPC methods and a message model. Anything an agent
 speaks beyond them goes through the protocol's own mechanism,
 [extensions](https://github.com/a2aproject/A2A/blob/main/docs/topics/extensions.md):
 a URI, declared on the Agent Card, that a client activates per request. This
-page lists the four extensions and one protocol binding agentd declares, the
+page lists the five extensions and one protocol binding agentd declares, the
 activation rules, what the extended card adds, and the errors the extensions
 introduce. It is for integrators building a client or a peer; each URI is
 also the address of its normative specification.
@@ -17,6 +17,7 @@ also the address of its normative specification.
 | [`https://agentd.dev/a2a/ext/operator`](https://agentd.dev/a2a/ext/operator) | method | always | its methods `agentd.operator/<op>` | the control plane and the reads, as JSON-RPC methods |
 | [`https://agentd.dev/a2a/ext/events`](https://agentd.dev/a2a/ext/events) | method | while `a2a.events.enabled` is on | `agentd.events/SubscribeToEvents` | the instance-wide observation feed |
 | [`https://agentd.dev/a2a/ext/task-annotations`](https://agentd.dev/a2a/ext/task-annotations) | profile | always | every answer that carries a Task | agentd's facts about a task, in `Task.metadata` |
+| [`https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1`](https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1) | profile | always | every answer that carries a Task | A2A Structured Input: a gate's answer schema and its answer as tagged DataParts ([below](#structured-input)) |
 
 One custom protocol binding is named by an interface on the card rather than
 activated:
@@ -81,6 +82,7 @@ https://agentd.dev/a2a/ext/command
 https://agentd.dev/a2a/ext/operator
 https://agentd.dev/a2a/ext/events
 https://agentd.dev/a2a/ext/task-annotations
+https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1
 ```
 
 ## Activation and the echo
@@ -93,7 +95,8 @@ is activated for a request when it is all three of:
 - **declared:** on this instance's card;
 - **applicable:** meaningful on the method called. The command extension
   applies to the two sends, the operator and events extensions to their own
-  methods, and task-annotations to every answer that carries a Task (the
+  methods, and task-annotations and Structured Input to every answer that
+  carries a Task (the
   sends, `GetTask`, `ListTasks`, `CancelTask`, `SubscribeToTask`, the feed's
   `task` events and an operator method that answers with a Task).
 
@@ -350,7 +353,6 @@ that activated it:
 | `created` | yes | when the task was created |
 | `statusHistory` | yes | every state the task has been in, oldest first, each `{state, ts}` |
 | `principal` | no | who started the task |
-| `askSchema` | no | the JSON Schema of the answer an `input-required` gate asks for |
 | `askChannel` | no | where the gate is also announced, from the operator's `agent.gate_channels` |
 | `securityGate` | no | `true` when the gate is a security approval, not a question |
 | `consentGate` | no | the person's consent gate the task waits on |
@@ -362,6 +364,84 @@ that activated it:
 A webhook body never carries the annotations. The normative specification is
 at
 [`https://agentd.dev/a2a/ext/task-annotations`](https://agentd.dev/a2a/ext/task-annotations).
+
+## Structured Input
+
+A gate that asks for an answer in a shape — a workflow's `human` step
+with a `schema`, an `ask_human` call with one, an approval, a sign-in —
+speaks the A2A project's
+[Structured Input extension](https://github.com/a2aproject/experimental-ext-structured-input)
+(spec 1.0.0, experimental). It is not agentd's: its URI is the A2A
+project's, `https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1`, the one name its spec accepts, and its
+specification lives there. The card declares it with
+`params: {"jsonschema_draft": "2020-12"}`, never required, because any
+client can read and answer it.
+
+A task waiting at such a gate is `TASK_STATE_INPUT_REQUIRED`, and its
+status message carries the question as text and the schema as one
+DataPart:
+
+```json
+{
+  "data": {"type": "object", "properties": {"approved": {"type": "boolean"}}, "required": ["approved"]},
+  "mediaType": "application/schema+json",
+  "metadata": {"https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1": {"type": "input_schema", "id": "ask-1"}}
+}
+```
+
+The `id` names the request on its task. A later request on the same task
+gets a new one; a request asked again keeps its own.
+
+**Answer** with one DataPart holding the document the schema describes,
+tagged with the request's id, on the task:
+
+```json
+{
+  "message": {
+    "role": "ROLE_USER",
+    "messageId": "m-2",
+    "taskId": "a2a-7",
+    "extensions": ["https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1"],
+    "parts": [{
+      "data": {"approved": true},
+      "metadata": {"https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1": {"type": "structured_input", "id": "ask-1"}}
+    }]
+  }
+}
+```
+
+| The message carries | agentd |
+|---|---|
+| one `structured_input` part whose `id` is the request's, or that has no `id`, and whose data validates | takes the data as the answer, as it came: a `human` step's output is that document |
+| one `structured_input` part whose data does not validate | asks again under the same id, the reason in the text and a `validation_error` part beside the schema |
+| a `structured_input` part whose `id` names another request, or two such parts | asks again, the reason in the text, with no `validation_error`: the data was never validated |
+| no tagged part and exactly one other DataPart whose data validates | takes it as the answer, for a client that does not know the extension |
+| no tagged part and one DataPart that does not validate | takes the text parts as the answer if there are any; asks again with the part's errors if not |
+| text alone | parses the text against the schema, as it always has |
+
+A `validation_error` part carries the JSON Schema Basic output format:
+
+```json
+{
+  "data": {"valid": false, "errors": [
+    {"keywordLocation": "/required", "instanceLocation": "", "error": "missing required property \"approved\""}
+  ]},
+  "metadata": {"https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1": {"type": "validation_error"}}
+}
+```
+
+The text parts of a message that carries a `structured_input` part are
+never its answer. Declining stays in the schema (an `enum` of `approve`
+and `deny`), cancelling is `CancelTask`, and a gate's timeout is agentd's:
+the extension defines none of the three. Nothing about the gate changes
+with the `A2A-Extensions` header — the parts are there for every client —
+but a client that activates the extension sees it echoed.
+
+As a client, agentd reads a peer's request the same way. An
+`a2a.delegate` step whose peer stops at such a gate completes with
+`input_request: {task, context, id, schema, text, errors?}`, and
+`a2a.send {reply: {task, id, data}}` answers it; see
+[Relay a peer's question](human-in-the-loop.md#relay-a-peers-question).
 
 ## The unix socket binding
 
@@ -416,7 +496,8 @@ methods alone. [Use the terminal and web UI](interface.md) covers them, and
 [Build a client](build-a-client.md) covers writing your own.
 
 agentd's own outbound client, which the `a2a.send` and `a2a.delegate`
-workflow steps use, activates the command extension when it sends a command,
+workflow steps use, activates the command extension when it sends a command
+and Structured Input when it answers a peer's request,
 and dials a peer's unix socket through the binding. The thin clients of a
 running daemon (`agentd --login company:<name>`, `--delegation-*`) call its
 operator methods over its unix listener.

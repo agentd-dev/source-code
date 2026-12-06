@@ -1,6 +1,6 @@
 # RFC 0059: Agent ↔ user — A2A Structured Input, an AG-UI door, A2UI surfaces
 
-**Status:** Accepted 2026-12-06. The user took the recommendation on D1–D4 (§10): build Structured Input now, agentd owns AG-UI threads, agentd's own UIs render A2UI (P4), and frontend tools and shared state are in scope (P4).
+**Status:** Accepted 2026-12-06. The user took the recommendation on D1–D4 (§10): build Structured Input now, agentd owns AG-UI threads, agentd's own UIs render A2UI (P4), and frontend tools and shared state are in scope (P4). P1 built 2026-12-06 (§3, docs, e2e, conformance).
 **Author:** Andrii Tsok (drafted with Claude)
 **Date:** 2026-12-06
 **Builds on:** RFC 0032/0043 (interface, principals, sessions), RFC 0054
@@ -96,6 +96,48 @@ peer tool) answers `input-required` with an `input_schema` part:
   form to agentd's own person, validated at both ends;
 - the LLM's peer tool returns the schema and accepts `data` on the
   follow-up call.
+
+### 3.3 As built (P1)
+
+With the decisions the section left open:
+
+- **Request ids** are `ask-<n>`, counted per task (`Task.ask_seq`), so no
+  later request on a task reuses one; a re-ask keeps it. A gate with no
+  schema publishes no `input_schema` part and keeps today's text form.
+- **One reading for every gate.** `Runtime::structured_answer` reads the
+  message once the answerer is known to be one the gate takes (addressee,
+  approver, the User), so a stranger cannot make a gate re-ask. It serves
+  the `human` gate and the x402, Company sign-in, operation-approval and
+  MCP sign-in gates; those take the accepted data as its JSON text, which
+  their own parsers already read.
+- **An untagged DataPart that does not validate** is context: the text
+  parts answer if there are any (parsed as before), else the request is
+  asked again with the part's errors (spec §6.4 MAY). Two untagged
+  DataParts and no text are asked again without errors. agentd's command
+  envelope is never an answer.
+- **Re-asks** replace the previous refusal's reason in the question rather
+  than stacking it; the reason is the spec's "text part" for a wrong id.
+- **Basic output** comes from `jsonschema::validate_detailed`: the walk
+  carries the keyword location through every `$ref` and applicator
+  (`/properties/a/$ref/minLength`); `validate` keeps its one-line form.
+- **Activation changes nothing on the wire**: the parts are published to
+  every client (spec §5 MAY). `Ext::StructuredInput` sits in the
+  extension registry for the card and the echo; `Ext::PUBLISHED` lists the
+  four agentd.dev publishes, which this one is not.
+- **As a client** the request is read from a peer's raw task (the typed
+  reader blanks documents and metadata). `a2a.delegate` returns
+  `DelegateOutcome::InputRequest` from the poll, so the stream's recover
+  path covers it. `reply` takes the peer's `task` beside `id` and `data`
+  (the section's `{id, data}` cannot address a task), and an optional
+  `context`. `a2a.send`'s output carries `input_request` whenever the reply
+  asks.
+- **The LLM's peer tool** is the instance child's `subagent.send`: its
+  reply carries `input_request` beside the text, so the model sees the
+  schema. Answering it with `data` through that tool is not built: a
+  `subagent.send` addresses the child's conversation, not its task.
+  Deferred until a send can name the task.
+- The workflow relay is written `"{{ steps.ask.output.input_request.schema }}"`
+  (agentd's template syntax; the section's `${…}` was shorthand).
 
 ## 4. The AG-UI door
 

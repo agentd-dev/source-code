@@ -133,4 +133,19 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/deep/route)" = "200"
           curl -sI http://127.0.0.1:8080/ | grep -qi 'content-security-policy' \
             || { echo "::error::the CSP header is missing — check add_header inheritance in deploy/nginx.conf"; exit 1; }
+          curl -sI http://127.0.0.1:8080/ | grep -qi "img-src 'self' data:; media-src 'self';" \
+            || { echo "::error::media from other origins must be closed by default"; exit 1; }
           docker stop ui-smoke
+          # AGENTD_UI_MEDIA_ORIGINS opens A2UI media to named https origins…
+          docker run -d --rm --name ui-media -p 8081:8080 -e AGENTD_UI_MEDIA_ORIGINS=https://cdn.example.com ui:smoke
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8081/healthz >/dev/null && break
+            sleep 1
+          done
+          curl -sI http://127.0.0.1:8081/ | grep -qi "img-src 'self' data: https://cdn.example.com; media-src 'self' https://cdn.example.com;" \
+            || { echo "::error::AGENTD_UI_MEDIA_ORIGINS did not reach the CSP"; exit 1; }
+          docker stop ui-media
+          # …and anything that is not one stops the container.
+          rc=0; timeout 30 docker run --rm --name ui-media-bad -e 'AGENTD_UI_MEDIA_ORIGINS=*' ui:smoke >/dev/null 2>&1 || rc=$?
+          docker stop ui-media-bad >/dev/null 2>&1 || true
+          test "$rc" = 1 || { echo "::error::a wildcard media origin was not refused (exit $rc)"; exit 1; }

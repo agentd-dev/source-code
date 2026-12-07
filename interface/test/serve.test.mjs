@@ -139,6 +139,8 @@ test('agentd-ui never holds a credential', async (t) => {
   assert.equal(page.status, 200);
   assert.doesNotMatch(page.body + JSON.stringify(page.headers), /sekrit/);
   assertHardened(page, '/');
+  // Media from other origins is closed unless the operator opens it.
+  assert.doesNotMatch(page.headers['content-security-policy'], /img-src|media-src/);
 
   // The bootstrap document is the endpoint and nothing else, never cached.
   for (const headers of [{}, { 'sec-fetch-site': 'same-origin' }, { 'sec-fetch-site': 'none' }, { 'sec-fetch-site': 'same-origin', origin: self }]) {
@@ -186,4 +188,63 @@ test('without an endpoint the bootstrap is empty and the page may reach only wha
   const b = await get(s.port, '/bootstrap.json');
   assert.deepEqual(JSON.parse(b.body), {});
   assert.match(b.headers['content-security-policy'], /connect-src 'self' https: http:\/\/127\.0\.0\.1:\* http:\/\/localhost:\* http:\/\/\[::1\]:\*;/);
+});
+
+/** The CSP's directives, by name. */
+function cspOf(r) {
+  return new Map(
+    (r.headers['content-security-policy'] ?? '')
+      .split(';')
+      .map((d) => d.trim().split(/\s+/))
+      .filter((d) => d[0])
+      .map(([k, ...v]) => [k, v]),
+  );
+}
+
+test('the operator opens A2UI media to named https origins, by flag or environment', async (t) => {
+  const root = stubRoot(t);
+  const want = ["'self'", 'https://cdn.example.com', 'https://media.example.org:8443', 'https://xn--bcher-kva.example'];
+  for (const [args, env] of [
+    [['--media-origins', 'https://cdn.example.com,https://media.example.org:8443/ https://bücher.example'], {}],
+    [[], { AGENTD_UI_MEDIA_ORIGINS: ' https://CDN.example.com https://media.example.org:8443,https://cdn.example.com:443 https://bücher.example ' }],
+  ]) {
+    const s = await start(t, root, ['--endpoint', ENDPOINT, '--port', '0', ...args], envWith(env));
+    assert.ok(s.child, `serves (${s.code}: ${s.err})`);
+    const page = await get(s.port, '/');
+    assertHardened(page, 'with media origins');
+    const csp = cspOf(page);
+    assert.deepEqual(csp.get('img-src'), want, JSON.stringify(args.concat(Object.values(env))));
+    assert.deepEqual(csp.get('media-src'), want);
+    s.child.kill();
+  }
+  // The flag wins over the environment.
+  const s = await start(t, root, ['--endpoint', ENDPOINT, '--port', '0', '--media-origins', 'https://a.example'], envWith({ AGENTD_UI_MEDIA_ORIGINS: 'https://b.example' }));
+  assert.deepEqual(cspOf(await get(s.port, '/')).get('img-src'), ["'self'", 'https://a.example']);
+});
+
+test('a media origin that is not one https origin stops the server', async (t) => {
+  const root = stubRoot(t);
+  for (const bad of [
+    '*',
+    'https://*',
+    'https://*.example.com',
+    'http://cdn.example.com',
+    'data:',
+    'data:image/png;base64,AAAA',
+    'javascript:alert(1)',
+    'blob:https://cdn.example.com/x',
+    'https://cdn.example.com/images',
+    'https://cdn.example.com?x=1',
+    'https://user:pw@cdn.example.com',
+    "'self'",
+    "'unsafe-inline'",
+    'cdn.example.com',
+    'https://x;script-src',
+  ]) {
+    const r = await start(t, root, ['--endpoint', ENDPOINT, '--port', '0', '--media-origins', bad], envWith({}));
+    assert.equal(r.code, 2, `${bad} was accepted: ${r.out}`);
+    assert.match(r.err, /is not an https:\/\/ origin/, bad);
+    const e = await start(t, root, ['--endpoint', ENDPOINT, '--port', '0'], envWith({ AGENTD_UI_MEDIA_ORIGINS: `https://ok.example ${bad}` }));
+    assert.equal(e.code, 2, `${bad} from the environment was accepted`);
+  }
 });

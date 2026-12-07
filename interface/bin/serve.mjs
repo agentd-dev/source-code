@@ -9,6 +9,12 @@
 // device grant the daemon's card offers.
 //
 //   agentd-ui --endpoint http://127.0.0.1:8420 [--port 4173 | --listen-fd N] [--open]
+//             [--media-origins https://cdn.example.com,https://media.example.org]
+//
+// `--media-origins` (or AGENTD_UI_MEDIA_ORIGINS) names the https origins the
+// page may load images, video and audio from — what an agent's A2UI Image,
+// Video and AudioPlayer components point at. By default none: the page loads
+// media from itself only.
 //
 // `--listen-fd N` serves on a listening socket inherited as fd N: `agentd ui`
 // binds 127.0.0.1:<port> itself and hands it over, so no other local process
@@ -37,7 +43,7 @@ const refuse = (msg) => {
 };
 if (args.includes('-h') || args.includes('--help')) {
   process.stdout.write(
-    'agentd-ui — serve the agentd web UI\n\n  agentd-ui --endpoint http://127.0.0.1:8420 [--port 4173 | --listen-fd N] [--open]\n  env: AGENTD_ENDPOINT\n',
+    'agentd-ui — serve the agentd web UI\n\n  agentd-ui --endpoint http://127.0.0.1:8420 [--port 4173 | --listen-fd N] [--open]\n            [--media-origins https://a.example,https://b.example]\n  env: AGENTD_ENDPOINT, AGENTD_UI_MEDIA_ORIGINS\n',
   );
   process.exit(0);
 }
@@ -64,6 +70,39 @@ if (endpoint !== '') {
   } catch {
     refuse(`--endpoint ${JSON.stringify(endpoint)} is not an http:// or https:// URL`);
   }
+}
+
+/**
+ * The origins A2UI media may come from: each an `https://host[:port]` origin,
+ * normalized — no path, query, user, wildcard or other scheme. A bad entry stops the
+ * server rather than be dropped: a page that silently shows no images is a
+ * worse surprise than a refusal that names the entry.
+ */
+function mediaOrigins(value) {
+  const out = [];
+  for (const entry of (value ?? '').split(/[\s,]+/).filter(Boolean)) {
+    let u;
+    try {
+      u = new URL(entry);
+    } catch {
+      u = undefined;
+    }
+    const bare = u && u.pathname === '/' && !u.search && !u.hash && !/^https:\/\/[^/]*\/./i.test(entry);
+    const origin = bare && u.protocol === 'https:' && !entry.includes('*') && !u.username && !u.password ? u.origin : undefined;
+    // The origin goes into a header: only a host name (IDNs as punycode), an
+    // IPv4 or bracketed IPv6 address, and a port — nothing CSP reads as syntax.
+    if (origin === undefined || !/^https:\/\/([a-z0-9.-]+|\[[0-9a-f:.]+\])(:\d+)?$/.test(origin)) {
+      throw new Error(`media origin ${JSON.stringify(entry)} is not an https:// origin (https://host or https://host:port, no path or wildcard)`);
+    }
+    if (!out.includes(origin)) out.push(origin);
+  }
+  return out;
+}
+let media;
+try {
+  media = mediaOrigins(opt('media-origins', process.env.AGENTD_UI_MEDIA_ORIGINS ?? ''));
+} catch (e) {
+  refuse(e.message);
 }
 
 const dist = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'web');
@@ -97,7 +136,11 @@ const SECURITY_HEADERS = Object.freeze({
   'cross-origin-resource-policy': 'same-origin',
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
-  'content-security-policy': `default-src 'self'; connect-src ${connectSrc}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+  'content-security-policy':
+    `default-src 'self'; connect-src ${connectSrc}; ` +
+    // A2UI media from the operator's origins; without them, the page's own only.
+    (media.length > 0 ? `img-src 'self' ${media.join(' ')}; media-src 'self' ${media.join(' ')}; ` : '') +
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 });
 
 // The port actually served, read from the socket once it listens: with

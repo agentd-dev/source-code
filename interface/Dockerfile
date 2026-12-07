@@ -11,6 +11,7 @@
 #
 #   docker build -f interface/Dockerfile -t agentd-ui interface/
 #   docker run --rm -p 8080:8080 agentd-ui
+#   docker run --rm -p 8080:8080 -e AGENTD_UI_MEDIA_ORIGINS=https://cdn.example.com agentd-ui
 
 FROM node:22-alpine AS build
 WORKDIR /src
@@ -25,6 +26,13 @@ RUN npm run build
 FROM nginxinc/nginx-unprivileged:1.27-alpine
 COPY --from=build /src/dist/web /usr/share/nginx/html
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
+# AGENTD_UI_MEDIA_ORIGINS (https origins for A2UI images, video and audio) is
+# checked and written for nginx by this step before it starts; unset, media
+# loads from this host only.
+COPY --chmod=0755 deploy/agentd-media-origins.sh /docker-entrypoint.d/40-agentd-media-origins.sh
+USER root
+RUN mkdir -p /etc/nginx/agentd-media && chown 101:0 /etc/nginx/agentd-media
+USER 101
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
   CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1

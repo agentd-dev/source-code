@@ -256,6 +256,9 @@ parts of a tool message are its content.
 - The calls and their answers are kept with the task. After a restart the
   turn runs again from its message, and its call of the same tool with the
   same arguments takes the answer the application sent.
+- A waiting turn waits as long as its run may last (`limits.run.deadline`,
+  an hour by default). Past that the turn ends on its deadline, and its
+  calls are no longer pending.
 
 An A2A client can offer the same tools: they ride a message as
 `metadata.agui.tools`, and the answers as DataParts

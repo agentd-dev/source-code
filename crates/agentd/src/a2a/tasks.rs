@@ -719,14 +719,19 @@ impl Task {
     /// arrives without them, and history should not say it was addressed
     /// nowhere. The caller's `messageId` is kept: it is how a client finds its
     /// own prompt again.
-    pub fn record_inbound(&mut self, message: &Value) {
+    ///
+    /// The renderer's inline catalogs are kept apart only where agentd takes
+    /// them (`inline`, `a2ui.inline_catalogs`): the card says it takes none
+    /// otherwise, and they are then nothing to hold. Kept, they count
+    /// against the history's byte bound.
+    pub fn record_inbound(&mut self, message: &Value, inline: bool) {
         let Some(o) = message.as_object() else {
             return;
         };
         let renders = crate::a2ui::renderer_catalogs(message);
         self.inline_catalogs = match renders {
-            Some(_) => crate::a2ui::inline_catalogs(message),
-            None => Vec::new(),
+            Some(_) if inline => crate::a2ui::inline_catalogs(message),
+            _ => Vec::new(),
         };
         self.renderer = renders.unwrap_or_default();
         self.client_tools = client_tools_of(message);
@@ -754,7 +759,12 @@ impl Task {
     /// and that message is already bounded by the request it arrived in.
     fn push_message(&mut self, m: TaskMessage) {
         self.messages.push(m);
-        let mut total: usize = self.messages.iter().map(TaskMessage::bytes).sum();
+        // The renderer's inline catalogs, kept beside the history, are
+        // weighed with it.
+        let mut total: usize = self.messages.iter().map(TaskMessage::bytes).sum::<usize>()
+            + serde_json::to_vec(&self.inline_catalogs)
+                .map(|v| v.len())
+                .unwrap_or(0);
         while self.messages.len() > 1
             && (self.messages.len() > MAX_TASK_MESSAGES || total > MAX_TASK_MESSAGE_BYTES)
         {
@@ -809,13 +819,13 @@ mod tests {
         assert_eq!(r[0].1.content, "done");
         assert_eq!(r[1].1.error.as_deref(), Some("declined"));
         let mut t = Task::new("t", "c", Some("p"), Link::Turn { ctx: "c".into() });
-        t.record_inbound(&m);
+        t.record_inbound(&m, false);
         assert_eq!(
             t.client_tools.len(),
             1,
             "a tool that is no object is not one"
         );
-        t.record_inbound(&json!({"parts": [{"text": "next"}]}));
+        t.record_inbound(&json!({"parts": [{"text": "next"}]}), false);
         assert!(t.client_tools.is_empty(), "tools are per message");
         let call = ClientCall {
             id: "a".into(),
@@ -917,7 +927,7 @@ mod tests {
         let said = |n: usize| json!({"messageId": format!("m{n}"), "role": "ROLE_AGENT", "parts": [{"text": format!("hi {n}")}]});
 
         // An inbound message is the caller's, addressed to this task.
-        t.record_inbound(&said(0));
+        t.record_inbound(&said(0), false);
         let TaskMessage::Inbound { message } = &t.messages[0] else {
             panic!("an inbound entry: {:?}", t.messages);
         };
@@ -933,7 +943,7 @@ mod tests {
         t.transition(State::Working, Some("Proceed?".into()));
         t.transition(State::Working, None);
         assert_eq!(t.status_seq, 1, "the same text is the same message");
-        t.record_inbound(&said(1));
+        t.record_inbound(&said(1), false);
         t.transition(State::Working, Some("answered".into()));
         assert_eq!(t.status_seq, 2);
         let seqs: Vec<u64> = t
@@ -953,7 +963,7 @@ mod tests {
 
         // The count bound: the newest 64 survive.
         for n in 2..200 {
-            t.record_inbound(&said(n));
+            t.record_inbound(&said(n), false);
         }
         assert_eq!(t.messages.len(), MAX_TASK_MESSAGES);
         let first = |t: &Task| match &t.messages[0] {
@@ -966,7 +976,7 @@ mod tests {
         // newest stays.
         let big = |n: usize| json!({"messageId": format!("big{n}"), "parts": [{"text": "x".repeat(60 * 1024)}]});
         for n in 0..6 {
-            t.record_inbound(&big(n));
+            t.record_inbound(&big(n), false);
         }
         let total: usize = t.messages.iter().map(TaskMessage::bytes).sum();
         assert!(total <= MAX_TASK_MESSAGE_BYTES, "{total} bytes kept");
@@ -976,7 +986,7 @@ mod tests {
         // One message over the whole byte bound evicts everything older, and
         // is itself kept: the newest entry is never dropped.
         let huge = json!({"messageId": "huge", "parts": [{"text": "x".repeat(MAX_TASK_MESSAGE_BYTES + 1)}]});
-        t.record_inbound(&huge);
+        t.record_inbound(&huge, false);
         assert_eq!(t.messages.len(), 1, "{} kept", t.messages.len());
         assert_eq!(first(&t), json!("huge"));
 
@@ -984,6 +994,34 @@ mod tests {
         let back: Task = serde_json::from_value(serde_json::to_value(&t).unwrap()).unwrap();
         assert_eq!(back.messages, t.messages);
         assert_eq!(back.status_seq, 2);
+    }
+
+    /// A renderer's inline catalogs are kept only where agentd takes them,
+    /// and kept, they weigh against the history's byte bound.
+    #[test]
+    fn inline_catalogs_are_kept_only_when_taken_and_weigh_on_the_history() {
+        use super::*;
+        let catalog = json!({"catalogId": "https://app.example/c.json", "protocolVersion": "1.0",
+                             "components": {"Note": {"type": "object", "description": "x".repeat(60 * 1024)}}});
+        let declaring = |n: usize| {
+            json!({"messageId": format!("m{n}"), "parts": [{"text": "hi"}],
+                   "metadata": {"a2uiRendererCapabilities": {"1.0": {"supportedCatalogIds": [],
+                       "inlineCatalogs": [catalog.clone()]}}}})
+        };
+        let mut off = Task::new("t", "c", Some("p"), Link::Turn { ctx: "c".into() });
+        off.record_inbound(&declaring(0), false);
+        assert!(off.inline_catalogs.is_empty(), "not taken, not kept");
+        let mut on = Task::new("t", "c", Some("p"), Link::Turn { ctx: "c".into() });
+        for n in 0..4 {
+            on.record_inbound(&declaring(n), true);
+        }
+        assert_eq!(on.inline_catalogs.len(), 1);
+        let kept: usize = on.messages.iter().map(TaskMessage::bytes).sum::<usize>()
+            + serde_json::to_vec(&on.inline_catalogs).unwrap().len();
+        assert!(kept <= MAX_TASK_MESSAGE_BYTES, "{kept} bytes kept");
+        // Three ~60 KiB messages and the ~60 KiB catalog beside them: one
+        // message fewer than the history alone would hold.
+        assert_eq!(on.messages.len(), 3, "{} kept", on.messages.len());
     }
 
     /// A `contextId` filter: an operator matches a task by the runtime's key

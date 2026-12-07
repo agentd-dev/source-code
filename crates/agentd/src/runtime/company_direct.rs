@@ -385,7 +385,7 @@ impl Runtime {
             );
         };
         if let Some(t) = self.tasks.get_mut(task) {
-            t.record_inbound(message);
+            t.record_inbound(message, self.settings.a2ui.inline_catalogs);
         }
         let Some(t) = self.company_directs.get(id) else {
             return self.task_reply(task);
@@ -554,7 +554,7 @@ impl Runtime {
             );
         }
         if let Some(t) = self.tasks.get_mut(task) {
-            t.record_inbound(message);
+            t.record_inbound(message, self.settings.a2ui.inline_catalogs);
         }
         self.task_persist(task);
         self.task_sync(task);

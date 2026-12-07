@@ -718,7 +718,7 @@ impl Runtime {
             );
         }
         if let Some(t) = self.tasks.get_mut(task) {
-            t.record_inbound(message);
+            t.record_inbound(message, self.settings.a2ui.inline_catalogs);
         }
         self.end_mcp_sign_in(server, Err(CANCELLED.into()));
         self.task_reply(task)

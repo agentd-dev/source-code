@@ -616,7 +616,7 @@ mod tests {
         let mut t = Task::new("t1", "c1", Some("user:a"), Link::Turn { ctx: "c1".into() });
         let prompt =
             json!({"messageId": "m-1", "role": "ROLE_USER", "parts": [{"text": "Do the thing"}]});
-        t.record_inbound(&prompt);
+        t.record_inbound(&prompt, false);
         t.transition(State::InputRequired, Some("Proceed?".into()));
 
         // While the question is current, it is the status — not history.
@@ -633,7 +633,7 @@ mod tests {
         // Answered and finished: the question moves into history under the
         // id it had as the status, between the prompt and the answer.
         let answer = json!({"messageId": "m-2", "role": "ROLE_USER", "parts": [{"text": "yes"}]});
-        t.record_inbound(&answer);
+        t.record_inbound(&answer, false);
         t.transition(State::Working, Some("answered".into()));
         t.set_result(json!("Done."));
         t.transition(State::Completed, None);
@@ -676,6 +676,7 @@ mod tests {
         for n in 0..10 {
             t.record_inbound(
                 &json!({"messageId": format!("x{n}"), "parts": [{"text": "x".repeat(10 * 1024)}]}),
+                false,
             );
         }
         let f = task_for_feed(&t);
@@ -685,7 +686,10 @@ mod tests {
         let small = Task::new("t2", "c2", None, Link::Turn { ctx: "c2".into() });
         let mut small = small;
         for n in 0..10 {
-            small.record_inbound(&json!({"messageId": format!("s{n}"), "parts": [{"text": "hi"}]}));
+            small.record_inbound(
+                &json!({"messageId": format!("s{n}"), "parts": [{"text": "hi"}]}),
+                false,
+            );
         }
         let f = task_for_feed(&small);
         let h = f.history.unwrap_or_default();
@@ -709,7 +713,7 @@ mod tests {
         );
         t.open_ask(Some(json!({"type": "boolean"})));
         t.command = Some("workflow.run".into());
-        t.record_inbound(&json!({"messageId": "m", "parts": [{"text": "go"}]}));
+        t.record_inbound(&json!({"messageId": "m", "parts": [{"text": "go"}]}), false);
         t.set_result(json!({"ok": true}));
         t.transition(State::Completed, Some("done".into()));
 
@@ -841,7 +845,10 @@ mod tests {
             Some("user:a"),
             Link::Run { id: "r".into() },
         );
-        t.record_inbound(&json!({"messageId": "m1", "parts": [{"text": "a caller's prompt"}]}));
+        t.record_inbound(
+            &json!({"messageId": "m1", "parts": [{"text": "a caller's prompt"}]}),
+            false,
+        );
         t.transition(State::InputRequired, Some("Proceed?".into()));
         t.transition(State::Working, Some("going".into()));
         t.set_result(json!("answer"));

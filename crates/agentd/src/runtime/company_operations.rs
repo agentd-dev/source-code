@@ -899,7 +899,7 @@ impl Runtime {
             );
         };
         if let Some(t) = self.tasks.get_mut(task) {
-            t.record_inbound(message);
+            t.record_inbound(message, self.settings.a2ui.inline_catalogs);
         }
         self.log.in_trace(trace.as_ref()).info(
             if decision == APPROVE {

@@ -1383,7 +1383,7 @@ impl Runtime {
             return err_obj(::mcp::rpc::INVALID_PARAMS, "this approval has ended");
         };
         if let Some(t) = self.tasks.get_mut(task) {
-            t.record_inbound(message);
+            t.record_inbound(message, self.settings.a2ui.inline_catalogs);
         }
         // The approver each tier this gate was opened for names as the
         // settings say now: a reload that named another, or removed the

@@ -678,7 +678,7 @@ impl Runtime {
             );
         }
         if let Some(t) = self.tasks.get_mut(task) {
-            t.record_inbound(message);
+            t.record_inbound(message, self.settings.a2ui.inline_catalogs);
         }
         self.end_sign_in(id, Outcome::Cancelled);
         self.task_reply(task)

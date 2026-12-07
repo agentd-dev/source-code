@@ -715,7 +715,7 @@ impl Runtime {
             // settles, so the transition that follows publishes it: every
             // attached client sees who answered, and with what, on the task.
             if let Some(t) = self.tasks.get_mut(tid) {
-                t.record_inbound(message);
+                t.record_inbound(message, self.settings.a2ui.inline_catalogs);
             }
             self.human_answer(
                 i,
@@ -746,7 +746,7 @@ impl Runtime {
             Some((tid, ctx)) => {
                 let mut parent = None;
                 if let Some(t) = self.tasks.get_mut(&tid) {
-                    t.record_inbound(message);
+                    t.record_inbound(message, self.settings.a2ui.inline_catalogs);
                     t.transition(State::Working, None);
                     parent = t.trace.clone();
                 }

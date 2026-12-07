@@ -650,7 +650,7 @@ impl Runtime {
         task.set_conversation(ctx, &self.conversation_wire(&principal.id, ctx));
         if let Some(m) = inbound {
             task.command = super::send::command_op(m);
-            task.record_inbound(m);
+            task.record_inbound(m, self.settings.a2ui.inline_catalogs);
         }
         self.tasks.insert(id.clone(), task);
         self.task_persist(&id);

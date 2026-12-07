@@ -1732,7 +1732,7 @@ impl Runtime {
             json!({"task": tid, "request": id, "why": why, "errors": errors}),
         );
         if let Some(t) = self.tasks.get_mut(tid) {
-            t.record_inbound(message);
+            t.record_inbound(message, self.settings.a2ui.inline_catalogs);
             let question = reasked(t.message.as_deref().unwrap_or_default(), &why);
             t.ask_errors = errors;
             t.transition(State::InputRequired, Some(question));

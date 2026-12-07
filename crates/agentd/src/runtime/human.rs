@@ -877,9 +877,18 @@ impl Runtime {
         #[cfg(feature = "a2a")]
         if self.tasks.get(task).is_some_and(|t| !t.state.is_terminal()) {
             use crate::a2a::tasks::State;
+            // A gate on the task a live turn answers ends, and the turn
+            // goes on to settle that task itself; a gate's own task ends
+            // with it.
+            let turn_settles = self.event_to_task.values().any(|t| t == task);
             if let Some(t) = self.tasks.get_mut(task) {
                 t.close_ask();
-                t.transition(State::Failed, Some(msg.to_string()));
+                let state = if turn_settles {
+                    State::Working
+                } else {
+                    State::Failed
+                };
+                t.transition(state, Some(msg.to_string()));
             }
             self.task_persist(task);
             self.task_sync(task);

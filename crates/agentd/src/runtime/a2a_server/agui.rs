@@ -320,7 +320,12 @@ impl Runtime {
                         .iter()
                         .filter(|(_, s)| s.started.is_some())
                         .collect();
-                    steps.sort_by_key(|(id, s)| (s.started, (*id).clone()));
+                    // In the order they ran: a step starts once those it
+                    // depends on finished, so of two started in the same
+                    // millisecond the one that finished first comes first.
+                    steps.sort_by_key(|(id, s)| {
+                        (s.started, s.finished.unwrap_or(u64::MAX), (*id).clone())
+                    });
                     runs.push(json!({
                         "id": r.id,
                         "workflow": r.workflow,

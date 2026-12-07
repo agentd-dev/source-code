@@ -523,9 +523,13 @@ oldest first.
 Both evaluate the basic catalog's functions — the checks `required`, `regex`,
 `length`, `numeric` and `email`; `formatString`, `formatNumber`,
 `formatCurrency`, `formatDate` and `pluralize`; `and`, `or` and `not`; and
-`openUrl` — in the `en-US` locale, and a component's `@checks`: a failed
-check's message is shown under the field it checks, and a button whose own
-checks fail is disabled, so pressing it sends nothing.
+`openUrl` — and a component's `@checks`: a failed check's message is shown
+under the field it checks, and a button whose own checks fail is disabled, so
+pressing it sends nothing. Numbers, currencies, dates and plurals are
+formatted in your locale: the TUI's is the terminal's (`LC_ALL`, else
+`LC_MESSAGES`, else `LANG`; `de_DE.UTF-8` formats as `de-DE`), the web UI's
+the browser's. `C`, `POSIX` or a locale the runtime does not know falls back
+to `en-US`.
 
 - **The web UI** draws surfaces with the official A2UI renderer
   (`@a2ui/react` over `@a2ui/web_core`, from the a2ui-project). Every basic
@@ -533,10 +537,30 @@ checks fail is disabled, so pressing it sends nothing.
   video and audio load from the page's own origin only, unless whoever
   serves the page names the https origins they may come from
   (`--media-origins`, below).
-- **The TUI** draws the basic catalog as text: Text, Card, Row and Column,
-  List, Button, TextField, CheckBox and ChoicePicker. Any other component is
-  a placeholder line such as `[Image]`. Data bindings (`{"@path": …}`) are
-  read from the surface's data model, including inside list templates. A
+- **The TUI** draws the whole basic catalog as text. Only a component of
+  another catalog is a placeholder line such as `[Chart]`. Data bindings
+  (`{"@path": …}`) are read from the surface's data model, including inside
+  list templates, and every input writes its binding back:
+  - **Slider**: a value bar; `←`/`→` move it by one of its `steps` (by 1
+    without them), within `min` and `max`.
+  - **DateTimeInput**: typed, as `YYYY-MM-DD`, `HH:MM[:SS]` or both joined
+    by `T`, depending on `enableDate` and `enableTime` (a date when neither
+    is set). The text reaches the data model only once it is a whole, real
+    date or time; until then, and outside `min`/`max`, a `✗` line says what
+    is wrong.
+  - **Image, Video, AudioPlayer**: one line, `▣ Image: <alt> · <url>`
+    (`▶ Video`, `♪ Audio`), with the accessibility label or description and
+    the URL when it is `http` or `https`. Nothing is fetched.
+  - **Icon**: a glyph for its name (`✓`, `✕`, `→`, `♥`…), else `:name:`.
+  - **Tabs**: a tab row, the picked one in brackets; `←`/`→` switch tabs,
+    and only the picked tab's content is shown and focusable.
+  - **Modal**: its trigger; `Enter` on it (or on a button inside it, which
+    also presses that button) opens the content inline in a box, with the
+    keys on its first input, and `Esc` closes it and goes back to the
+    trigger.
+  - **Divider**: a rule.
+
+  A
   failed check is a `✗` line under its component, and a disabled button is
   drawn dim; pressing it says why instead of sending. A function the TUI
   does not know shows as a marker such as `⟨shout: unknown function⟩`, and a
@@ -550,10 +574,11 @@ checks fail is disabled, so pressing it sends nothing.
   the rows it needs first; the others are marked `◇` and get what is left,
   down to their title line. With an empty composer, `↑` moves into the
   newest form: `↑`/`↓` move between the fields and buttons of every form,
-  `PgUp`/`PgDn` jump to the previous or next form, typing edits a text
-  field, `Space` ticks a check box or picks the option `←`/`→` points at,
-  `Enter` presses a button, and `Esc` goes back to the composer. `/help`
-  lists these keys.
+  `PgUp`/`PgDn` jump to the previous or next form, typing edits a text or
+  date field, `Space` ticks a check box or picks the option `←`/`→` points
+  at, `←`/`→` also move a slider or switch tabs, `Enter` presses a button
+  or opens a modal, and `Esc` closes a modal, else goes back to the
+  composer. `/help` lists these keys.
 
 ```tui
 # agentd tui — a question asked as a form
@@ -575,6 +600,32 @@ agentd 1.31.0 triage-1
 │ ›                                                                                                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ● live http://127.0.0.1:8420 1 active [chat] tab:screens esc:cancel /:cmd ^c:quit
+```
+
+```tui
+# agentd tui — the rest of the basic catalog
+agentd 1.31.0 triage-1
+↑ 1 earlier message · PgUp to scroll
+▌  Book a table for Friday
+● input required
+  ⏎ reply to continue
+⠧ waiting for your answer
+  ◆ booking
+  ▣ Image: The garden room · https://example.com/room.png
+  ▦  Friday, 7:30 PM
+  ────────────────────────────────
+    [Guests] │  When
+    › Guests: ━━━━━━━━●─────────── 4
+    ⧉ Add a note
+  ╭─ esc closes
+  │   Note: by the window
+  ╰
+    [ Book ]
+  ↑/↓ move · ←/→ adjust · esc back to the composer
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ›                                                                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+● live http://127.0.0.1:8420 2 active [chat] tab:screens esc:cancel /:cmd ^c:quit
 ```
 
 ```tui
@@ -1073,7 +1124,7 @@ them a caller may run is the daemon's decision.
 | `↑` | chat, empty composer, a form shown | move into the form |
 | `↑`, `↓`, `Tab` | a form | move between the fields and buttons of every form shown |
 | `PgUp`, `PgDn` | a form | jump to the previous or next form |
-| `Enter`, `Space`, `←`, `→`, `Esc` | a form | press a button; tick a box or pick the option `←`/`→` points at; back to the composer |
+| `Enter`, `Space`, `←`, `→`, `Esc` | a form | press a button or open a modal; tick a box or pick the option `←`/`→` points at; move a slider or switch tabs; close a modal, else back to the composer |
 | `Ctrl-F` | chat, a question asked with a form | switch between the form and the question's choices |
 | `c` | tasks | cancel the selected task |
 | `m` or `Enter`, `l`, `k` | subagent detail | message it, its log, stop it |

@@ -356,11 +356,14 @@ agentd's [web UI and TUI](interface.md#forms-the-agent-draws-a2ui) are A2UI
 renderers: every message they send advertises the basic catalog in
 `a2uiRendererCapabilities`. The web UI draws surfaces with the official A2UI
 renderer (`@a2ui/react` and `@a2ui/web_core`, a2ui-project, Apache-2.0); the
-TUI draws the basic catalog as text (Text, Card, Row, Column, List, Button,
-TextField, CheckBox, ChoicePicker; anything else as a `[Name]` line). Both
+TUI draws the whole basic catalog as text (media as a line naming its http(s)
+URL, never fetched; a slider as a bar; tabs as a tab row; a modal inline;
+only another catalog's component is a `[Name]` line), with every input
+bound two-way and checked. Both
 show every surface the conversation holds (the TUI stacks them, and
 `PgUp`/`PgDn` move between them), evaluate every function of the basic
-catalog, and evaluate `@checks`: a failed check's message shows under its
+catalog in the person's locale (the terminal's, or the browser's), and
+evaluate `@checks`: a failed check's message shows under its
 component, and a button whose checks fail sends nothing. The TUI shows an
 unknown function as a marker and fails a check that holds one, and prints
 an `openUrl` URL (http or https only) instead of opening it. Both send a

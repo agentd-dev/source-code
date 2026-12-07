@@ -559,8 +559,7 @@ As built (P5):
   evaluates every function of the basic catalog, and the `@index` system
   function inside a list template, following `@a2ui/web_core`'s
   implementation (its messages, its defaults, its `${…}` expression grammar
-  for `formatString`) in the `en-US` locale the web UI's renderer uses by
-  default. A test runs the same surfaces through `@a2ui/web_core` and
+  for `formatString`). A test runs the same surfaces through `@a2ui/web_core` and
   requires the same text and the same check results. Deliberate
   differences: `numeric` on a value that is not a number says so ("Value must
   be a valid number."), and `required` of a missing value says it is
@@ -611,9 +610,48 @@ As built (P5):
   same text and block the same button, and the TUI's action answers the
   step. In a configuration file `${…}` is an environment reference, so a
   `formatString` there writes `$${…}`.
-- Not built: Slider, DateTimeInput, Image, Video, AudioPlayer, Icon, Tabs,
-  Modal and Divider in the TUI (still `[Name]` lines), and locales other than
-  `en-US` in either client.
+- **The rest of the basic catalog in the TUI** (`renderSurface`; only a
+  component of another catalog is still a `[Name]` line):
+  - *Slider*: a 20-cell bar and the value; `←`/`→` move one step, the
+    `steps` division of `max − min`, else 1 (a range input's default step,
+    as the official renderer leaves it), clamped to `min` (0 by default) and
+    `max`. The value written is a number.
+  - *DateTimeInput*: typed text, as `date` (`YYYY-MM-DD`), `time`
+    (`HH:MM[:SS]`) or both joined by `T`, by `enableDate`/`enableTime` with
+    the official renderer's reading (a date when neither is set). The typed
+    text is a draft beside the edits; it is written to the binding only when
+    it is empty or a whole, real value — what a browser's date input hands
+    its page — so a check or an action never sees half a date. A malformed
+    draft and a value outside `min`/`max` (compared as ISO text) show a `✗`
+    line; they do not disable a button (only `@checks` do, as there).
+  - *Image*, *Video*, *AudioPlayer*: one line with the accessibility label
+    (else `description`) and the URL when it parses as absolute `http(s)`,
+    normalized; a Video's `posterUrl` too. Nothing is fetched.
+  - *Icon*: a one-cell glyph for 40 of the catalog's names, else `:name:`; an
+    `svgPath` icon is `◆`.
+  - *Tabs*: a focusable tab row; `←`/`→` switch (the renderer's own state,
+    as in the official renderer, not the data model), and only the picked
+    tab's content is drawn and focusable.
+  - *Modal*: the trigger as drawn; a trigger with nothing to press in it is
+    pressed as the Modal itself (`⧉` line). Opening — `Enter` on it, or a
+    press of a button inside the trigger, which also does what that button
+    does, as a click on the official renderer's trigger does — draws the
+    content inline in a box and puts the keys on its first input; `Esc` in
+    it closes it and puts them back on the trigger.
+  - *Divider*: a 32-cell rule, `│` when vertical.
+  Every input among them writes its binding as the others do and is
+  checked.
+- **Locale.** Both clients format in the person's locale, falling back to
+  `en-US` for one `Intl` does not know. The TUI reads the terminal's —
+  `LC_ALL`, then `LC_MESSAGES`, then `LANG`, codeset and modifier dropped,
+  `C`/`POSIX` as `en-US` — at start (`setA2uiLocale`). The web UI hands the
+  official renderer a copy of the basic catalog whose functions format in
+  `navigator.language` (`basicCatalog.copyWith` with
+  `createBasicCatalogFunctions({locale})`, both `@a2ui/web_core` 0.17.0
+  exports). A test runs `de-DE`, `fr-FR` and `en-GB` through both and
+  requires the same text.
+- Not built: nothing of §5.4 is left. Out of it still: inline catalogs and
+  other catalogs' components in the TUI (a `[Name]` line).
 
 ### 5.5 As built (P3)
 

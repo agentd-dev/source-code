@@ -172,7 +172,7 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   (`required`, `regex`, `length`, `numeric`, `email`, `formatString`,
   `formatNumber`, `formatCurrency`, `formatDate`, `pluralize`, `openUrl`,
   `and`, `or`, `not`, and `@index` in list templates) is evaluated as the
-  official renderer does, in `en-US`. A failed check's message is a `✗`
+  official renderer does. A failed check's message is a `✗`
   line under its component; a button whose checks fail is drawn dim and
   pressing it says why instead of sending. An unknown function is a marker
   (`⟨name: unknown function⟩`) and a check holding one fails; a `regex`
@@ -182,6 +182,17 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   lists the forms' keys. A workflow `ui` step or `human.ui` with functions
   and checks works end to end in both clients
   (`interface/test/a2ui-workflow.e2e.mjs`, run by `npm run test:live`).
+- **The TUI draws the whole A2UI basic catalog.** Slider (a bar, `←`/`→`
+  by its steps within min and max), DateTimeInput (typed ISO date, time or
+  both by its enable flags, written only when whole), Image, Video and
+  AudioPlayer (a line with the alt text and the http(s) URL, never
+  fetched), Icon (a glyph or `:name:`), Tabs (a tab row, `←`/`→`), Modal
+  (opened inline from its trigger, closed with `Esc`) and Divider (a rule).
+  Every input is bound two-way and checked; only another catalog's
+  component is a `[Name]` line.
+- **A2UI functions format in the person's locale**: the TUI's from
+  `LC_ALL`/`LC_MESSAGES`/`LANG`, the web UI's from the browser, `en-US`
+  when unknown.
 - **The web UI can show A2UI media from other origins**, when whoever
   serves it names them: `agentd-ui --media-origins` or
   `AGENTD_UI_MEDIA_ORIGINS` (also read by the `agentd-ui` image), https

@@ -897,6 +897,7 @@ fn a_frontend_call_waits_across_a_restart() {
 
 // ---- shared state (RFC 0059 §4.4) -----------------------------------------------
 
+#[cfg(feature = "cel")]
 #[test]
 fn the_shared_state_is_the_turns_to_read_and_ui_state_steps_are_told_as_deltas() {
     let (_d, addr) = spawn(

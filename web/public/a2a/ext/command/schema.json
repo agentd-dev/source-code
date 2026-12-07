@@ -188,17 +188,39 @@
               "type": "string"
             },
             "message": {
-              "description": "The message",
+              "description": "The message (words said with a reply)",
               "type": "string"
             },
             "op": {
               "const": "subagent.send"
+            },
+            "reply": {
+              "additionalProperties": false,
+              "description": "An instance child's answer: the `input_request` its reply carried — its `task` and `id` — and `data`, the answer, which must match the request's `schema`. Sent on that task as the A2A Structured Input answer.",
+              "properties": {
+                "data": {
+                  "description": "The answer, in the request's schema"
+                },
+                "id": {
+                  "description": "The request's id (input_request.id)",
+                  "type": "string"
+                },
+                "task": {
+                  "description": "The child's task (input_request.task)",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "task",
+                "id",
+                "data"
+              ],
+              "type": "object"
             }
           },
           "required": [
             "op",
-            "handle",
-            "message"
+            "handle"
           ],
           "type": "object"
         },
@@ -297,13 +319,35 @@
               "type": "string"
             },
             "message": {
-              "description": "The message",
+              "description": "The message (words said with a reply)",
               "type": "string"
+            },
+            "reply": {
+              "additionalProperties": false,
+              "description": "An instance child's answer: the `input_request` its reply carried — its `task` and `id` — and `data`, the answer, which must match the request's `schema`. Sent on that task as the A2A Structured Input answer.",
+              "properties": {
+                "data": {
+                  "description": "The answer, in the request's schema"
+                },
+                "id": {
+                  "description": "The request's id (input_request.id)",
+                  "type": "string"
+                },
+                "task": {
+                  "description": "The child's task (input_request.task)",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "task",
+                "id",
+                "data"
+              ],
+              "type": "object"
             }
           },
           "required": [
-            "handle",
-            "message"
+            "handle"
           ],
           "type": "object"
         },
@@ -331,6 +375,10 @@
             },
             "ok": {
               "type": "boolean"
+            },
+            "replied_to_request": {
+              "description": "A `reply`: the id of the child's request it answered",
+              "type": "string"
             }
           },
           "required": [

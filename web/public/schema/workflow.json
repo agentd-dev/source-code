@@ -366,7 +366,8 @@
           "schema",
           "to",
           "timeout",
-          "reply_uri"
+          "reply_uri",
+          "ui"
         ],
         "implemented": true,
         "required": [
@@ -895,6 +896,33 @@
         ],
         "start": false
       },
+      "ui": {
+        "fields": [
+          "surface",
+          "catalog",
+          "components",
+          "data",
+          "text",
+          "await",
+          "to",
+          "timeout"
+        ],
+        "implemented": true,
+        "required": [
+          "surface",
+          "components"
+        ],
+        "start": false
+      },
+      "ui.state": {
+        "fields": [
+          "set",
+          "patch"
+        ],
+        "implemented": true,
+        "required": [],
+        "start": false
+      },
       "validate": {
         "fields": [
           "value",
@@ -1101,7 +1129,9 @@
             "decide",
             "agent",
             "subagent",
-            "human"
+            "human",
+            "ui",
+            "ui.state"
           ]
         },
         "on_error": {

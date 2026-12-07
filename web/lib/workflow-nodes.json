@@ -415,7 +415,8 @@
       "schema",
       "to",
       "timeout",
-      "reply_uri"
+      "reply_uri",
+      "ui"
     ],
     "implemented": true,
     "kind": "human",
@@ -1025,6 +1026,37 @@
     "required": [
       "value"
     ],
+    "start": false
+  },
+  "ui": {
+    "category": "orchestration",
+    "fields": [
+      "surface",
+      "catalog",
+      "components",
+      "data",
+      "text",
+      "await",
+      "to",
+      "timeout"
+    ],
+    "implemented": true,
+    "kind": "ui",
+    "required": [
+      "surface",
+      "components"
+    ],
+    "start": false
+  },
+  "ui.state": {
+    "category": "data",
+    "fields": [
+      "set",
+      "patch"
+    ],
+    "implemented": true,
+    "kind": "ui.state",
+    "required": [],
     "start": false
   },
   "validate": {

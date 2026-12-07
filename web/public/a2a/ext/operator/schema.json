@@ -2270,6 +2270,10 @@
             "handle": {
               "type": "string"
             },
+            "input_request": {
+              "description": "When the reply asks for an answer in a shape (A2A Structured Input): {task, id, schema, text}. Answer it with subagent.send {handle, reply: {task, id, data}}, `data` matching `schema`.",
+              "type": "object"
+            },
             "mode": {
               "type": "string"
             },

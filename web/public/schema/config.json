@@ -2320,7 +2320,8 @@
           "schema",
           "to",
           "timeout",
-          "reply_uri"
+          "reply_uri",
+          "ui"
         ],
         "implemented": true,
         "required": [
@@ -2849,6 +2850,33 @@
         ],
         "start": false
       },
+      "ui": {
+        "fields": [
+          "surface",
+          "catalog",
+          "components",
+          "data",
+          "text",
+          "await",
+          "to",
+          "timeout"
+        ],
+        "implemented": true,
+        "required": [
+          "surface",
+          "components"
+        ],
+        "start": false
+      },
+      "ui.state": {
+        "fields": [
+          "set",
+          "patch"
+        ],
+        "implemented": true,
+        "required": [],
+        "start": false
+      },
       "validate": {
         "fields": [
           "value",
@@ -3055,7 +3083,9 @@
             "decide",
             "agent",
             "subagent",
-            "human"
+            "human",
+            "ui",
+            "ui.state"
           ]
         },
         "on_error": {
@@ -3487,6 +3517,20 @@
         "url": {
           "description": "the public origin callers reach this listener at (scheme://host[:port], no path, query or fragment; https unless the host is loopback) — the Agent Card's interface URL and the OAuth issuer. Required when a2a.listen binds a wildcard host (0.0.0.0, ::). Restart-only",
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "a2ui": {
+      "additionalProperties": false,
+      "description": "A2UI (RFC 0059 §5): the catalogs agentd paints surfaces with beside the basic catalog, which it always holds. Never fetched over the network. Operator-only, reloadable",
+      "properties": {
+        "catalogs": {
+          "description": "A2UI 1.0 catalog definition files (catalogId, protocolVersion \"1.0\", components): absolute, or relative to the first configuration file's directory; a catalogId already held refuses the load",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"

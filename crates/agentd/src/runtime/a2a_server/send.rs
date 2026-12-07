@@ -233,6 +233,18 @@ impl Runtime {
         if let Err(why) = crate::a2ui::data_model(message) {
             return err_obj(errors::INVALID_PARAMS, &format!("metadata.{why}"));
         }
+        // Each call for an agent function is a durable write and a run: a
+        // message carries a few at most (RFC 0059 §5.3).
+        let calls = crate::a2ui::function_call_count(message);
+        if calls > crate::a2ui::MAX_FUNCTION_CALLS {
+            return err_obj(
+                errors::INVALID_PARAMS,
+                &format!(
+                    "the message calls {calls} agent functions; agentd answers at most {} per message",
+                    crate::a2ui::MAX_FUNCTION_CALLS
+                ),
+            );
+        }
         if let Some(tid) = named {
             match self.tasks.get(tid) {
                 Some(t) if t.is_visible_to(principal) => {
@@ -387,7 +399,7 @@ impl Runtime {
     /// token keeps, as the listener checked them (RFC 0044 §5.9). `None`
     /// for every other caller, and for a token that reaches it.
     #[cfg(feature = "oauth")]
-    fn token_scope_refusal(&self, principal: &Principal, skill: &str) -> Option<Value> {
+    pub(crate) fn token_scope_refusal(&self, principal: &Principal, skill: &str) -> Option<Value> {
         let sid = principal
             .session
             .as_deref()
@@ -477,11 +489,20 @@ impl Runtime {
             },
             _ => None,
         };
+        // A renderer's calls for agent functions, when that is all the
+        // message is: each is judged on its own below.
+        let function_calls = if text.trim().is_empty() && !declared && routed.is_none() {
+            Self::a2ui_function_calls(message)
+        } else {
+            None
+        };
         // A new plain message is judged against an inbound token's scopes
         // here, once its route is known: a routed one needs the workflow's
-        // skill, a turn `conversation` (RFC 0044 §5.9, RFC 0058 §6).
+        // skill, a turn `conversation` (RFC 0044 §5.9, RFC 0058 §6). A call
+        // for an agent function needs its workflow's skill, asked call by
+        // call whether or not the message names a task.
         #[cfg(feature = "oauth")]
-        if command.is_none() && named.is_none() {
+        if command.is_none() && named.is_none() && function_calls.is_none() {
             let skill = routed.as_ref().map_or_else(
                 || "conversation".to_string(),
                 |r| format!("workflow:{}", r.workflow),
@@ -493,11 +514,7 @@ impl Runtime {
         // A renderer's calls for agent functions are answered on a task of
         // their own (RFC 0059 §5.3): a declared function by a run of its
         // workflow, any other at once with `UNKNOWN_FUNCTION`.
-        if text.trim().is_empty()
-            && !declared
-            && routed.is_none()
-            && let Some(calls) = Self::a2ui_function_calls(message)
-        {
+        if let Some(calls) = function_calls {
             let ctx = match named.and_then(|t| self.tasks.get(t)) {
                 Some(t) => t.conversation.clone(),
                 None => match self.resolve_context(principal, &context_wire(message)) {

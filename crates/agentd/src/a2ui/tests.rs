@@ -838,16 +838,31 @@ fn an_agent_function_is_one_a_held_catalog_declares() {
     let mine = call(
         json!({"@call": "checkInventory", "catalogId": "https://store.example/catalog.json", "args": {"sku": "A"}}),
     );
-    assert!(find_function(&fs, &mine).is_some());
-    assert!(find_function(&fs, &call(json!({"@call": "checkInventory", "args": {}}))).is_some());
+    let store = Some("https://store.example/catalog.json");
+    assert!(find_function(&fs, &mine, None).is_some());
+    // A call naming no catalog asks in its surface's.
+    let bare = call(json!({"@call": "checkInventory", "args": {}}));
+    assert!(find_function(&fs, &bare, store).is_some());
+    assert!(find_function(&fs, &bare, Some(BASIC_CATALOG_ID)).is_none());
+    assert!(find_function(&fs, &bare, None).is_none());
+    // One naming a catalog asks there, whatever its surface's.
     assert!(
         find_function(
             &fs,
-            &call(json!({"@call": "checkInventory", "catalogId": BASIC_CATALOG_ID}))
+            &call(json!({"@call": "checkInventory", "catalogId": BASIC_CATALOG_ID})),
+            store
         )
         .is_none()
     );
-    assert!(find_function(&fs, &call(json!({"@call": "other"}))).is_none());
+    assert!(find_function(&fs, &call(json!({"@call": "other"})), store).is_none());
+    // Calls are counted as sent, every A2UI part's.
+    let calls = |n: usize| {
+        json!({"parts": [{"data": vec![json!({"version": "1.0", "callAgentFunction": {}}); n],
+                          "mediaType": MIME_TYPE},
+                         {"data": {"version": "1.0", "callAgentFunction": {}}, "mediaType": MIME_TYPE},
+                         {"data": [{"callAgentFunction": {}}]}]})
+    };
+    assert_eq!(function_call_count(&calls(3)), 4);
     assert!(check_args(&fs[0], &json!({"sku": "A", "quantity": 2})).is_ok());
     assert!(check_args(&fs[0], &json!({"quantity": 2})).is_err());
     assert!(check_args(&fs[0], &json!({"sku": "A", "extra": 1})).is_err());

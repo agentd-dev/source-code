@@ -1043,3 +1043,248 @@ fn a_catalog_that_stops_loading_refuses_the_reload() {
     let _ = std::fs::remove_file(&cfg);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// [`function_answer`] for a message sent in conversation `ctx`.
+fn function_answer_in(addr: &str, bearer: &str, part: Value, ctx: &str) -> Value {
+    let sent = SendMessage::parts(json!([part]))
+        .bearer(bearer)
+        .context(ctx)
+        .return_immediately()
+        .result(addr);
+    let id = task_in(&sent)["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a task: {sent}"))
+        .to_string();
+    let t = wait_task(addr, bearer, &id, "the function", |t| {
+        state(t) == "TASK_STATE_COMPLETED"
+    });
+    a2ui_parts(&t)
+        .iter()
+        .flat_map(|p| p["data"].as_array().cloned().unwrap_or_default())
+        .find_map(|m| m.get("agentFunctionResponse").cloned())
+        .unwrap_or_else(|| panic!("no agentFunctionResponse: {t}"))
+}
+
+#[test]
+fn agent_function_calls_are_bounded_answered_at_once_and_found_in_their_surfaces_catalog() {
+    let dir = common::unique_path("a2ui-fn-bounds", "d");
+    std::fs::create_dir_all(&dir).unwrap();
+    let catalog = store_catalog(&dir);
+    let store = "https://store.example/catalog.json";
+    let extra = format!(
+        "a2ui:\n  catalogs: [{catalog}]\n  functions:\n\
+\x20   - {{name: checkInventory, workflow: inventory}}\n\
+\x20   - {{name: slowCheck, workflow: slow}}\n\
+workflows:\n\
+\x20 - name: inventory\n\
+\x20   inputs: {{schema: {{type: object, properties: {{sku: {{type: string, maxLength: 2}}}}}}}}\n\
+\x20   steps:\n\
+\x20     start: {{kind: manual}}\n\
+\x20     done: {{kind: finish, depends_on: [start], output: {{inStock: true}}}}\n\
+\x20 - name: slow\n\
+\x20   concurrency: {{max_runs: 1, on_overflow: drop}}\n\
+\x20   steps:\n\
+\x20     start: {{kind: manual}}\n\
+\x20     nap: {{kind: sleep, duration: 60s, depends_on: [start]}}\n\
+\x20     done: {{kind: finish, depends_on: [nap], output: late}}\n"
+    );
+    let paint = json!({"name": "ui.render", "arguments": {"messages": [
+        {"version": "1.0", "createSurface": {"surfaceId": "cart", "catalogId": store,
+            "components": [{"id": "root", "component": "Box"}]}}]}});
+    let (_d, addr) = spawn(
+        &json!({"turns": [{"tool_calls": [paint]}, {"content": "painted"}]}),
+        &extra,
+    );
+
+    // More calls on one message than agentd answers: refused whole, and
+    // nothing is started.
+    let five: Vec<Value> = (0..5)
+        .map(|n| {
+            call_part(&format!("c-{n}"), "checkInventory", json!({"sku": "A1"}))["data"][0].clone()
+        })
+        .collect();
+    let refused = SendMessage::parts(json!([{"data": five, "metadata": {"mimeType": MIME}}]))
+        .bearer(ALICE)
+        .post(&addr);
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("at most 4")),
+        "{refused}"
+    );
+
+    // A run refused at its start answers at once — arguments its function
+    // takes but its workflow's inputs do not, and a run its workflow drops.
+    let started = Instant::now();
+    let invalid = function_answer(
+        &addr,
+        ALICE,
+        call_part("c-i", "checkInventory", json!({"sku": "TOO-LONG"})),
+    );
+    assert_eq!(
+        invalid["error"]["code"], "INVALID_FUNCTION_CALL",
+        "{invalid}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    SendMessage::parts(json!([call_part("c-s1", "slowCheck", json!({"sku": "B"}))]))
+        .bearer(ALICE)
+        .return_immediately()
+        .result(&addr);
+    let started = Instant::now();
+    let dropped = function_answer(
+        &addr,
+        ALICE,
+        call_part("c-s2", "slowCheck", json!({"sku": "B"})),
+    );
+    assert_eq!(dropped["error"]["code"], "UNAVAILABLE", "{dropped}");
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+
+    // A call that names no catalog asks in its surface's: the one agentd
+    // painted in the conversation; on a surface it does not know, nothing.
+    let painted = task_in(
+        &SendMessage::text("show the cart")
+            .bearer(ALICE)
+            .context("cart")
+            .metadata(
+                json!({"a2uiRendererCapabilities": {"1.0": {"supportedCatalogIds": [store]}}}),
+            )
+            .result(&addr),
+    );
+    assert_eq!(a2ui_parts(&painted).len(), 1, "{painted}");
+    let mut bare = call_part("c-n", "checkInventory", json!({"sku": "A1"}));
+    bare["data"][0]["callAgentFunction"]["callFunction"]
+        .as_object_mut()
+        .unwrap()
+        .remove("catalogId");
+    let found = function_answer_in(&addr, ALICE, bare.clone(), "cart");
+    assert_eq!(found["value"], json!({"inStock": true}), "{found}");
+    let lost = function_answer_in(&addr, ALICE, bare, "elsewhere");
+    assert_eq!(lost["error"]["code"], "UNKNOWN_FUNCTION", "{lost}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An authorization server on loopback: its metadata and its key set.
+#[cfg(feature = "oauth")]
+fn serve_issuer(jwks: Value) -> String {
+    use std::net::TcpListener;
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let issuer = format!("http://{}", l.local_addr().unwrap());
+    let meta = json!({"issuer": issuer, "jwks_uri": format!("{issuer}/jwks")}).to_string();
+    let keys = jwks.to_string();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { continue };
+            let mut buf = [0u8; 4096];
+            let n = s.read(&mut buf).unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]);
+            let (status, body) = if head.starts_with("GET /jwks") {
+                ("200 OK", keys.as_str())
+            } else if head.starts_with("GET /.well-known/oauth-authorization-server") {
+                ("200 OK", meta.as_str())
+            } else {
+                ("404 Not Found", "{}")
+            };
+            let _ = write!(
+                s,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    issuer
+}
+
+#[cfg(feature = "oauth")]
+#[test]
+fn an_agent_function_call_needs_the_tokens_scope_for_its_workflow() {
+    use agentd::auth::client_assertion::ClientKey;
+    let key = ClientKey::from_pkcs8(&ClientKey::generate_pkcs8().unwrap())
+        .unwrap()
+        .with_kid("k-1");
+    let issuer = serve_issuer(json!({"keys": [key.public_jwk()]}));
+    let dir = common::unique_path("a2ui-fn-scope", "d");
+    std::fs::create_dir_all(&dir).unwrap();
+    let catalog = store_catalog(&dir);
+    let pb = common::unique_path("a2ui-playbook", "json");
+    std::fs::write(&pb, json!({"turns": [{"content": "x"}]}).to_string()).unwrap();
+    let cfg = common::unique_path("a2ui-scope", "yaml");
+    let (_d, addr) = common::spawn_bound(|port| {
+        std::fs::write(
+            &cfg,
+            format!(
+                "\
+agent:\n  name: a2ui-scope\n  instruction: You are a helpful test agent.\n  preflight: never\n\
+intelligence:\n  endpoints: \"mock:file:{pb}\"\n  model: mock\n\
+store:\n  kind: memory\n\
+a2a:\n  listen: http://127.0.0.1:{port}\n  resource: http://127.0.0.1:{port}\n\
+\x20 inbound_tokens:\n\
+\x20   - issuer: \"{issuer}\"\n\
+\x20     clients: [app]\n\
+\x20     scopes_to_skills: {{chat: [conversation], stock: [\"workflow:inventory\"]}}\n\
+\x20 principals:\n\
+\x20   - match: {{token_iss: \"{issuer}\"}}\n\
+\x20     role: user\n\
+\x20     grants: [\"workflow.run:inventory\"]\n\
+a2ui:\n  catalogs: [{catalog}]\n  functions:\n\
+\x20   - {{name: checkInventory, workflow: inventory}}\n\
+workflows:\n\
+\x20 - name: inventory\n\
+\x20   steps:\n\
+\x20     start: {{kind: manual}}\n\
+\x20     done: {{kind: finish, depends_on: [start], output: {{inStock: true}}}}\n\
+lifecycle:\n  run_until: drained\n\
+observability:\n  log_level: info\n"
+            ),
+        )
+        .unwrap();
+        let stderr_path = common::unique_path("a2ui-scope-daemon", "log");
+        let errf = std::fs::File::create(&stderr_path).unwrap();
+        let child = Command::new(env!("CARGO_BIN_EXE_agentd"))
+            .args(["--config", &cfg])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::from(errf))
+            .spawn()
+            .expect("spawn agentd");
+        let log = stderr_path.clone();
+        (Daemon { child, stderr_path }, log)
+    });
+    let resource = format!("http://{addr}");
+    let token = |scope: &str| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        key.sign_jwt(
+            json!({"typ": "at+jwt"}),
+            &json!({"iss": issuer, "sub": "person-1", "client_id": "app",
+                    "aud": resource, "iat": now, "exp": now + 300,
+                    "scope": scope}),
+        )
+        .unwrap()
+    };
+    let call = || call_part("c-1", "checkInventory", json!({"sku": "A-1"}));
+
+    // A token that reaches conversations and not the function's workflow:
+    // the call is refused, as a message routed to the workflow would be.
+    let chat = token("chat");
+    let denied = function_answer(&addr, &chat, call());
+    assert_eq!(denied["error"]["code"], "PERMISSION_DENIED", "{denied}");
+
+    // A token that reaches the workflow and not conversations: answered.
+    let stock = token("stock");
+    let ok = function_answer(&addr, &stock, call());
+    assert_eq!(ok["value"], json!({"inStock": true}), "{ok}");
+    let _ = std::fs::remove_file(&cfg);
+    let _ = std::fs::remove_file(&pb);
+    let _ = std::fs::remove_dir_all(&dir);
+}

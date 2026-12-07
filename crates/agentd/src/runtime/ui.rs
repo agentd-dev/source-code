@@ -701,7 +701,10 @@ impl Runtime {
         let now = crate::state::now_ms();
         let parent = self.a2a_upstream(message);
         let mut made: Vec<FunctionCall> = Vec::new();
-        for call in calls {
+        // A message over the cap was refused on arrival
+        // (`a2ui::MAX_FUNCTION_CALLS`), which bounds a task's calls: each
+        // task answers one message's.
+        for call in calls.into_iter().take(a2ui::MAX_FUNCTION_CALLS) {
             let name = call["callFunction"]["@call"]
                 .as_str()
                 .unwrap_or_default()
@@ -712,8 +715,19 @@ impl Runtime {
                 deadline_ms: now,
                 answer: Some(answer),
             };
-            let Some(f) = a2ui::find_function(&self.settings.a2ui.agent_functions, &call).cloned()
-            else {
+            // A call naming no catalog asks in its surface's.
+            let surface_catalog = call["surfaceId"].as_str().and_then(|sid| {
+                self.a2ui_surfaces
+                    .get(ctx)
+                    .and_then(|h| h.get(sid))
+                    .map(|s| s.catalog.clone())
+            });
+            let Some(f) = a2ui::find_function(
+                &self.settings.a2ui.agent_functions,
+                &call,
+                surface_catalog.as_deref(),
+            )
+            .cloned() else {
                 made.push(answered(a2ui::unknown_function(&call)));
                 continue;
             };
@@ -732,7 +746,9 @@ impl Runtime {
                 continue;
             }
             // Who may run the workflow may call the function: the one
-            // predicate `workflow.run` asks.
+            // predicate `workflow.run` asks — and an inbound token's caller
+            // only where the token's scopes reach the workflow, as a message
+            // routed to it is asked (RFC 0044 §5.9).
             let refused = match self.workflows.get(&f.workflow) {
                 None => Some((
                     "UNAVAILABLE",
@@ -741,6 +757,10 @@ impl Runtime {
                 Some(wf) if !Runtime::may_run(principal, wf) => Some((
                     "PERMISSION_DENIED",
                     format!("{} may not call {name:?}", principal.id),
+                )),
+                Some(_) if self.token_scopes_refuse(principal, &f.workflow) => Some((
+                    "PERMISSION_DENIED",
+                    format!("the token's scopes do not reach {name:?}"),
                 )),
                 Some(wf) => self
                     .pressure
@@ -822,6 +842,40 @@ impl Runtime {
         output: Option<&Value>,
         error: Option<&str>,
     ) -> bool {
+        self.a2ui_function_answer(tid, run, |name| match status {
+            "completed" => Ok(output.cloned().unwrap_or(Value::Null)),
+            "cancelled" => Err(("CANCELLED", format!("{name:?} was cancelled"))),
+            _ => Err((
+                "FUNCTION_FAILED",
+                format!("{name:?} failed: {}", error.unwrap_or(status)),
+            )),
+        })
+    }
+
+    /// A run that would have answered an agent-function call, refused at
+    /// its start — the start event `payload` its call wrote — answered at
+    /// once: `code` and `why` its error. Nothing for a run no call waits on.
+    pub(crate) fn a2ui_function_run_refused(&mut self, payload: &Value, code: &str, why: &str) {
+        if payload["payload"]["a2ui_function"].is_null() {
+            return;
+        }
+        let (Some(tid), Some(run)) = (payload["task"].as_str(), payload["run_id"].as_str()) else {
+            return;
+        };
+        self.a2ui_function_answer(tid, run, |name| {
+            Err((code, format!("{name:?} could not be answered: {why}")))
+        });
+    }
+
+    /// Answer the call of task `tid` that run `run` answers with what
+    /// `answer` makes of the function's name, unless it is answered
+    /// already; `false` when the task answers no such call.
+    fn a2ui_function_answer<'a>(
+        &mut self,
+        tid: &str,
+        run: &str,
+        answer: impl FnOnce(&str) -> Result<Value, (&'a str, String)>,
+    ) -> bool {
         let Some(t) = self.tasks.get_mut(tid) else {
             return false;
         };
@@ -837,15 +891,7 @@ impl Runtime {
                 .as_str()
                 .unwrap_or_default()
                 .to_string();
-            let answer = match status {
-                "completed" => Ok(output.cloned().unwrap_or(Value::Null)),
-                "cancelled" => Err(("CANCELLED", format!("{name:?} was cancelled"))),
-                _ => Err((
-                    "FUNCTION_FAILED",
-                    format!("{name:?} failed: {}", error.unwrap_or(status)),
-                )),
-            };
-            c.answer = Some(a2ui::function_response(&c.call, answer));
+            c.answer = Some(a2ui::function_response(&c.call, answer(&name)));
         }
         self.a2ui_functions_settle(tid);
         true
@@ -889,6 +935,22 @@ impl Runtime {
         self.a2ui_call_tasks.remove(tid);
         self.task_persist(tid);
         self.task_sync(tid);
+    }
+
+    /// Whether an inbound token's scopes keep `principal` from running
+    /// workflow `workflow` (its skill `workflow:<name>`); never for any
+    /// other caller, or in a build without inbound tokens.
+    fn token_scopes_refuse(&self, principal: &crate::a2a::Principal, workflow: &str) -> bool {
+        #[cfg(feature = "oauth")]
+        {
+            self.token_scope_refusal(principal, &format!("workflow:{workflow}"))
+                .is_some()
+        }
+        #[cfg(not(feature = "oauth"))]
+        {
+            let _ = (principal, workflow);
+            false
+        }
     }
 
     /// The tick's share of the agent functions: a call whose time is up is

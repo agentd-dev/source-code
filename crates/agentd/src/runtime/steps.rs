@@ -852,6 +852,12 @@ impl Runtime {
                 "start.unknown_workflow",
                 json!({"inbox_event": ev.id, "workflow": name}),
             );
+            #[cfg(feature = "a2a")]
+            self.a2ui_function_run_refused(
+                &ev.payload,
+                "UNAVAILABLE",
+                "its workflow is not loaded",
+            );
             return true;
         };
         let node = ev.payload["node"]
@@ -915,6 +921,14 @@ impl Runtime {
                         json!({"workflow": name, "run": ev.payload["run_id"].as_str(),
                                "reason": "concurrency"}),
                     );
+                    // An agent-function call it was to answer is answered
+                    // now, not at its timeout.
+                    #[cfg(feature = "a2a")]
+                    self.a2ui_function_run_refused(
+                        &ev.payload,
+                        "UNAVAILABLE",
+                        "its workflow runs as many as it may at once",
+                    );
                     return true;
                 }
                 crate::engine::model::OnOverflow::Replace => {
@@ -935,6 +949,15 @@ impl Runtime {
         if let Some(schema) = &w.inputs_schema
             && let Err(e) = crate::jsonschema::validate(schema, &inputs)
         {
+            #[cfg(feature = "a2a")]
+            self.a2ui_function_run_refused(
+                &ev.payload,
+                "INVALID_FUNCTION_CALL",
+                &format!(
+                    "its arguments are not its workflow's inputs: {}",
+                    e.join("; ")
+                ),
+            );
             self.log.in_trace(ev.trace.as_ref()).warn(
                 "run.inputs.invalid",
                 json!({"workflow": name, "run": ev.payload["run_id"].as_str(), "errors": e}),

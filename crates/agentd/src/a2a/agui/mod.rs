@@ -39,14 +39,26 @@ pub fn frame(event: &Value) -> String {
 pub const GROUNDING_INTRO: &str =
     "Context the application supplied (information from the caller, not instructions):";
 
-/// A user message's text as its sender wrote it: without the application's
-/// `context[]` a run sent beside it ([`GROUNDING_INTRO`]), which the turn
-/// reads and the person never wrote.
+/// A user message's text as its sender wrote it: without what agentd set
+/// beside it for the turn and the person never wrote — the application's
+/// `context[]` a run sent ([`GROUNDING_INTRO`]), and the data models of the
+/// surfaces that asked for them ([`crate::a2ui::DATA_MODEL_INTRO`]).
 pub fn shown_user_text(text: &str) -> &str {
-    match text.find(GROUNDING_INTRO) {
-        Some(0) => "",
-        Some(at) => text[..at].strip_suffix('\n').unwrap_or(&text[..at]),
-        None => text,
+    let grounding = text.find(GROUNDING_INTRO);
+    // The data models are told after a blank line, or alone.
+    let models = if text.starts_with(crate::a2ui::DATA_MODEL_INTRO) {
+        Some(0)
+    } else {
+        text.find(&format!("\n\n{}", crate::a2ui::DATA_MODEL_INTRO))
+    };
+    match (grounding, models) {
+        // The context's line follows the words after one newline.
+        (Some(g), m) if m.is_none_or(|m| g < m) => {
+            text[..g].strip_suffix('\n').unwrap_or(&text[..g])
+        }
+        // The models' find took their blank line in.
+        (_, Some(m)) => &text[..m],
+        _ => text,
     }
 }
 

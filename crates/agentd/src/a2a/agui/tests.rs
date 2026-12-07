@@ -577,6 +577,17 @@ fn a_user_messages_text_is_shown_without_the_applications_context() {
     assert_eq!(shown_user_text(&grounded), "look at this");
     assert_eq!(shown_user_text("plain"), "plain");
     assert_eq!(shown_user_text(&format!("{GROUNDING_INTRO}\n- a: b")), "");
+    // Nor the data models of the surfaces that asked for them, told after
+    // the words — and the context — or alone.
+    let mut models = serde_json::Map::new();
+    models.insert("order".into(), serde_json::json!({"qty": 3}));
+    let dm = crate::a2ui::data_model_words(&models);
+    assert_eq!(shown_user_text(&format!("send it\n\n{dm}")), "send it");
+    assert_eq!(
+        shown_user_text(&format!("{grounded}\n\n{dm}")),
+        "look at this"
+    );
+    assert_eq!(shown_user_text(&dm), "");
     assert_eq!(arguments_text(&json!({"a": 1})), r#"{"a":1}"#);
     assert_eq!(arguments_text(&json!("raw")), "raw");
     assert_eq!(arguments_text(&Value::Null), "");

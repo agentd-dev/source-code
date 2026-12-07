@@ -57,7 +57,7 @@ docker run --rm -p 8080:8080 ghcr.io/agentd-dev/agentd-ui:latest
 ## Serve it
 
 `interface/deploy/nginx.conf` is the reference server configuration, and the
-image uses it. Four things in it matter wherever you serve the bundle.
+image uses it. Five things in it matter wherever you serve the bundle.
 
 **The Content-Security-Policy.** `connect-src` is deliberately wide, because
 the page connects to a daemon at an address only the user knows. Everything
@@ -65,6 +65,27 @@ else is closed to compensate: `default-src 'none'`, `script-src 'self'` with
 no `unsafe-inline`, `base-uri 'none'`, `form-action 'none'` and
 `frame-ancestors 'none'`. No third-party script can run, which is what makes
 the wide `connect-src` acceptable.
+
+**Media from other origins.** A2UI surfaces may show images, video and
+audio (`Image`, `Video`, `AudioPlayer`). The policy loads them from this host
+only (`img-src 'self' data:`, `media-src 'self'`). To let them come from
+your CDN or media host, run the image with `AGENTD_UI_MEDIA_ORIGINS`, the
+https origins separated by commas or spaces:
+
+```sh
+docker run --rm -p 8080:8080 \
+  -e AGENTD_UI_MEDIA_ORIGINS=https://cdn.example.com,https://media.example.org \
+  ghcr.io/agentd-dev/agentd-ui:latest
+```
+
+A step of the image's entrypoint (`interface/deploy/agentd-media-origins.sh`)
+checks each entry and writes them into `img-src` and `media-src`. Each must
+be one `https://host` or `https://host:port` origin, in ASCII (an
+international name in its `xn--` form). Anything else — `*`, a wildcard
+host, a path, `http:`, `data:`, `blob:`, `javascript:` — stops the container
+with an error naming the entry. Serving `nginx.conf` elsewhere, set
+`$agentd_media_src` in it to the same list (with a leading space). The local
+server takes the same list ([`agentd-ui --media-origins`](interface.md#agentd-ui)).
 
 **Header inheritance.** nginx inherits `add_header` only into blocks that
 declare none of their own. Setting cache headers with `add_header` in a

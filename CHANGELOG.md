@@ -167,6 +167,27 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   text rendering of the basic catalog with keyboard input. Every message
   they send advertises the basic catalog, and a button press sends its A2UI
   action back on the gate's task.
+- **The TUI evaluates A2UI functions and `@checks`, and shows every
+  surface (RFC 0059 §5.4).** Every function of the basic catalog
+  (`required`, `regex`, `length`, `numeric`, `email`, `formatString`,
+  `formatNumber`, `formatCurrency`, `formatDate`, `pluralize`, `openUrl`,
+  `and`, `or`, `not`, and `@index` in list templates) is evaluated as the
+  official renderer does, in `en-US`. A failed check's message is a `✗`
+  line under its component; a button whose checks fail is drawn dim and
+  pressing it says why instead of sending. An unknown function is a marker
+  (`⟨name: unknown function⟩`) and a check holding one fails; a `regex`
+  pattern that could backtrack catastrophically is not run; `openUrl`
+  prints an http(s) URL and opens nothing. All of a conversation's surfaces
+  are stacked, oldest first; `PgUp`/`PgDn` move between them, and `/help`
+  lists the forms' keys. A workflow `ui` step or `human.ui` with functions
+  and checks works end to end in both clients
+  (`interface/test/a2ui-workflow.e2e.mjs`, run by `npm run test:live`).
+- **The web UI can show A2UI media from other origins**, when whoever
+  serves it names them: `agentd-ui --media-origins` or
+  `AGENTD_UI_MEDIA_ORIGINS` (also read by the `agentd-ui` image), https
+  origins only, added to the page's `img-src` and `media-src`. A wildcard,
+  path, `http:`, `data:`, `blob:` or `javascript:` entry is refused at
+  start. Unset, media loads from the page's own origin only, as before.
 - Docs: the workflow language's form example was a literal template
   placeholder; it is the order form again.
 

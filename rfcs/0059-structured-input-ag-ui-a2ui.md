@@ -549,9 +549,71 @@ As built (P4):
 - A gate's surface stands in for its Structured Input choices; the TUI's
   `Ctrl-F` switches between them. Gates without a surface keep their
   choices.
-- Not built: catalog functions and `@checks` in the TUI, more than one
-  surface at a time in the TUI, and media from other origins in the web UI
-  (blocked by the page's CSP).
+- Not built in P4: catalog functions and `@checks` in the TUI, more than
+  one surface at a time in the TUI, and media from other origins in the web
+  UI (blocked by the page's CSP). P5 built them:
+
+As built (P5):
+
+- **Functions in the TUI.** `interface/src/client/a2ui-functions.ts`
+  evaluates every function of the basic catalog, and the `@index` system
+  function inside a list template, following `@a2ui/web_core`'s
+  implementation (its messages, its defaults, its `${…}` expression grammar
+  for `formatString`) in the `en-US` locale the web UI's renderer uses by
+  default. A test runs the same surfaces through `@a2ui/web_core` and
+  requires the same text and the same check results. Deliberate
+  differences: `numeric` on a value that is not a number says so ("Value must
+  be a valid number."), and `required` of a missing value says it is
+  required, where the official renderer's argument check reports
+  "Validation failed".
+- **Unknown functions** (and a call naming another catalog, a call nested
+  deeper than 32, an unparsable `formatString`) give no value: the TUI shows
+  a marker, `⟨name: reason⟩`, and never throws. A check whose condition gives
+  no value fails (with its own `message`, or "not checked: …"), so an action
+  is never sent past a check nobody evaluated.
+- **`regex`** runs in the A2UI dialect (ECMAScript, `u`, no flags) and
+  refuses what the dialect leaves out (backreferences, lookbehind, named
+  groups, `\p{…}`), patterns over 256 code points, and — stricter than the
+  dialect, since the TUI has no worker to time a match out in — a repeated
+  group that holds a repeat or an alternative (`(a+)+`, `(a|a)*`). Values over
+  4096 code points fail the check, as in the official renderer.
+- **`@checks`** follow the official renderer: a validation result's `valid`,
+  or the condition's truth; the rule's `message` before the result's; only
+  the `error` severity counts. Every failed message is a line under its
+  component. A Button whose own checks fail is disabled: drawn dim, and a
+  press reports the messages and sends nothing (the official renderer's
+  `disabled`); an input's failed checks do not disable a button by
+  themselves, as there.
+- **`openUrl`** on a button gives back the URL when it is absolute `http:` or
+  `https:` (normalized by the URL parser); the TUI prints it and runs
+  nothing. Any other renderer-side call on a button is evaluated and reported,
+  and sends nothing.
+- **More than one surface.** The TUI stacks every live surface of the
+  conversation, oldest first. The one holding the keys (else the newest) is
+  `◆`, the others `◇`; it is served rows first out of half the terminal, the
+  rest go to the others from the newest down, each windowed or down to its
+  title. `↑`/`↓` move across the inputs of every surface, `PgUp`/`PgDn` jump
+  to the previous or next surface with an input (while a form has the keys;
+  from the composer they still scroll the transcript), and `/help` lists the
+  keys. A gate's surface is the one `Ctrl-F` swaps for its choices.
+- **Media origins.** `agentd-ui --media-origins` / `AGENTD_UI_MEDIA_ORIGINS`
+  (passed through by `agentd ui`) and the same variable for the image name
+  https origins for `img-src` and `media-src`; each entry is validated as one
+  `https://host[:port]` origin (no path, wildcard, user info or other
+  scheme), and a bad entry stops the server. The image's entrypoint step
+  (`deploy/agentd-media-origins.sh`) writes them as an nginx variable that
+  `nginx.conf` puts in the policy; unset, the policy is the page's own origin
+  only (`media-src 'self'` is now explicit, as `default-src 'none'` had
+  blocked same-origin media as well).
+- **Workflows.** A `ui` step's and `human.ui`'s surfaces with functions and
+  checks were run end to end against a real daemon
+  (`interface/test/a2ui-workflow.e2e.mjs`): both clients' renderers read the
+  same text and block the same button, and the TUI's action answers the
+  step. In a configuration file `${…}` is an environment reference, so a
+  `formatString` there writes `$${…}`.
+- Not built: Slider, DateTimeInput, Image, Video, AudioPlayer, Icon, Tabs,
+  Modal and Divider in the TUI (still `[Name]` lines), and locales other than
+  `en-US` in either client.
 
 ### 5.5 As built (P3)
 

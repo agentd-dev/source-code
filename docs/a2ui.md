@@ -192,6 +192,45 @@ workflows:
       dropped: {kind: finish, depends_on: [route], output: Cancelled.}
 ```
 
+Components may use the catalog's functions and `@checks`: a `formatString`
+greeting, a field checked with `email`, a button held back until the form
+passes. In a configuration file `${…}` is an
+[environment reference](configuration.md#environment-substitution), so write formatString's `${` as
+`$${`:
+
+```yaml
+# fragment: under workflows[].steps
+signup:
+  kind: ui
+  depends_on: [start]
+  surface: signup-form
+  text: Sign up
+  await: action
+  components:
+    - {id: root, component: Column, children: [hi, mail, send]}
+    - id: hi
+      component: Text
+      text: {"@call": formatString, args: {value: "Hello $${/name}, $${formatCurrency(value:$${/due}, currency:'EUR')} due"}}
+    - id: mail
+      component: TextField
+      label: Email
+      value: {"@path": /email}
+      "@checks": [{condition: {"@call": email, args: {value: {"@path": /email}}}}]
+    - id: send
+      component: Button
+      child: send_t
+      action: {event: {name: signup, context: {email: {"@path": /email}}}}
+      "@checks": [{condition: {"@call": email, args: {value: {"@path": /email}}}, message: "Fix the email first."}]
+    - {id: send_t, component: Text, text: Sign up}
+  data: {name: Ada, due: 12.5, email: ""}
+```
+
+agentd checks the calls against the catalog when the workflow loads; the
+renderer evaluates them. Both of agentd's own clients do (below): the form
+shows the message under the field, and the button sends nothing until the
+email passes, in the web UI and in the TUI alike. The same holds for a
+`human` step's `ui:`.
+
 The step paints only for a caller whose renderer takes the surface's catalog.
 A caller without one still gets the question (`text`) and the action's shape
 as a [Structured Input](a2a-extensions.md#structured-input) request, and can
@@ -319,10 +358,22 @@ renderers: every message they send advertises the basic catalog in
 renderer (`@a2ui/react` and `@a2ui/web_core`, a2ui-project, Apache-2.0); the
 TUI draws the basic catalog as text (Text, Card, Row, Column, List, Button,
 TextField, CheckBox, ChoicePicker; anything else as a `[Name]` line). Both
-send a button's action back on the task that painted the surface, or in the
+show every surface the conversation holds (the TUI stacks them, and
+`PgUp`/`PgDn` move between them), evaluate every function of the basic
+catalog, and evaluate `@checks`: a failed check's message shows under its
+component, and a button whose checks fail sends nothing. The TUI shows an
+unknown function as a marker and fails a check that holds one, and prints
+an `openUrl` URL (http or https only) instead of opening it. Both send a
+button's action back on the task that painted the surface, or in the
 conversation once that task has ended. A question asked with `ui:` shows its
 form; the TUI's `Ctrl-F` switches to its Structured Input choices, and a
 question without a form keeps them.
+
+The web UI's page loads images, video and audio from its own origin only.
+Whoever serves it may name the https origins A2UI media can come from:
+`agentd-ui --media-origins …` or `AGENTD_UI_MEDIA_ORIGINS`
+([`agentd-ui`](interface.md#agentd-ui)), and the same variable for the
+hosted image ([Hosting the UI](hosting-the-ui.md#serve-it)).
 
 ## Security
 

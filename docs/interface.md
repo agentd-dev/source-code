@@ -311,6 +311,16 @@ a2a:
 agentd-ui --endpoint http://127.0.0.1:8420 --open
 ```
 
+A2UI surfaces may show images, video and audio. The page loads them from
+its own origin only, unless you name the https origins they may come from:
+`--media-origins https://cdn.example.com,https://media.example.org` (or
+`AGENTD_UI_MEDIA_ORIGINS`, separated by commas or spaces), which `agentd ui`
+passes through from its environment. Each entry must be one `https://host`
+or `https://host:port` origin; a wildcard, a path, `http:`, `data:`,
+`blob:` or `javascript:` stops `agentd-ui` with an error rather than being
+dropped. The hosted image takes the same variable
+([Hosting the UI](hosting-the-ui.md#serve-it)).
+
 The page shows a code. An operator approves it with `/approve <code> <name>`
 from a TUI signed in as the operator, for example one started with
 `agentd-tui --endpoint http://127.0.0.1:8420 --bearer-file <path>` where the
@@ -507,21 +517,43 @@ clients render A2UI 1.0 with its basic catalog, and every message they send
 says so: it carries `metadata.a2uiRendererCapabilities` naming the basic
 catalog, so agentd paints surfaces for you whichever client you use. A
 surface arrives on a task's status message and is shown below the
-transcript: the web UI shows every surface the current conversation holds,
-the TUI the newest one.
+transcript. Both clients show every surface the current conversation holds,
+oldest first.
+
+Both evaluate the basic catalog's functions — the checks `required`, `regex`,
+`length`, `numeric` and `email`; `formatString`, `formatNumber`,
+`formatCurrency`, `formatDate` and `pluralize`; `and`, `or` and `not`; and
+`openUrl` — in the `en-US` locale, and a component's `@checks`: a failed
+check's message is shown under the field it checks, and a button whose own
+checks fail is disabled, so pressing it sends nothing.
 
 - **The web UI** draws surfaces with the official A2UI renderer
   (`@a2ui/react` over `@a2ui/web_core`, from the a2ui-project). Every basic
-  catalog component is drawn; text is shown as text, never as HTML, and the
-  page's Content-Security-Policy keeps media from other origins out.
+  catalog component is drawn; text is shown as text, never as HTML. Images,
+  video and audio load from the page's own origin only, unless whoever
+  serves the page names the https origins they may come from
+  (`--media-origins`, below).
 - **The TUI** draws the basic catalog as text: Text, Card, Row and Column,
   List, Button, TextField, CheckBox and ChoicePicker. Any other component is
   a placeholder line such as `[Image]`. Data bindings (`{"@path": …}`) are
-  read from the surface's data model, including inside list templates.
-  With an empty composer, `↑` moves into the form: `↑`/`↓` move between its
-  fields and buttons, typing edits a text field, `Space` ticks a check box or
-  picks the option `←`/`→` points at, `Enter` presses a button, and `Esc`
-  goes back to the composer.
+  read from the surface's data model, including inside list templates. A
+  failed check is a `✗` line under its component, and a disabled button is
+  drawn dim; pressing it says why instead of sending. A function the TUI
+  does not know shows as a marker such as `⟨shout: unknown function⟩`, and a
+  check that holds one fails. `openUrl` prints the URL, for an `http` or
+  `https` one only, and opens nothing. A `regex` pattern that could
+  backtrack catastrophically (a repeated group holding a repeat or an
+  alternative, such as `(a+)+`) is not run: its check fails as not
+  evaluated.
+- **More than one surface in the TUI.** The surfaces are stacked, newest at
+  the bottom. The one you are in (else the newest) is marked `◆` and gets
+  the rows it needs first; the others are marked `◇` and get what is left,
+  down to their title line. With an empty composer, `↑` moves into the
+  newest form: `↑`/`↓` move between the fields and buttons of every form,
+  `PgUp`/`PgDn` jump to the previous or next form, typing edits a text
+  field, `Space` ticks a check box or picks the option `←`/`→` points at,
+  `Enter` presses a button, and `Esc` goes back to the composer. `/help`
+  lists these keys.
 
 ```tui
 # agentd tui — a question asked as a form
@@ -543,6 +575,31 @@ agentd 1.31.0 triage-1
 │ ›                                                                                                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ● live http://127.0.0.1:8420 1 active [chat] tab:screens esc:cancel /:cmd ^c:quit
+```
+
+```tui
+# agentd tui — two forms, checked
+agentd 1.31.0 triage-1
+↑ 2 earlier messages · PgUp to scroll
+▌  Sign me up for the workshop
+● input required
+  ⏎ reply to continue
+⠼ waiting for your answer
+  ◇ receipt
+  Workshop on Friday, 16 January
+  €120.00 · one seat left
+  ◆ signup
+  › Email: ada@exa▌
+      ✗ Please enter a valid email address (e.g. user@example.com).
+    [ ] I agree to the terms
+      ✗ Please agree to the terms.
+    [ Sign up ]
+      ✗ Fill in the form first.
+  ↑/↓ move · type to edit · esc back to the composer
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ›                                                                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+● live http://127.0.0.1:8420 2 active [chat] tab:screens esc:cancel /:cmd ^c:quit
 ```
 
 Pressing a button sends its action back as an A2UI DataPart: the event's
@@ -959,6 +1016,7 @@ printed back.
 | `--port N` | | the loopback port to serve on; default 4173 |
 | `--listen-fd N` | | serve on an inherited listening socket (the launcher's); exclusive with `--port` |
 | `--open` | | open the page in a browser |
+| `--media-origins LIST` | `AGENTD_UI_MEDIA_ORIGINS` | the https origins A2UI images, video and audio may load from, separated by commas or spaces; default none (the page's own origin only) |
 
 The web UI's URL takes `?endpoint=…` (fills in the connect form) and
 `?extensions=off` (core A2A only). What the local server sends and refuses is
@@ -1013,7 +1071,8 @@ them a caller may run is the daemon's decision.
 | `Enter` | lists | open the selection |
 | `1`–`9` | chat, empty composer, a question with choices | pick a choice |
 | `↑` | chat, empty composer, a form shown | move into the form |
-| `↑`, `↓`, `Tab` | a form | move between its fields and buttons |
+| `↑`, `↓`, `Tab` | a form | move between the fields and buttons of every form shown |
+| `PgUp`, `PgDn` | a form | jump to the previous or next form |
 | `Enter`, `Space`, `←`, `→`, `Esc` | a form | press a button; tick a box or pick the option `←`/`→` points at; back to the composer |
 | `Ctrl-F` | chat, a question asked with a form | switch between the form and the question's choices |
 | `c` | tasks | cancel the selected task |

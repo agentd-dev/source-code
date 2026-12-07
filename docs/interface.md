@@ -499,6 +499,65 @@ any agent that publishes one, and a picked choice is sent as the
 `structured_input` answer to that request: the document the schema
 describes, tagged with the request's id.
 
+### Forms the agent draws (A2UI)
+
+An agent can also show you a form: an [A2UI](a2ui.md) surface, made of
+components such as text, fields, check boxes, choices and buttons. Both
+clients render A2UI 1.0 with its basic catalog, and every message they send
+says so: it carries `metadata.a2uiRendererCapabilities` naming the basic
+catalog, so agentd paints surfaces for you whichever client you use. A
+surface arrives on a task's status message and is shown below the
+transcript: the web UI shows every surface the current conversation holds,
+the TUI the newest one.
+
+- **The web UI** draws surfaces with the official A2UI renderer
+  (`@a2ui/react` over `@a2ui/web_core`, from the a2ui-project). Every basic
+  catalog component is drawn; text is shown as text, never as HTML, and the
+  page's Content-Security-Policy keeps media from other origins out.
+- **The TUI** draws the basic catalog as text: Text, Card, Row and Column,
+  List, Button, TextField, CheckBox and ChoicePicker. Any other component is
+  a placeholder line such as `[Image]`. Data bindings (`{"@path": …}`) are
+  read from the surface's data model, including inside list templates.
+  With an empty composer, `↑` moves into the form: `↑`/`↓` move between its
+  fields and buttons, typing edits a text field, `Space` ticks a check box or
+  picks the option `←`/`→` points at, `Enter` presses a button, and `Esc`
+  goes back to the composer.
+
+```tui
+# agentd tui — a question asked as a form
+agentd 1.31.0 triage-1
+▌  Order more paper
+● How many reams?
+  ⏎ reply to continue
+⠴ waiting for your answer
+  ◆ order-form
+  ┌
+  │ Paper for the office
+  │ › Reams: 8▌
+  │   [ ] Next-day delivery
+  │   Size: (•) A4  ( ) Letter
+  │   [ Order ]    [ Cancel ]
+  └
+  ↑/↓ move · type to edit · esc back to the composer · ctrl+f answer as a form
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ›                                                                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+● live http://127.0.0.1:8420 1 active [chat] tab:screens esc:cancel /:cmd ^c:quit
+```
+
+Pressing a button sends its action back as an A2UI DataPart: the event's
+name, and its `context` with every binding resolved against what you
+entered. While the task that drew the surface waits on it, the action goes
+to that task and answers the question; once that task has ended, it goes to
+the conversation as your next message. The transcript shows the action as
+your turn (`▸ submit {"qty":"8"}`).
+
+A question asked with a form (`ui:` on a `human` step or `ask_human`) also
+carries its Structured Input schema. The form stands in for the schema's
+choices; in the TUI `Ctrl-F` switches to the choices and back, and a typed
+reply still answers either way. A question without a form is unchanged: the
+choices, or a reply.
+
 - **Gates survive restarts.** A gate on a workflow run keeps its addressee and
   answer schema across a daemon restart.
 - **An addressed gate is for one decider.** A gate that names someone in
@@ -953,6 +1012,10 @@ them a caller may run is the daemon's decision.
 | `↑`, `↓` | lists, suggestions | move the selection |
 | `Enter` | lists | open the selection |
 | `1`–`9` | chat, empty composer, a question with choices | pick a choice |
+| `↑` | chat, empty composer, a form shown | move into the form |
+| `↑`, `↓`, `Tab` | a form | move between its fields and buttons |
+| `Enter`, `Space`, `←`, `→`, `Esc` | a form | press a button; tick a box or pick the option `←`/`→` points at; back to the composer |
+| `Ctrl-F` | chat, a question asked with a form | switch between the form and the question's choices |
 | `c` | tasks | cancel the selected task |
 | `m` or `Enter`, `l`, `k` | subagent detail | message it, its log, stop it |
 | `Enter`, `Esc` | a subagent's message field | send; leave the field |

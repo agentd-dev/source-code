@@ -22,6 +22,7 @@ import {
   OPS,
   TASK_ANNOTATIONS_EXTENSION,
   STRUCTURED_INPUT_EXTENSION,
+  BASIC_CATALOG_ID,
   capabilitiesOf,
 } from '../dist/client/index.js';
 import { App } from '../dist/tui/app.js';
@@ -295,5 +296,50 @@ await capture('gate-multi', async (m, ui) => {
     type: 'array', items: { anyOf: [{ enum: ['unit', 'integration', 'e2e'] }, { type: 'string' }] },
   });
 });
+
+// A question asked as a form: the gate's A2UI surface, drawn as text, with
+// the person on its quantity field.
+await capture('a2ui-surface', async (m, ui) => {
+  populate(m);
+  await settle(m);
+  await type(ui, 'Order more paper');
+  feed(m, 'task', { task: {
+    id: 't-ship', contextId: 'c1',
+    status: {
+      state: 'TASK_STATE_INPUT_REQUIRED',
+      timestamp: new Date(Date.now() + 1000).toISOString(),
+      message: { role: 'ROLE_AGENT', messageId: 'ask-1', parts: [
+        { text: 'How many reams?' },
+        { data: { type: 'object', properties: { qty: { type: 'integer', minimum: 1 } }, required: ['qty'] },
+          mediaType: 'application/schema+json',
+          metadata: { [STRUCTURED_INPUT_EXTENSION]: { type: 'input_schema', id: 'ask-1' } } },
+        { data: [{ version: '1.0', createSurface: {
+          surfaceId: 'order-form',
+          catalogId: BASIC_CATALOG_ID,
+          components: [
+            { id: 'root', component: 'Card', child: 'body' },
+            { id: 'body', component: 'Column', children: ['title', 'qty', 'rush', 'size', 'buttons'] },
+            { id: 'title', component: 'Text', text: { '@path': '/title' } },
+            { id: 'qty', component: 'TextField', label: 'Reams', value: { '@path': '/qty' } },
+            { id: 'rush', component: 'CheckBox', label: 'Next-day delivery', value: { '@path': '/rush' } },
+            { id: 'size', component: 'ChoicePicker', label: 'Size', options: [{ label: 'A4', value: 'a4' }, { label: 'Letter', value: 'letter' }], value: { '@path': '/size' } },
+            { id: 'buttons', component: 'Row', children: ['send', 'cancel'] },
+            { id: 'send', component: 'Button', variant: 'primary', child: 'send_t', action: { event: { name: 'submit', context: { qty: { '@path': '/qty' } } } } },
+            { id: 'send_t', component: 'Text', text: 'Order' },
+            { id: 'cancel', component: 'Button', child: 'cancel_t', action: { event: { name: 'cancel' } } },
+            { id: 'cancel_t', component: 'Text', text: 'Cancel' },
+          ],
+          dataModel: { title: 'Paper for the office', qty: '5', rush: false, size: ['a4'] },
+        } }], mediaType: 'application/a2ui+json', metadata: { mimeType: 'application/a2ui+json' } },
+      ] },
+    },
+    history: [{ role: 'ROLE_USER', messageId: 'typed', parts: [{ text: 'Order more paper' }] }],
+  } });
+  await tick(80);
+  // Into the form, up to the quantity, and change it.
+  for (let i = 0; i < 5; i++) { ui.stdin.write('\u001B[A'); await tick(); }
+  ui.stdin.write('\u007F'); await tick();
+  ui.stdin.write('8'); await tick();
+}, 92, 30);
 
 process.stdout.write(JSON.stringify(frames, null, 2));

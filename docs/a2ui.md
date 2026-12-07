@@ -311,6 +311,19 @@ gate asked as a form ends the run with an interrupt, as every gate does
 ([interrupts](ag-ui.md#human-gates-are-interrupts)); resuming it with a
 `payload` still works.
 
+## agentd's own clients
+
+agentd's [web UI and TUI](interface.md#forms-the-agent-draws-a2ui) are A2UI
+renderers: every message they send advertises the basic catalog in
+`a2uiRendererCapabilities`. The web UI draws surfaces with the official A2UI
+renderer (`@a2ui/react` and `@a2ui/web_core`, a2ui-project, Apache-2.0); the
+TUI draws the basic catalog as text (Text, Card, Row, Column, List, Button,
+TextField, CheckBox, ChoicePicker; anything else as a `[Name]` line). Both
+send a button's action back on the task that painted the surface, or in the
+conversation once that task has ended. A question asked with `ui:` shows its
+form; the TUI's `Ctrl-F` switches to its Structured Input choices, and a
+question without a form keeps them.
+
 ## Security
 
 - agentd validates everything it sends and fetches nothing: no catalog, no
@@ -333,8 +346,6 @@ gate asked as a form ends the run with an interrupt, as every gate does
   rebuilds is still answered by an action on its surface.
 - Inline catalogs, agent-side functions and A2UI before 1.0 are not
   supported.
-- agentd's own web UI and TUI do not render A2UI yet: they show the question
-  and its Structured Input form.
 
 ## Telemetry
 

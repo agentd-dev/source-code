@@ -251,8 +251,14 @@ function Chat({
   onSend,
   onAnswer,
   onAct,
+  onCall,
+  onDataModel,
 }: {
   mirror: Mirror;
+  /** A call for an agent function from a surface; resolves to its `agentFunctionResponse`. */
+  onCall: (surface: UiSurface, call: Json) => Promise<Json>;
+  /** Where the client reads the surfaces' data models from. */
+  onDataModel: (read: (() => Json | undefined) | undefined) => void;
   gate: TaskView | undefined;
   /** The A2UI surfaces this conversation's tasks painted, oldest first. */
   surfaces: readonly UiSurface[];
@@ -296,7 +302,7 @@ function Chat({
         {consent?.consentGate ? <ConsentPanel gate={consent.consentGate} onSend={onSend} /> : null}
         {surfaces.length > 0 ? (
           <React.Suspense fallback={null}>
-            <Surfaces surfaces={surfaces} onAction={onAct} />
+            <Surfaces surfaces={surfaces} onAction={onAct} onCall={onCall} onDataModel={onDataModel} />
           </React.Suspense>
         ) : null}
         {/* A gate that painted a surface is answered there; its Structured
@@ -1702,6 +1708,23 @@ function Connected({
     [need, landed, mirror, s],
   );
 
+  // A call for an agent function from a surface: sent in the surface's
+  // conversation, answered on a task of its own.
+  const onCall = useCallback(
+    (surface: UiSurface, call: Json) => need().callFunction(call, { contextId: surface.contextId }),
+    [need],
+  );
+  // The surfaces' data models (`sendDataModel`), read by the client for
+  // every message it sends.
+  const dataModelRead = useRef<(() => Json | undefined) | undefined>(undefined);
+  const onDataModel = useCallback((read: (() => Json | undefined) | undefined) => {
+    dataModelRead.current = read;
+  }, []);
+  useEffect(() => {
+    if (!client) return;
+    client.rendererDataModel = () => dataModelRead.current?.();
+  }, [client]);
+
   const approve = useCallback(
     (userCode: string, name: string, operator: boolean) => {
       setApproving(null);
@@ -1765,6 +1788,8 @@ function Connected({
             onSend={onSend}
             onAnswer={onAnswer}
             onAct={onAct}
+            onCall={onCall}
+            onDataModel={onDataModel}
           />
         ) : !client ? (
           <div className="pane">

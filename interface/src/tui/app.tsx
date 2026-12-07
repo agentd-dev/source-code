@@ -83,6 +83,8 @@ import {
   renderSurface,
   setText,
   surfacesOf,
+  rendererDataModel,
+  functionAnswerText,
   textOf,
   toggleCheck,
 } from '../client/index.js';
@@ -538,6 +540,17 @@ export function App(props: AppProps): React.JSX.Element {
   // surface, the surface's generation (a repaint drops the focus) and its key.
   const surfaces = surfacesOf(s.tasks.values(), ctx);
   const [edits, setEdits] = useState<Edits>(() => new Map());
+  // Every message carries the data models of the surfaces that asked for
+  // them (`sendDataModel`), as the person left them.
+  const synced = useRef({ surfaces, edits });
+  synced.current = { surfaces, edits };
+  useEffect(() => {
+    if (!client) return;
+    client.rendererDataModel = () => rendererDataModel(synced.current.surfaces, synced.current.edits);
+    return () => {
+      client.rendererDataModel = undefined;
+    };
+  }, [client]);
   const [uiFocus, setUiFocus] = useState<string | null>(null);
   const [uiCursor, setUiCursor] = useState<ReadonlyMap<string, number>>(() => new Map());
   // A gate that painted a surface and also asked with Structured Input can
@@ -1173,6 +1186,17 @@ export function App(props: AppProps): React.JSX.Element {
                 return;
               }
               if (!client) return;
+              if (p.kind === 'call') {
+                // A function the terminal does not implement runs on the
+                // agent; its answer is shown when it comes.
+                const name = p.name;
+                mirror.note(`calling ${name}…`);
+                void client
+                  .callFunction(p.call, { contextId: surface.contextId })
+                  .then((answer) => mirror.note(functionAnswerText(name, answer)))
+                  .catch((e: unknown) => mirror.note(`${name}: ${failureText(e)}`, 'error'));
+                return;
+              }
               const action = p.action;
               const to = actionTarget(surface, s.tasks);
               if (focused.opens === undefined) setUiFocus(null);

@@ -28,7 +28,7 @@
  * Everything a surface says is the agent's text: the TUI shows it inert.
  */
 import { inert, TERMINAL_STATES, type Json, type TaskView } from './types.js';
-import { absolutePath, checksOf, coerceToString, evaluate, openUrlTarget, Unevaluated, type CheckState, type Scope, type Value } from './a2ui-functions.js';
+import { absolutePath, BASIC_FUNCTIONS, checksOf, coerceToString, evaluate, openUrlTarget, Unevaluated, type CheckState, type Scope, type Value } from './a2ui-functions.js';
 
 export { absolutePath, BASIC_FUNCTIONS, Unevaluated, setLocale as setA2uiLocale, currentLocale as a2uiLocale, localeFromEnv, type CheckState } from './a2ui-functions.js';
 
@@ -42,6 +42,8 @@ export const A2UI_MIME_TYPE = 'application/a2ui+json';
 export const BASIC_CATALOG_ID = 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
 /** The message metadata key a renderer advertises itself under (A2UI's A2A extension). */
 export const RENDERER_CAPABILITIES_KEY = 'a2uiRendererCapabilities';
+/** The message metadata key a renderer sends its surfaces' data models under (`sendDataModel`). */
+export const RENDERER_DATA_MODEL_KEY = 'a2uiRendererDataModel';
 
 /** The basic catalog's components the TUI draws as text: all of them; a component of another catalog is a placeholder. */
 export const TEXT_COMPONENTS = [
@@ -162,6 +164,8 @@ export interface UiSurface {
   components: Map<string, Obj>;
   /** The data model the agent's messages built. */
   dataModel: Json;
+  /** The agent asked for the surface's data model with every message (`sendDataModel`). */
+  sendDataModel?: boolean;
   /** The task whose message last painted it: where its actions go. */
   taskId?: string;
   contextId?: string;
@@ -205,6 +209,7 @@ export function applyA2ui(surfaces: Map<string, UiSurface>, message: Json, origi
       ...origin,
     };
     if (typeof create.catalogId === 'string') s.catalogId = create.catalogId;
+    if (create.sendDataModel === true) s.sendDataModel = true;
     for (const c of Array.isArray(create.components) ? create.components : []) {
       const co = obj(c);
       if (co && typeof co.id === 'string') s.components.set(co.id, co);
@@ -269,6 +274,7 @@ export function surfacesOf(tasks: Iterable<TaskView>, contextId: string | undefi
 export function createMessage(s: UiSurface): Obj {
   const create: Obj = { surfaceId: s.id, components: [...s.components.values()], dataModel: s.dataModel };
   if (s.catalogId !== undefined) create.catalogId = s.catalogId;
+  if (s.sendDataModel) create.sendDataModel = true;
   return { version: A2UI_VERSION, createSurface: create };
 }
 
@@ -875,7 +881,9 @@ export type Press =
   /** `openUrl`: show this http(s) URL; a terminal opens nothing itself. */
   | { kind: 'openUrl'; url: string }
   /** A renderer-side call that did nothing, and why. */
-  | { kind: 'local'; note: string };
+  | { kind: 'local'; note: string }
+  /** A function the renderer does not implement: send this `callAgentFunction` to the agent. */
+  | { kind: 'call'; name: string; call: Obj };
 
 /**
  * What a press of the button `f` does, as the A2UI basic catalog says: a
@@ -894,6 +902,13 @@ export function press(s: UiSurface, edits: Edits, f: Focusable, now: Date = new 
   if (fn['@call'] === 'openUrl' && (fn.catalogId === undefined || fn.catalogId === BASIC_CATALOG_ID)) {
     const t = openUrlTarget(fn, scopeOf(s, edits, f.basePath));
     return 'url' in t ? { kind: 'openUrl', url: t.url } : { kind: 'local', note: `openUrl refused: ${t.refused}` };
+  }
+  // A function the renderer does not implement runs on the agent (A2UI's
+  // fallback routing): the basic catalog's are implemented here, any other
+  // is the agent's.
+  const inBasic = (typeof fn.catalogId === 'string' ? fn.catalogId : (s.catalogId ?? BASIC_CATALOG_ID)) === BASIC_CATALOG_ID;
+  if (!fn['@call'].startsWith('@') && !(inBasic && (BASIC_FUNCTIONS as readonly string[]).includes(fn['@call']))) {
+    return { kind: 'call', name: fn['@call'], call: agentCall(s, edits, fn, f.basePath) };
   }
   const v = evaluated(fn, s, edits, f.basePath);
   return { kind: 'local', note: v instanceof Unevaluated ? `nothing done: ${v.toString()}` : `${fn['@call']} ran in the renderer; nothing is sent to the agent` };
@@ -942,4 +957,82 @@ export function actionTarget(s: UiSurface, tasks: ReadonlyMap<string, TaskView>)
   if (t && !TERMINAL_STATES.has(t.state)) return { taskId: t.id };
   const ctx = t?.contextId ?? s.contextId;
   return ctx ? { contextId: ctx } : {};
+}
+
+// ---- data model sync and agent functions --------------------------------------
+
+/**
+ * A surface's data model as the person left it: the agent's, with every
+ * bound input's edit written at its pointer (an input bound to nothing keeps
+ * its value to itself, as the renderer's own state).
+ */
+export function dataModelOf(s: UiSurface, edits: Edits): Json {
+  let doc: Json = JSON.parse(JSON.stringify(s.dataModel ?? {})) as Json;
+  const prefix = `${s.generation}\u0000`;
+  for (const [k, v] of edits) {
+    if (!k.startsWith(prefix)) continue;
+    const slot = k.slice(prefix.length);
+    if (slot.startsWith('/')) doc = pointerSet(doc, slot, v);
+  }
+  return doc;
+}
+
+/**
+ * The `a2uiRendererDataModel` a message carries (A2UI
+ * `renderer_data_model.json`): the data model of every surface that asked for
+ * it (`sendDataModel`), as the person left it. Undefined when none asked.
+ */
+export function rendererDataModel(surfaces: Iterable<UiSurface>, edits: Edits = new Map()): Obj | undefined {
+  const out: Obj = {};
+  for (const s of surfaces) {
+    if (!s.sendDataModel) continue;
+    const dm = dataModelOf(s, edits);
+    out[s.id] = obj(dm) ?? {};
+  }
+  return Object.keys(out).length > 0 ? { version: A2UI_VERSION, surfaces: out } : undefined;
+}
+
+let nextCall = 1;
+
+/** A fresh `functionCallId`. */
+export function newFunctionCallId(): string {
+  return `ui-call-${Date.now().toString(36)}-${nextCall++}`;
+}
+
+/**
+ * The `callAgentFunction` message for a call the renderer does not
+ * implement: its catalog the call's own or the surface's (the renderer MUST
+ * name it), its arguments resolved against the person's edits and the data
+ * model.
+ */
+export function agentCall(s: UiSurface, edits: Edits, fn: Obj, basePath = '', functionCallId = newFunctionCallId()): Obj {
+  const args: Obj = {};
+  for (const [k, v] of Object.entries(obj(fn.args) ?? {})) {
+    const value = resolve(v, s, edits, basePath);
+    args[k] = value === undefined ? null : value;
+  }
+  const catalogId = typeof fn.catalogId === 'string' ? fn.catalogId : (s.catalogId ?? BASIC_CATALOG_ID);
+  return {
+    version: A2UI_VERSION,
+    callAgentFunction: { surfaceId: s.id, functionCallId, callFunction: { '@call': fn['@call'] as string, catalogId, args } },
+  };
+}
+
+/** The `agentFunctionResponse` a task carries for call `functionCallId`. */
+export function functionAnswerOf(t: TaskView | null | undefined, functionCallId: string): Obj | undefined {
+  if (!t) return undefined;
+  for (const m of taskA2ui(t)) {
+    const r = obj(obj(m)?.agentFunctionResponse);
+    if (r && r.functionCallId === functionCallId) return { version: A2UI_VERSION, agentFunctionResponse: r };
+  }
+  return undefined;
+}
+
+/** How an agent function's answer reads: its value, or its error's code and message. */
+export function functionAnswerText(name: string, answer: Json | undefined): string {
+  const r = obj(obj(answer)?.agentFunctionResponse);
+  if (!r) return `${name}: no answer`;
+  const e = obj(r.error);
+  if (e) return `${name} failed: ${text(e.code as Json)}${typeof e.message === 'string' ? ` — ${e.message}` : ''}`;
+  return `${name} → ${JSON.stringify(r.value ?? null)}`;
 }

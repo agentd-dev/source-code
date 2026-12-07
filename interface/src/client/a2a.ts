@@ -13,7 +13,7 @@
 import { ClientError, Endpoint, Json } from './types.js';
 import { call, CallOptions, rpcStream } from './wire.js';
 import { COMMAND_DATA_KEY, COMMAND_EXTENSION, STRUCTURED_INPUT_EXTENSION } from './ext.js';
-import { a2uiPart, RENDERER_CAPABILITIES_KEY, rendererCapabilities } from './a2ui.js';
+import { a2uiPart, RENDERER_CAPABILITIES_KEY, RENDERER_DATA_MODEL_KEY, rendererCapabilities } from './a2ui.js';
 
 /**
  * The eleven JSON-RPC methods of A2A 1.0 (the `A2AService` rpcs). The client
@@ -57,6 +57,12 @@ export interface MessageTarget {
   contextId?: string;
   /** Answer or continue this task. */
   taskId?: string;
+  /**
+   * The renderer's data model (`a2uiRendererDataModel`, A2UI
+   * `renderer_data_model.json`): the surfaces that asked for it with
+   * `sendDataModel`, sent with every message as the spec says.
+   */
+  dataModel?: Json;
 }
 
 /**
@@ -65,8 +71,10 @@ export interface MessageTarget {
  * message, so a send without them is a turn in which the agent paints
  * nothing; any agent that does not speak A2UI ignores the key.
  */
-function metadata(): Obj {
-  return { [RENDERER_CAPABILITIES_KEY]: rendererCapabilities() };
+function metadata(dataModel?: Json): Obj {
+  const m: Obj = { [RENDERER_CAPABILITIES_KEY]: rendererCapabilities() };
+  if (dataModel !== undefined && dataModel !== null) m[RENDERER_DATA_MODEL_KEY] = dataModel;
+  return m;
 }
 
 /**
@@ -77,7 +85,7 @@ function metadata(): Obj {
  * than checked somewhere else.
  */
 export function userMessage(text: string, to: MessageTarget = {}): Obj {
-  const m: Obj = { role: 'ROLE_USER', messageId: to.messageId ?? newMessageId(), parts: [{ text }], metadata: metadata() };
+  const m: Obj = { role: 'ROLE_USER', messageId: to.messageId ?? newMessageId(), parts: [{ text }], metadata: metadata(to.dataModel) };
   if (to.taskId) m.taskId = to.taskId;
   else if (to.contextId) m.contextId = to.contextId;
   return m;
@@ -91,9 +99,21 @@ export function userMessage(text: string, to: MessageTarget = {}): Obj {
  * message.
  */
 export function actionMessage(action: Json, to: MessageTarget = {}): Obj {
-  const m: Obj = { role: 'ROLE_USER', messageId: to.messageId ?? newMessageId(), parts: [a2uiPart([action])], metadata: metadata() };
+  const m: Obj = { role: 'ROLE_USER', messageId: to.messageId ?? newMessageId(), parts: [a2uiPart([action])], metadata: metadata(to.dataModel) };
   if (to.taskId) m.taskId = to.taskId;
   else if (to.contextId) m.contextId = to.contextId;
+  return m;
+}
+
+/**
+ * A renderer's call for an agent function: one `application/a2ui+json`
+ * DataPart holding the `callAgentFunction` message, in the surface's
+ * conversation. The agent answers it on a task of its own, whose status
+ * message carries the `agentFunctionResponse`.
+ */
+export function callMessage(call: Json, to: Pick<MessageTarget, 'contextId' | 'messageId' | 'dataModel'> = {}): Obj {
+  const m: Obj = { role: 'ROLE_USER', messageId: to.messageId ?? newMessageId(), parts: [a2uiPart([call])], metadata: metadata(to.dataModel) };
+  if (to.contextId) m.contextId = to.contextId;
   return m;
 }
 
@@ -102,7 +122,7 @@ export function actionMessage(action: Json, to: MessageTarget = {}): Obj {
  * `data`, tagged `structured_input` with the request's id, on the task, and
  * marked with the extension in `Message.extensions`.
  */
-export function structuredMessage(data: Json, to: { taskId: string; requestId?: string; messageId?: string }): Obj {
+export function structuredMessage(data: Json, to: { taskId: string; requestId?: string; messageId?: string; dataModel?: Json }): Obj {
   const tag: Obj = { type: 'structured_input' };
   if (to.requestId !== undefined) tag.id = to.requestId;
   return {
@@ -111,7 +131,7 @@ export function structuredMessage(data: Json, to: { taskId: string; requestId?: 
     taskId: to.taskId,
     parts: [{ data, metadata: { [STRUCTURED_INPUT_EXTENSION]: tag } }],
     extensions: [STRUCTURED_INPUT_EXTENSION],
-    metadata: metadata(),
+    metadata: metadata(to.dataModel),
   };
 }
 

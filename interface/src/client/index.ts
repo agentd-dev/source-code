@@ -3,7 +3,7 @@ export * from './types.js';
 export * from './ext.js';
 export { A2A_VERSION, call, parseExtensionHeader, rpc, rpcStream, sseParser, withTenant } from './wire.js';
 export type { CallOptions, SseEvent } from './wire.js';
-export { A2aClient, CORE_METHODS, actionMessage, commandMessage, newMessageId, structuredMessage, userMessage } from './a2a.js';
+export { A2aClient, CORE_METHODS, actionMessage, callMessage, commandMessage, newMessageId, structuredMessage, userMessage } from './a2a.js';
 export type { CoreMethod, ListQuery, MessageTarget, SendConfig } from './a2a.js';
 export { CARD_PATH, CardCache, capabilitiesOf, cardUrlOf, fetchCard, openSession, requiredUnsupported, selectInterface } from './discovery.js';
 export type { AgentCard, Capabilities, OpenOptions, SelectedInterface, Session } from './discovery.js';

@@ -361,7 +361,9 @@ export type ClientErrorKind =
   /** The feed ended with goodbye `revoked`: the session is gone. */
   | 'session-revoked'
   /** The credential's own expiry passed (there is no refresh token). */
-  | 'session-expired';
+  | 'session-expired'
+  /** An answer the client waits for did not come in time (an agent function's). */
+  | 'timeout';
 
 /**
  * C0 and C1 control characters, DEL included. Text that reaches a terminal

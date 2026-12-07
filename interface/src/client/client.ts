@@ -15,7 +15,7 @@
  * class only forwards intent and reads projections.
  */
 
-import { a2uiMessagesOf, isA2uiPart } from './a2ui.js';
+import { a2uiMessagesOf, functionAnswerOf, isA2uiPart } from './a2ui.js';
 import {
   A2uiBlock,
   ClientError,
@@ -30,9 +30,10 @@ import {
   TaskLink,
   TaskState,
   TaskView,
+  TERMINAL_STATES,
 } from './types.js';
 import { call, CallOptions, rpcStream } from './wire.js';
-import { A2aClient, actionMessage, commandMessage, ListQuery, MessageTarget, structuredMessage, userMessage } from './a2a.js';
+import { A2aClient, actionMessage, callMessage, commandMessage, ListQuery, MessageTarget, structuredMessage, userMessage } from './a2a.js';
 import type { Capabilities } from './discovery.js';
 import {
   COMMAND_EXTENSION,
@@ -301,6 +302,12 @@ export class AgentdClient {
   /** What the card this client was opened from declares. */
   readonly caps: Capabilities;
   private readonly a2a: A2aClient;
+  /**
+   * The renderer's data model to send with every message
+   * (`a2uiRendererDataModel`): set by a display client to what its surfaces
+   * that asked for it (`sendDataModel`) hold now. Undefined sends none.
+   */
+  rendererDataModel: (() => Json | undefined) | undefined;
 
   constructor(ep: Endpoint, caps: Capabilities) {
     this.ep = ep;
@@ -350,7 +357,7 @@ export class AgentdClient {
     text: string,
     opts: SendOptions = {},
   ): Promise<{ task: TaskView | null; reply?: Json; messageId: string }> {
-    const message = userMessage(text, opts);
+    const message = userMessage(text, { ...opts, dataModel: this.rendererDataModel?.() });
     const messageId = message.messageId as string;
     const r = await this.a2a.sendMessage(message, { returnImmediately: opts.returnImmediately ?? true }, this.core());
     const task = r.task ? normalizeTask(r.task, this.annotationsIn(r.echo)) : null;
@@ -368,7 +375,7 @@ export class AgentdClient {
     request: InputRequest,
     data: Json,
   ): Promise<{ task: TaskView | null; reply?: Json; messageId: string }> {
-    const message = structuredMessage(data, { taskId, requestId: request.id });
+    const message = structuredMessage(data, { taskId, requestId: request.id, dataModel: this.rendererDataModel?.() });
     const messageId = message.messageId as string;
     const r = await this.a2a.sendMessage(message, { returnImmediately: true }, this.core());
     const task = r.task ? normalizeTask(r.task, this.annotationsIn(r.echo)) : null;
@@ -381,11 +388,35 @@ export class AgentdClient {
    * its conversation once that task has ended.
    */
   async act(action: Json, to: Pick<MessageTarget, 'taskId' | 'contextId'>): Promise<{ task: TaskView | null; reply?: Json; messageId: string }> {
-    const message = actionMessage(action, to);
+    const message = actionMessage(action, { ...to, dataModel: this.rendererDataModel?.() });
     const messageId = message.messageId as string;
     const r = await this.a2a.sendMessage(message, { returnImmediately: true }, this.core());
     const task = r.task ? normalizeTask(r.task, this.annotationsIn(r.echo)) : null;
     return r.message ? { task, reply: r.message, messageId } : { task, messageId };
+  }
+
+  /**
+   * Call an agent function: send the renderer's `callAgentFunction`
+   * message (see {@link callMessage}) in the surface's conversation, and
+   * wait for the task the agent answers it on to finish. Resolves to the
+   * `agentFunctionResponse` message (its `value` or its `error`); rejects
+   * when no answer comes within `timeoutMs` (the renderer's own default, 30s).
+   */
+  async callFunction(call: Json, to: { contextId?: string } = {}, o: { timeoutMs?: number; pollMs?: number } = {}): Promise<Json> {
+    const message = callMessage(call, { contextId: to.contextId, dataModel: this.rendererDataModel?.() });
+    const id = ((call as { callAgentFunction?: { functionCallId?: Json } }).callAgentFunction?.functionCallId ?? '') as string;
+    const deadline = Date.now() + (o.timeoutMs ?? 30_000);
+    const r = await this.a2a.sendMessage(message, { returnImmediately: true }, this.core());
+    let task = r.task ? normalizeTask(r.task, this.annotationsIn(r.echo)) : null;
+    for (;;) {
+      const answer = functionAnswerOf(task, id);
+      if (answer) return answer;
+      if (!task) throw new ClientError('invalid-response', 'the agent answered an agent function call with no task');
+      if (TERMINAL_STATES.has(task.state)) throw new ClientError('invalid-response', `the agent function's task ended ${task.state} with no answer`);
+      if (Date.now() > deadline) throw new ClientError('timeout', `no answer to the agent function call ${id} in time`);
+      await new Promise((res) => setTimeout(res, o.pollMs ?? 150));
+      task = await this.getTask(task.id);
+    }
   }
 
   /**

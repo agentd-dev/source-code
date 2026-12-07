@@ -315,7 +315,8 @@ As built (P5), reasoning, usage and the snapshot:
   a subagent's `Usage` frame does too; the runtime keeps them in a bounded
   in-memory ledger under the conversation, run and task they served
   (`runtime::run_usage`): a turn's call under the task its turn answers, a
-  side call's (`Think`) under the turn it answers, a subagent's under the
+  side call's (`Think`) under the turn it answers or (a preflight) stages,
+  a compaction between turns under its conversation alone, a subagent's under the
   first of its chain of spawners that names a conversation, run or task
   (the spawning work's task is recorded at spawn, `requested_by.task`). The
   view hands a run the entries of its followed tasks and runs since it

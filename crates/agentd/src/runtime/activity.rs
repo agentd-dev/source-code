@@ -233,7 +233,8 @@ impl Runtime {
 
     /// The work a model call of `node`'s was made for: its conversation,
     /// its run, and the A2A task its turn answers. A side call (`Think`)
-    /// is the work of the turn it answers.
+    /// is the work of the turn it answers, a preflight of the turn it
+    /// stages.
     fn usage_owner(&self, node: NodeId) -> (Option<String>, Option<String>, Option<String>) {
         let mut node = node;
         // A side call answers a turn, never another side call: one hop.
@@ -256,7 +257,22 @@ impl Runtime {
                     reply_to: Some((to, _)),
                     ..
                 }) if *to != node => node = *to,
-                Some(ChildKind::Think { ctx, .. }) => return (ctx.clone(), None, None),
+                // A preflight's is the turn it stages: the task its job's
+                // event answers.
+                Some(ChildKind::Think { ctx, extra, .. }) => {
+                    #[cfg(feature = "a2a")]
+                    let task = extra["job"]
+                        .as_u64()
+                        .and_then(|j| self.staged_turns.get(&j))
+                        .and_then(|job| job.event.as_ref())
+                        .and_then(|e| self.event_to_task.get(e).cloned());
+                    #[cfg(not(feature = "a2a"))]
+                    let task = {
+                        let _ = extra;
+                        None
+                    };
+                    return (ctx.clone(), None, task);
+                }
                 _ => break,
             }
         }

@@ -843,7 +843,6 @@ fn reasoning_streams_before_what_it_led_to_and_usage_closes_the_run() {
     assert_eq!(types(&kept), ["RUN_STARTED", "RUN_FINISHED"], "{kept:#?}");
 }
 
-#[cfg(feature = "cel")]
 #[test]
 fn two_runs_of_one_thread_each_report_their_own_calls() {
     // The first run's call is slow; the second run, on the same thread,
@@ -887,6 +886,7 @@ fn two_runs_of_one_thread_each_report_their_own_calls() {
     );
 }
 
+#[cfg(feature = "cel")]
 #[test]
 fn a_routed_workflows_agent_step_tells_its_reasoning_and_its_usage() {
     let (_d, addr) = spawn_model(

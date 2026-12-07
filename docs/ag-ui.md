@@ -194,7 +194,9 @@ false}`.
 `RUN_FINISHED` (and `RUN_ERROR`) carries `usage`, one `TokenUsage` per
 provider and model: `inputTokens`, `outputTokens` and `totalTokens` summed
 over every model call made within the run for its own work — the turns of
-the tasks it follows, their preflight and compaction, a routed workflow's
+the tasks it follows, their preflight and the compaction a turn waits on
+(a compaction that runs on its own, between turns, is the conversation's and
+no run's), a routed workflow's
 `agent` and `think` steps, and the subagents the work spawned, a subagent's
 own subagents counted through it. Two runs of one thread at once each count
 their own calls, never the other's. An emulated decision that is asked a

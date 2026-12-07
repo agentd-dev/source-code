@@ -147,6 +147,12 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   it folds), streamed and snapshotted alike, and a user message keeps its
   sender's id. `AgentCapabilities` declares reasoning. Anthropic's and
   Bedrock's input token counts now include prompt-cache reads and writes.
+  `TokenUsage` breaks its totals down where the provider reports the parts
+  — `reasoningTokens` (Chat Completions and Responses), `cachedInputTokens`
+  (all four dialects), `cacheWriteInputTokens` (Anthropic, Bedrock) — and
+  leaves out a part no call reported. The OpenAI Chat Completions API
+  returns no reasoning text, so a model asked there streams none (a
+  provider limit; non-standard gateway fields are not read).
   The mock model returns a turn's `reasoning` on the Responses API. A new
   `ag-ui` conformance family drives the door and holds every stream to
   AG-UI 1.0's schema and order.

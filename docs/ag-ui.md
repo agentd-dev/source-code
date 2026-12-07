@@ -177,7 +177,12 @@ reasoning message per block. Encrypted or redacted reasoning (a redacted
 thinking block, `encrypted_content`, a signature) is never sent: there is no
 `REASONING_ENCRYPTED_VALUE`, and those blocks stay on the wire with the turn
 that made them. A model that returns no readable reasoning — an OpenAI model
-asked without a summary, a chat model — streams none. agentd keeps what it
+asked without a summary, a chat model — streams none. The OpenAI Chat
+Completions API returns no reasoning text at all, only a count of reasoning
+tokens (which `usage` reports): that is a limit of the provider's API, not
+something agentd leaves out, and agentd does not read the non-standard
+reasoning fields some gateways add to it. Ask a reasoning model on the
+Responses API to see its summary. agentd keeps what it
 showed with the message (at most 32 KiB of it, cut and marked `…` past that)
 so a later snapshot carries it under the same ids; it is never sent back to a
 model. The capabilities declare `reasoning: {supported: true, streaming:
@@ -197,6 +202,19 @@ model. A run that resumes an interrupted one reports only the calls made since
 it began. A call that reported no tokens is not counted, and a run that made
 no call has no `usage` at all — never zeros. `inputTokens` counts every prompt
 token the call was charged for, prompt-cache reads and writes included.
+
+An entry also breaks its totals down where the provider reports the parts:
+`reasoningTokens` (part of `outputTokens`), `cachedInputTokens` and
+`cacheWriteInputTokens` (parts of `inputTokens`), each summed over the calls
+that reported it and left out when none did — a part a provider did not
+report is absent, never zero; one it reported as zero is said as zero.
+
+| Provider | `reasoningTokens` | `cachedInputTokens` | `cacheWriteInputTokens` |
+|---|---|---|---|
+| OpenAI Chat Completions | `completion_tokens_details.reasoning_tokens` | `prompt_tokens_details.cached_tokens` | — |
+| OpenAI Responses | `output_tokens_details.reasoning_tokens` | `input_tokens_details.cached_tokens` | — |
+| Anthropic | — | `cache_read_input_tokens` | `cache_creation_input_tokens` |
+| Bedrock Converse | — | `cacheReadInputTokens` | `cacheWriteInputTokens` |
 
 ## Human gates are interrupts
 

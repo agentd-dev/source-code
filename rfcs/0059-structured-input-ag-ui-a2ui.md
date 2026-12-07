@@ -302,8 +302,12 @@ As built (P5), reasoning, usage and the snapshot:
   Responses requests do not ask for a summary (`reasoning.summary`): a
   provider may refuse the request for an organisation it has not verified,
   and a display must not fail the call it describes; a model that returns
-  none streams none. Chat Completions has no reasoning
-  field agentd reads. `AgentCapabilities.reasoning` is `{supported: true,
+  none streams none. The official OpenAI Chat Completions API returns no
+  reasoning text — only `completion_tokens_details.reasoning_tokens`, a
+  count, which usage reports — so a Chat Completions model streams none:
+  a limit of the provider's API, not an agentd gap. Non-standard vendor
+  fields some gateways add (`reasoning_content` and the like) are not
+  read. `AgentCapabilities.reasoning` is `{supported: true,
   streaming: false}`.
 - **Usage.** Every model call a worker makes reports its tokens as it is
   made (`turn.usage` progress: the model that answered, its provider), and
@@ -318,10 +322,20 @@ As built (P5), reasoning, usage and the snapshot:
   connection's configured `dialect`, else absent; a subagent's entry names
   no model (its frame carries tokens alone). A call that reported no tokens
   is no entry, and no entries is no `usage` — the mock's and a provider's
-  missing usage are never zeros. `reasoningTokens` and the cache breakdown
-  are not reported (the neutral `Usage` keeps two totals); the Anthropic and
-  Bedrock adapters now add prompt-cache reads and writes into
-  `input_tokens`, as `inputTokens` requires.
+  missing usage are never zeros. The Anthropic and Bedrock adapters add
+  prompt-cache reads and writes into `input_tokens`, as `inputTokens`
+  requires. The neutral `Usage` also keeps the parts a provider names, each
+  `Option` (unreported is `None`, never zero): `reasoning_tokens` (Chat
+  Completions `completion_tokens_details.reasoning_tokens`, Responses
+  `output_tokens_details.reasoning_tokens`), `cached_input_tokens` (Chat
+  Completions `prompt_tokens_details.cached_tokens`, Responses
+  `input_tokens_details.cached_tokens`, Anthropic `cache_read_input_tokens`,
+  Bedrock `cacheReadInputTokens`) and `cache_write_input_tokens` (Anthropic
+  `cache_creation_input_tokens`, Bedrock `cacheWriteInputTokens`). They ride
+  the `turn.usage` frame and a subagent's `Usage` frame into the ledger, and
+  `TokenUsage` says them as `reasoningTokens`, `cachedInputTokens` and
+  `cacheWriteInputTokens`, each summed over the calls that reported it and
+  absent when none did.
 
 ### 4.3 Human gates are interrupts
 

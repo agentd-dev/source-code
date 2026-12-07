@@ -331,6 +331,7 @@ impl Runtime {
             reply: None,
             reply_to: None,
             reply_seq: 0,
+            reply_request: None,
             send_ids: Default::default(),
             error: None,
             requested_by: Some(
@@ -1560,7 +1561,11 @@ impl Runtime {
     }
 
     /// `subagent.send` to an instance child: the message rides A2A over the
-    /// child's unix socket and lands in its conversation surface.
+    /// child's unix socket and lands in its conversation surface. With
+    /// `reply` (`{task, id, data}`, from the child's `input_request`) it is
+    /// the A2A Structured Input answer, sent on the child's task (RFC 0059
+    /// §3.2): the request's gate there takes it, validated against its
+    /// schema.
     /// Fire-and-forget from the reactor's view (a thread does the dial). The
     /// send is a span of `trace`, the sending unit's — else of the span the
     /// child was spawned in — so the turn it becomes in the child continues
@@ -1569,6 +1574,7 @@ impl Runtime {
         &mut self,
         handle: &str,
         message: &str,
+        reply: Option<&Value>,
         trace: Option<&crate::obs::trace::TraceContext>,
     ) -> ToolOutcome {
         let err = |e: String| ToolOutcome::Ready(Value::String(e), true);
@@ -1593,7 +1599,25 @@ impl Runtime {
                 Ok(e) => e,
                 Err(e) => return err(format!("instance {handle:?}: {e}")),
             };
-            let parts = json!([{"text": message}]);
+            let mut parts = Vec::new();
+            if !message.trim().is_empty() {
+                parts.push(json!({"text": message}));
+            }
+            let mut task = None;
+            if let Some(r) = reply {
+                let (Some(t), Some(id)) = (r["task"].as_str(), r["id"].as_str()) else {
+                    return err(
+                        "subagent.send: reply is {task, id, data}, from the child's input_request"
+                            .into(),
+                    );
+                };
+                parts.push(crate::a2a::structured_input::reply_part(
+                    Some(id),
+                    &r["data"],
+                ));
+                task = Some(t.to_string());
+            }
+            let parts = Value::Array(parts);
             let hop = trace
                 .cloned()
                 .or_else(|| s.trace.clone())
@@ -1604,6 +1628,7 @@ impl Runtime {
                 seq: SEND_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
                 message_id: message_id.clone(),
                 parts,
+                task,
                 endpoint,
                 hop,
                 log,
@@ -1611,6 +1636,9 @@ impl Runtime {
             // One follower per child carries its sends and reads the answer
             // to the newest; past the cap a send still goes, unfollowed.
             let mut answer = json!({"ok": true, "handle": handle, "delivery": "async", "message_id": message_id});
+            if let Some(id) = reply.and_then(|r| r["id"].as_str()) {
+                answer["replied_to_request"] = json!(id);
+            }
             match self.instance_followers.admit(handle, out) {
                 Admit::Joined => {}
                 Admit::Started => {
@@ -1646,7 +1674,7 @@ impl Runtime {
         }
         #[cfg(not(feature = "a2a"))]
         {
-            let _ = (message, &sock, trace);
+            let _ = (message, reply, &sock, trace);
             err(format!(
                 "instance {handle:?}: subagent.send to an instance child needs --features a2a"
             ))
@@ -1708,6 +1736,12 @@ impl Runtime {
             Some(text) => {
                 if let Some(s) = self.subagents.get_mut(handle) {
                     s.reply = Some(super::subagents::distill(&Value::String(text.to_string())));
+                    // The answer in a shape the child asks for, beside its
+                    // words: what a `subagent.send` `reply` answers.
+                    s.reply_request = reply
+                        .get("input_request")
+                        .filter(|r| r.is_object())
+                        .cloned();
                     // Said as the id the send's caller was answered with.
                     s.reply_to = message_id.as_ref().map(|m| {
                         s.send_ids
@@ -2393,6 +2427,9 @@ pub(crate) struct Outgoing {
     /// The A2A `messageId` it goes with, which the send's answer names.
     pub message_id: String,
     pub parts: Value,
+    /// The child's task the send continues: an answer to its input
+    /// request.
+    pub task: Option<String>,
     pub endpoint: crate::config::A2aEndpoint,
     /// The span the send is, which the child's turn continues.
     pub hop: Option<crate::obs::trace::TraceContext>,
@@ -2527,7 +2564,7 @@ fn send_one(handle: &str, out: &Outgoing) -> Option<Value> {
         auth,
         &out.parts,
         None,
-        None,
+        out.task.as_deref(),
         Some(&out.message_id),
         deadline,
     );
@@ -3127,6 +3164,7 @@ mod tests {
             seq,
             message_id: format!("m{seq}"),
             parts: json!([{"text": "hi"}]),
+            task: None,
             endpoint: crate::config::A2aEndpoint::parse("unix:///nonexistent/a2a.sock").unwrap(),
             hop: None,
             log: Logger::new(

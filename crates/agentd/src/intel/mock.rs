@@ -46,7 +46,8 @@
 //! answers with the content of the last tool result in the transcript. A
 //! tool call's `arguments_from_tool_result` maps argument names to JSON
 //! pointers into the last tool result, so a call can name what an earlier
-//! one returned — a run id, a handle — that no script can know beforehand.
+//! one returned — a run id, a handle — that no script can know beforehand;
+//! a name `a.b` sets `b` inside the argument object `a`.
 //!
 //! The hidden mode writes one `MOCK_LLM_TRACE {"traceparent": …,
 //! "tracestate": …}` line to stderr per request — the W3C headers as they
@@ -549,12 +550,17 @@ fn playbook_response(playbook: &serde_json::Value, body: &str) -> String {
                     let last: serde_json::Value =
                         serde_json::from_str(&last_tool_result(body)).unwrap_or_default();
                     for (name, pointer) in from {
-                        if let (Some(p), Some(o)) = (pointer.as_str(), args.as_object_mut()) {
-                            o.insert(
-                                name.clone(),
-                                last.pointer(p).cloned().unwrap_or(serde_json::Value::Null),
-                            );
-                        }
+                        let Some(p) = pointer.as_str() else {
+                            continue;
+                        };
+                        // `a.b` names `b` inside the object `a`, made when
+                        // the call's own arguments have none.
+                        let path: Vec<&str> = name.split('.').collect();
+                        set_path(
+                            &mut args,
+                            &path,
+                            last.pointer(p).cloned().unwrap_or(serde_json::Value::Null),
+                        );
                     }
                 }
                 let args = match args {
@@ -588,6 +594,26 @@ fn playbook_response(playbook: &serde_json::Value, body: &str) -> String {
         resp["usage"] = u;
     }
     resp.to_string()
+}
+
+/// Set `value` at the object path `path` in `v`, making the objects on the
+/// way; nothing when something on the way is no object.
+fn set_path(v: &mut serde_json::Value, path: &[&str], value: serde_json::Value) {
+    let Some(o) = v.as_object_mut() else {
+        return;
+    };
+    match path {
+        [] => {}
+        [leaf] => {
+            o.insert((*leaf).to_string(), value);
+        }
+        [head, rest @ ..] => set_path(
+            o.entry((*head).to_string())
+                .or_insert_with(|| serde_json::json!({})),
+            rest,
+            value,
+        ),
+    }
 }
 
 /// The content of the last `role: tool` message in a request body — what an

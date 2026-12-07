@@ -46,6 +46,24 @@ impl Runtime {
             "subagent.send" => {
                 let handle = args["handle"].as_str().unwrap_or("").to_string();
                 let message = args["message"].as_str().unwrap_or("").to_string();
+                // An instance child's request for an answer in a shape (RFC
+                // 0059 §3.2): answered with data, on the child's task.
+                let reply = args.get("reply").filter(|r| !r.is_null()).cloned();
+                if reply.is_none() && message.trim().is_empty() {
+                    return err(
+                        "subagent.send: `message`, or `reply` to answer an input_request".into(),
+                    );
+                }
+                if reply.is_some()
+                    && !self
+                        .subagents
+                        .get(&handle)
+                        .is_some_and(|s| s.tier.as_deref() == Some("instance"))
+                {
+                    return err(format!(
+                        "subagent.send: `reply` answers an instance child's input_request, and {handle:?} is no instance child"
+                    ));
+                }
                 // An instance-tier child is a separate agent, not a worker in
                 // this process's tree, so it receives over its A2A socket and
                 // the message lands in its own conversation surface.
@@ -63,7 +81,7 @@ impl Runtime {
                     // than it was handed, which errs toward withholding.
                     self.steer_carries(&handle, &carries);
                     let trace = self.caller_trace(caller);
-                    return self.instance_send(&handle, &message, trace.as_ref());
+                    return self.instance_send(&handle, &message, reply.as_ref(), trace.as_ref());
                 }
                 let Some(node) = self.subagents.get(&handle).and_then(|s| s.node) else {
                     return err(format!("subagent {handle:?} is not running"));
@@ -147,6 +165,9 @@ impl Runtime {
                         }
                         if let Some(id) = &s.reply_to {
                             v["reply_to"] = json!(id);
+                        }
+                        if let Some(r) = &s.reply_request {
+                            v["input_request"] = r.clone();
                         }
                         ToolOutcome::Ready(v, false)
                     }
@@ -590,6 +611,7 @@ impl Runtime {
             reply: None,
             reply_to: None,
             reply_seq: 0,
+            reply_request: None,
             send_ids: Default::default(),
             error: None,
             requested_by: Some(

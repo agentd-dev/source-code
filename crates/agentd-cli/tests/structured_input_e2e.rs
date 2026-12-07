@@ -382,3 +382,117 @@ fn a_workflow_relays_a_peers_input_request_to_its_own_person() {
     std::fs::remove_file(&cfg_a).ok();
     std::fs::remove_file(&cfg_b).ok();
 }
+
+/// The model answers a peer's request with data (RFC 0059 §3.2): an instance
+/// child asks, in a shape, and the parent's model reads the request from
+/// `subagent.status` and answers it with `subagent.send {reply}` — the tagged
+/// `structured_input` part, on the child's task, which the child's gate
+/// holds to its schema and takes as the data it is.
+#[test]
+fn the_model_answers_an_instance_childs_request_with_data() {
+    let schema = json!({"type": "object", "properties": {"colour": {"enum": ["red", "blue"]}},
+                        "required": ["colour"]});
+    // One playbook, both agents: the child asks, then says what it got; the
+    // parent spawns it, writes to it once it is up, looks until it asks —
+    // each look a model call that takes its time, naming the handle the
+    // last result did — and answers it.
+    let look = |ms: u64| {
+        json!({"delay_ms": ms, "tool_calls": [{"name": "subagent.status",
+               "arguments_from_tool_result": {"handle": "/handle"}}]})
+    };
+    let playbook = json!({
+        "match": [
+            {"when_contains": "timed_out", "echo_tool_result": true},
+            {"when_contains": "You are the room", "tool_calls": [
+                {"name": "ask_human", "arguments": {"question": "Which colour?", "schema": schema}}]},
+            {"when_contains": "\\\"replied_to_request\\\"", "content": "The room has its colour."},
+            {"when_contains": "\\\"input_request\\\":{", "tool_calls": [
+                {"name": "subagent.send", "arguments": {"reply": {"data": {"colour": "blue"}}},
+                 "arguments_from_tool_result": {"handle": "/handle", "reply.task": "/input_request/task",
+                                                "reply.id": "/input_request/id"}}]}
+        ],
+        "turns": [
+            {"tool_calls": [{"name": "subagent.run", "arguments": {"template": "room", "mode": "detached"}}]},
+            {"delay_ms": 3000, "tool_calls": [{"name": "subagent.send", "arguments": {"message": "pick a colour"},
+                             "arguments_from_tool_result": {"handle": "/handle"}}]},
+            look(2000), look(4000), look(8000),
+            {"content": "The room never asked."}
+        ]
+    });
+    let pb = common::unique_path("si-model-playbook", "json");
+    std::fs::write(&pb, playbook.to_string()).unwrap();
+    let cfg = common::unique_path("si-model", "yaml");
+    let (d, addr) = common::spawn_bound(|port| {
+        std::fs::write(
+            &cfg,
+            format!(
+                "\
+                 agent:\n  name: si-model\n  instruction: You are the parent.\n  preflight: never\n\
+                 intelligence:\n  endpoints: \"mock:file:{pb}\"\n  model: mock\n\
+                 store:\n  kind: memory\n\
+                 a2a:\n  listen: http://127.0.0.1:{port}\n\
+                 lifecycle:\n  run_until: drained\n\
+                 observability:\n  log_level: info\n\
+                 subagents:\n  templates:\n    room:\n      instruction: |\n        You are the room. Ask what you are told to ask.\n        :::config{{id=cfg1 dialect=agentd/config}}\n        agent: {{ preflight: never }}\n        :::\n"
+            ),
+        )
+        .unwrap();
+        let d = spawn(&cfg);
+        let log = d.stderr_path.clone();
+        (d, log)
+    });
+
+    let sent = SendMessage::text("talk to the room")
+        .return_immediately()
+        .result(&addr);
+    let id = task_in(&sent)["id"].as_str().expect("a task").to_string();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let done = loop {
+        let t = common::rpc_result(&addr, 902, "GetTask", json!({"id": id}));
+        if matches!(
+            state(&t),
+            "TASK_STATE_COMPLETED" | "TASK_STATE_FAILED" | "TASK_STATE_REJECTED"
+        ) {
+            break t;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the parent's turn never ended: {t}\n{}",
+            d.stderr()
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert!(
+        done.to_string().contains("The room has its colour."),
+        "the model answered the request: {done}\n{}",
+        d.stderr()
+    );
+    // The child's gate took the data as it came: its turn says what its
+    // `ask_human` returned, and that is the parent's reply from it.
+    let log = d.stderr();
+    let handle = log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|v| v["event"] == "instance.spawn")
+        .and_then(|v| v["handle"].as_str().map(str::to_string))
+        .unwrap_or_else(|| panic!("an instance child: {log}"));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let st =
+            common::OperatorCall::new("subagent.status", json!({"handle": handle})).result(&addr);
+        // What the child's `ask_human` returned: the data, as the JSON text
+        // of the answer, from a person's (`via: human`) answer.
+        let reply = st["reply"].to_string();
+        if reply.contains(r#"{\"colour\":\"blue\"}"#) && reply.contains("human") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the child never said what it got: {st}\n{}",
+            d.stderr()
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    std::fs::remove_file(&cfg).ok();
+    std::fs::remove_file(&pb).ok();
+}

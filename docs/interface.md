@@ -442,7 +442,7 @@ so they show what the client draws.
 
 ```tui
 # agentd tui — chat
-agentd 1.31.0 triage-1
+agentd 1.32.0 triage-1
 ▌  Triage the newest issue
 ⠋ working
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
@@ -598,7 +598,7 @@ to `en-US`.
 
 ```tui
 # agentd tui — a question asked as a form
-agentd 1.31.0 triage-1
+agentd 1.32.0 triage-1
 ▌  Order more paper
 ● How many reams?
   ⏎ reply to continue
@@ -620,7 +620,7 @@ agentd 1.31.0 triage-1
 
 ```tui
 # agentd tui — the rest of the basic catalog
-agentd 1.31.0 triage-1
+agentd 1.32.0 triage-1
 ↑ 1 earlier message · PgUp to scroll
 ▌  Book a table for Friday
 ● input required
@@ -646,7 +646,7 @@ agentd 1.31.0 triage-1
 
 ```tui
 # agentd tui — two forms, checked
-agentd 1.31.0 triage-1
+agentd 1.32.0 triage-1
 ↑ 2 earlier messages · PgUp to scroll
 ▌  Sign me up for the workshop
 ● input required
@@ -733,7 +733,7 @@ screen lists them live:
 
 ```tui
 # agentd tui — subagents
-agentd 1.31.0 triage-1
+agentd 1.32.0 triage-1
   handle          template    reports to  mode      status    tokens   updated
 ▸ sa-review       reviewer    cto         detached  running   4120     0s
   sa-lint         linter                  detached  failed    260      0s
@@ -753,7 +753,7 @@ are:
 
 ```tui
 # agentd tui — subagent detail
-agentd 1.31.0 triage-1
+agentd 1.32.0 triage-1
 subagent sa-review
 status        running
 template      reviewer
@@ -798,7 +798,7 @@ m/enter message · l log · k stop · esc/backspace back · tab next screen
 
 ```tui
 # agentd tui — confirming a stop
-agentd 1.31.0 triage-1
+agentd 1.32.0 triage-1
 subagent sa-review
 status        running
 template      reviewer
@@ -817,7 +817,7 @@ A message and its reply:
 
 ```tui
 # agentd tui — messaging a subagent
-agentd 1.31.0 triage-1
+agentd 1.32.0 triage-1
 subagent sa-review
 status        running
 template      reviewer
@@ -842,9 +842,9 @@ The log pane:
 
 ```tui
 # agentd tui — a subagent's log
-agentd 1.31.0 triage-1
+agentd 1.32.0 triage-1
 log sa-review · following · 7 lines
-09:00:02 info  proc.start version=1.31.0 instance=sa-review
+09:00:02 info  proc.start version=1.32.0 instance=sa-review
 09:00:02 info  a2a.listen addr=unix:///run/agentd/sa-review/a2a.sock
 09:00:02 info  proc.ready
 09:00:03 info  turn.start conversation=parent
@@ -920,7 +920,7 @@ and only then show the debug screen and the `debug` badge. It serves:
 
 ```tui
 # agentd tui — debug
-agentd 1.31.0 triage-1
+agentd 1.32.0 triage-1
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ ›                                                                                                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

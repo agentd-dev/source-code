@@ -5,7 +5,7 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 [Keep a Changelog](https://keepachangelog.com); versions are the released git tags
 (`vX.Y.Z`) and the published image `ghcr.io/agentd-dev/agentd:X.Y.Z`.
 
-## Unreleased
+## v1.32.0 — the agent asks in a shape, and draws its own interface
 
 - **Security: one request could crash the daemon.** serde_json 1.0.157, for
   RUSTSEC-2026-0650 and RUSTSEC-2026-0649. `axum` turns on serde_json's

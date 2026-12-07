@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "agentd-cli"
-version = "1.31.0"
+version = "1.32.0"
 dependencies = [
  "agentd-core",
  "instruction-md",
@@ -108,7 +108,7 @@ dependencies = [
 
 [[package]]
 name = "agentd-core"
-version = "1.31.0"
+version = "1.32.0"
 dependencies = [
  "a2a-client-lf",
  "a2a-lf",

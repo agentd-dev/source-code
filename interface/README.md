@@ -112,3 +112,9 @@ specified at its URI; the rendered overview is
 
 AGPL-3.0-only — see
 [LICENSE](https://github.com/agentd-dev/source-code/blob/main/LICENSE).
+The web bundle includes third-party packages under their own licences —
+notably the official A2UI renderer, `@a2ui/react` and `@a2ui/web_core`
+(a2ui-project, Apache-2.0); `npm run build` writes each bundled package's
+licence to `dist/web/third-party-licenses.txt`, and the repository's
+[NOTICE](https://github.com/agentd-dev/source-code/blob/main/NOTICE) lists
+them.

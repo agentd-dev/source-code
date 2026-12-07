@@ -46,9 +46,12 @@ import {
   TranscriptEntry,
   activityLine,
   applySuggestion,
+  actionTarget,
+  actionText,
   askAnswer,
   askData,
   askForm,
+  surfacesOf,
   gateBadge,
   availableCommands,
   cardUrlOf,
@@ -102,7 +105,13 @@ import type {
   Layout,
   MirrorState,
   Tone,
+  UiSurface,
 } from '../client/index.js';
+
+// The A2UI renderer is loaded the first time a surface is painted: its basic
+// catalog defines custom elements as it loads, and a conversation that never
+// shows a form never needs it.
+const Surfaces = React.lazy(() => import('./surfaces.js').then((m) => ({ default: m.Surfaces })));
 
 type Screen = 'chat' | 'tasks' | 'subagents' | 'debug';
 
@@ -238,11 +247,17 @@ function Chat({
   mirror,
   gate,
   consent,
+  surfaces,
   onSend,
   onAnswer,
+  onAct,
 }: {
   mirror: Mirror;
   gate: TaskView | undefined;
+  /** The A2UI surfaces this conversation's tasks painted, oldest first. */
+  surfaces: readonly UiSurface[];
+  /** A press on a surface: its A2UI `action`, sent back on the surface's task. */
+  onAct: (surface: UiSurface, action: Json) => void;
   /** The consent gate this conversation waits on: answered here, never by a message. */
   consent: TaskView | undefined;
   onSend: (text: string) => void;
@@ -279,7 +294,15 @@ function Chat({
           <Row key={e.key} e={e} />
         ))}
         {consent?.consentGate ? <ConsentPanel gate={consent.consentGate} onSend={onSend} /> : null}
-        {gate && gateForm.kind !== 'text' ? (
+        {surfaces.length > 0 ? (
+          <React.Suspense fallback={null}>
+            <Surfaces surfaces={surfaces} onAction={onAct} />
+          </React.Suspense>
+        ) : null}
+        {/* A gate that painted a surface is answered there; its Structured
+            Input form is for clients that draw no A2UI (a typed reply
+            still answers it). */}
+        {gate && gateForm.kind !== 'text' && !surfaces.some((x) => x.taskId === gate.id) ? (
           <GateForm
             task={gate}
             form={gateForm}
@@ -1665,6 +1688,20 @@ function Connected({
     [need, landed, mirror, onSend],
   );
 
+  // A press on an A2UI surface: the action, on the task that painted it
+  // while that task waits (a gate on the surface is answered there), else in
+  // its conversation.
+  const onAct = useCallback(
+    (surface: UiSurface, action: Json) => {
+      const to = actionTarget(surface, s.tasks);
+      void need()
+        .act(action, to)
+        .then((sent) => landed(sent, actionText(action), 'taskId' in to ? to.taskId : undefined))
+        .catch((e: unknown) => mirror.note(failureText(e), 'error'));
+    },
+    [need, landed, mirror, s],
+  );
+
   const approve = useCallback(
     (userCode: string, name: string, operator: boolean) => {
       setApproving(null);
@@ -1724,8 +1761,10 @@ function Connected({
             mirror={mirror}
             gate={currentGate(s, ctx)}
             consent={consentWait(s, ctx)}
+            surfaces={surfacesOf(s.tasks.values(), ctx)}
             onSend={onSend}
             onAnswer={onAnswer}
+            onAct={onAct}
           />
         ) : !client ? (
           <div className="pane">

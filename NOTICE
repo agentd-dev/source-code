@@ -57,9 +57,23 @@ cases, test input only.
    files map them. Licence: **Apache-2.0** — see the `LICENSE` copied into
    each, and `crates/agentd/NOTICE`.
 
+The web UI bundle (`interface/`, built to `dist/web/app.js` and published in
+the `@agentd-dev/cli` npm package and the `agentd-ui` image) is compiled from
+npm packages, not vendored files. It draws A2UI surfaces with the official
+A2UI renderer:
+
+4. `@a2ui/react` 0.17.0 and `@a2ui/web_core` 0.17.0 (a2ui-project,
+   https://github.com/a2ui-project/a2ui, `typescript/renderers/react` and
+   `typescript/core/web_core`), pinned exactly in `interface/package.json`.
+   Licence: **Apache-2.0**. They bring zod (MIT), zod-to-json-schema (ISC),
+   lit (BSD-3-Clause), @preact/signals-core and validate-color (MIT) with
+   them. `interface/build.mjs` writes every bundled package's licence text to
+   `dist/web/third-party-licenses.txt` beside the bundle, whose first line
+   points to it.
+
 These licences are compatible with distributing this repository under the
-AGPL: CC BY 4.0, MIT and Apache-2.0 permit redistribution with attribution, which
-this notice and the copied LICENSE files provide. No third-party artifact is
+AGPL: CC BY 4.0, MIT, ISC, BSD-3-Clause and Apache-2.0 permit redistribution with attribution, which
+this notice, the copied LICENSE files and the web bundle's licence file provide. No third-party artifact is
 compiled into a release binary as code — the instruction.md registries and
 the A2UI schemas and basic catalog are data, the draft's pages are test input, and the draft's schemas
 are read as data by the fake Company, test scaffolding that only debug builds

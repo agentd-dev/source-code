@@ -358,3 +358,30 @@ button.mini:disabled { opacity: .4; cursor: default; }
 /* Body text stays the readable neutral even when its mark is coloured — a
    whole line in an accent colour is harder to read, not easier. */
 .row.agent .body { color: var(--fg); }
+
+/* A2UI surfaces (RFC 0059 §5.4), drawn by the official renderer. Its basic
+   catalog styles itself from --a2ui-* variables; these give it the terminal's
+   palette rather than its light defaults. */
+.surfaces { margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }
+.surface {
+  border: 1px solid var(--line); border-left: 2px solid var(--accent); border-radius: 3px;
+  padding: 10px 12px; background: var(--panel);
+  --a2ui-color-background: var(--panel);
+  --a2ui-color-surface: var(--panel);
+  --a2ui-color-on-background: var(--fg);
+  --a2ui-color-on-surface: var(--fg);
+  --a2ui-text-color-text: var(--fg);
+  --a2ui-text-caption-color: var(--dim);
+  --a2ui-color-primary: var(--accent);
+  --a2ui-color-primary-hover: #5ae69a;
+  --a2ui-color-primary-dark: #2fb36b;
+  --a2ui-color-primary-light: #1d3a2a;
+  --a2ui-color-on-primary: var(--bg);
+  --a2ui-color-secondary: var(--user);
+  --a2ui-color-border: var(--line);
+  --a2ui-color-input: var(--bg);
+  --a2ui-color-on-input: var(--fg);
+  --a2ui-choicepicker-label-color: var(--fg);
+  --a2ui-textfield-color-border-focus: var(--accent);
+  font: inherit;
+}

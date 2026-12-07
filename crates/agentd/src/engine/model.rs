@@ -3771,7 +3771,11 @@ fn check_static_ui(ui: &Value, at: &str, what: &str, errs: &mut Vec<String>) {
     let catalog = ui["catalog"]
         .as_str()
         .unwrap_or(crate::a2ui::BASIC_CATALOG_ID);
+    // A call of a function the basic catalog does not define may be an
+    // agent function (`a2ui.functions`), which only the configuration's copy
+    // of the catalog declares: such a surface is checked when it paints.
     if catalog != crate::a2ui::BASIC_CATALOG_ID
+        || crate::a2ui::calls_undeclared_function(ui)
         || ["surface", "catalog", "components", "data"]
             .iter()
             .any(|k| {

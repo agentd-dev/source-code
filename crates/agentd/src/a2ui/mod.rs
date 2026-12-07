@@ -611,7 +611,10 @@ impl Catalogs {
                     "type": "object",
                     "description": format!("Answered by this agent ({}).", f.workflow),
                     "returnType": "any",
-                    "properties": {"@call": {"const": f.name}, "args": f.args},
+                    // A painted call's args may be bindings and nested calls,
+                    // resolved by the renderer; the declared schema holds the
+                    // resolved values the call arrives with.
+                    "properties": {"@call": {"const": f.name}, "args": {"type": "object"}},
                     "required": ["@call"],
                 });
                 c.doc["functions"][&f.name] = decl;
@@ -1738,6 +1741,24 @@ pub fn agui_action(forwarded_props: Option<&Value>, now_rfc3339: &str) -> Option
         a.insert("context".into(), json!({}));
     }
     Some(json!({"version": VERSION, "action": a}))
+}
+
+/// Whether `v` calls (`@call`) a function the basic catalog does not
+/// define — one a renderer routes to the agent — anywhere in it.
+pub fn calls_undeclared_function(v: &Value) -> bool {
+    match v {
+        Value::Object(o) => {
+            if let Some(Value::String(name)) = o.get("@call")
+                && !name.starts_with('@')
+                && basic_catalog().function(name).is_none()
+            {
+                return true;
+            }
+            o.values().any(calls_undeclared_function)
+        }
+        Value::Array(a) => a.iter().any(calls_undeclared_function),
+        _ => false,
+    }
 }
 
 /// The `forwardedProps` key an AG-UI run's renderer calls agent functions

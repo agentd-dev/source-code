@@ -534,7 +534,9 @@ fn a_cancelled_interrupt_cancels_the_work() {
         .unwrap_or_else(|| panic!("the cancelled task: {tasks:#?}"));
     assert_eq!(task["status"]["state"], "TASK_STATE_CANCELED", "{task:#?}");
     assert!(
-        !tasks.iter().any(|t| t["status"]["state"] == "TASK_STATE_COMPLETED"),
+        !tasks
+            .iter()
+            .any(|t| t["status"]["state"] == "TASK_STATE_COMPLETED"),
         "{tasks:#?}"
     );
 }

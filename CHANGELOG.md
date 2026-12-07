@@ -145,8 +145,11 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   message agentd writes keeps one id for the conversation's life
   (`agentd-<birth>-<position>`, unmoved by compaction, which now counts what
   it folds), streamed and snapshotted alike, and a user message keeps its
-  sender's id. `AgentCapabilities` declares reasoning. Anthropic's and
-  Bedrock's input token counts now include prompt-cache reads and writes.
+  sender's id (and is declared without the A2UI data models agentd told the
+  turn after it). `AgentCapabilities` declares reasoning. A run's `usage`
+  counts the calls of its own tasks and runs — another run of the same
+  thread at once counts its own — and a subagent's subagents through it;
+  an emulated decision asked twice counts both calls, every part.
   `TokenUsage` breaks its totals down where the provider reports the parts
   — `reasoningTokens` (Chat Completions and Responses), `cachedInputTokens`
   (all four dialects), `cacheWriteInputTokens` (Anthropic, Bedrock) — and
@@ -156,6 +159,12 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   The mock model returns a turn's `reasoning` on the Responses API. A new
   `ag-ui` conformance family drives the door and holds every stream to
   AG-UI 1.0's schema and order.
+- **Anthropic and Bedrock input token counts now include prompt-cache reads
+  and writes.** Every place that reads a call's input tokens counts them:
+  the governor's token budgets (windows and `lifetime_tokens`) charge them,
+  and the token metrics and `usage` report them. A deployment that caches
+  its prompts sees higher input counts than before and reaches a token
+  budget sooner.
 - **The model answers an instance child's request with data.**
   `subagent.status` carries the child's `input_request`, and
   `subagent.send {handle, reply: {task, id, data}}` sends the tagged
@@ -176,7 +185,9 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   line under its component; a button whose checks fail is drawn dim and
   pressing it says why instead of sending. An unknown function is a marker
   (`⟨name: unknown function⟩`) and a check holding one fails; a `regex`
-  pattern that could backtrack catastrophically is not run; `openUrl`
+  pattern that could backtrack catastrophically is not run, nor one whose
+  backtracking would grow too far with the value's length (`a*a*a*…b`), and
+  each check runs once per pattern and value; `openUrl`
   prints an http(s) URL and opens nothing. All of a conversation's surfaces
   are stacked, oldest first; `PgUp`/`PgDn` move between them, and `/help`
   lists the forms' keys. A workflow `ui` step or `human.ui` with functions
@@ -212,20 +223,32 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   `renderer_data_model.json` (now vendored) and 64 KiB, or the message is
   refused; the models of surfaces the conversation asked for are taken as
   the person's input: told to the turn as user-supplied data, and a `ui`
-  step's `await: action` output carries its surface's as `dataModel`.
+  step's `await: action` output carries its surface's as `dataModel`. A
+  message whose models would take the conversation's surfaces past 1 MiB is
+  refused (`INVALID_PARAMS`).
 - **A2UI inline catalogs**, behind `a2ui.inline_catalogs` (default off; the
   card's `acceptsInlineCatalogs` follows it): checked whole, at most 4 per
-  message and 64 KiB each, no id agentd holds, no `$ref` into themselves,
-  held for the declaring task alone. Their text never reaches the tool
-  description; the model reads a definition as data with
-  `ui.render {catalog}`.
+  message and 64 KiB each, no id agentd holds, component and function names
+  of at most 64 characters, no `$ref` into themselves, held for the
+  declaring task alone and counted in its history's bytes; off, none is
+  kept. Nothing they say — their id and names included — reaches the tool
+  description: the model knows each as `inline-1`, `inline-2`, … with a
+  count of its components, reads a definition as data with
+  `ui.render {catalog: "inline-1"}`, and paints with the handle, which
+  agentd makes the catalog's id.
 - **A2UI agent functions.** `a2ui.functions: [{name, workflow, catalog?,
   timeout?}]` answers a renderer's `callAgentFunction` with a run of a
   workflow: declared schema-only in an `a2ui.catalogs` file, the call's
   `args` checked against that declaration (`INVALID_FUNCTION_CALL`), the
-  caller held to the workflow's grants as for `workflow.run`
-  (`PERMISSION_DENIED`), the run's output the answer's `value`, a timeout
-  (default 30s, at most 10m) answered `TIMEOUT` with the run cancelled.
+  caller held to the workflow's grants as for `workflow.run`, and an
+  inbound token to `workflow:<name>` among its scopes, whether or not the
+  message names a task (`PERMISSION_DENIED`), the run's output the answer's
+  `value`, a timeout (default 30s, at most 10m) answered `TIMEOUT` with the
+  run cancelled; a run refused at its start (the workflow's `inputs`, or
+  `on_overflow: drop`) is answered at once (`INVALID_FUNCTION_CALL`,
+  `UNAVAILABLE`). A message makes at most 4 calls, or is refused
+  (`INVALID_PARAMS`). A call that names no catalog is looked up in its
+  surface's.
   Unknown names stay `UNKNOWN_FUNCTION`. A function no catalog file declares
   is the basic catalog's (A2UI's fallback routing), its schema
   `a2ui.functions[].args`; agentd's copy of the basic catalog declares it so

@@ -279,8 +279,9 @@ As built (P5), reasoning, usage and the snapshot:
   (`agui_messages`): runtime notes and system messages are agentd's own; an
   assistant message that said and called nothing is not told and not
   declared; a user message is declared as its sender wrote it, without the
-  `context[]` grounding (`shown_user_text`, the inverse of the door's own
-  encoding). The run's new user messages, when taken, join the end as the
+  `context[]` grounding and the A2UI data models told after it
+  (`shown_user_text`, the inverse of the door's and the runtime's own
+  encodings). The run's new user messages, when taken, join the end as the
   client sent them. Anything agentd does not hold makes the snapshot unsafe
   and it is not sent: a client's own message, an `activity`/`system`/
   `developer` message, a frontend call's tool message (the application's id,
@@ -312,9 +313,14 @@ As built (P5), reasoning, usage and the snapshot:
 - **Usage.** Every model call a worker makes reports its tokens as it is
   made (`turn.usage` progress: the model that answered, its provider), and
   a subagent's `Usage` frame does too; the runtime keeps them in a bounded
-  in-memory ledger under the conversation or run they served
-  (`runtime::run_usage`). The view hands a run the entries of its thread and
-  its followed runs since it began; the door sums them by provider and
+  in-memory ledger under the conversation, run and task they served
+  (`runtime::run_usage`): a turn's call under the task its turn answers, a
+  side call's (`Think`) under the turn it answers, a subagent's under the
+  first of its chain of spawners that names a conversation, run or task
+  (the spawning work's task is recorded at spawn, `requested_by.task`). The
+  view hands a run the entries of its followed tasks and runs since it
+  began — never every call of its thread, which another run of the same
+  thread may be making at once; the door sums them by provider and
   model into `TokenUsage` on the terminal event (`RUN_ERROR` too). Counting
   per call, not per turn, is what lets a run that resumes an interrupted one
   report only its own calls (the schema's rule) though one turn spans both.
@@ -324,7 +330,9 @@ As built (P5), reasoning, usage and the snapshot:
   is no entry, and no entries is no `usage` — the mock's and a provider's
   missing usage are never zeros. The Anthropic and Bedrock adapters add
   prompt-cache reads and writes into `input_tokens`, as `inputTokens`
-  requires. The neutral `Usage` also keeps the parts a provider names, each
+  requires — so the governor's budget and the token metrics count them
+  too. An emulated decision asked twice sums both calls' `Usage`, every
+  part (`Usage::add`). The neutral `Usage` also keeps the parts a provider names, each
   `Option` (unreported is `None`, never zero): `reasoning_tokens` (Chat
   Completions `completion_tokens_details.reasoning_tokens`, Responses
   `output_tokens_details.reasoning_tokens`), `cached_input_tokens` (Chat
@@ -577,7 +585,15 @@ As built (P5):
   groups, `\p{…}`), patterns over 256 code points, and — stricter than the
   dialect, since the TUI has no worker to time a match out in — a repeated
   group that holds a repeat or an alternative (`(a+)+`, `(a|a)*`). Values over
-  4096 code points fail the check, as in the official renderer.
+  4096 code points fail the check, as in the official renderer. A pattern
+  of no nested repeat still backtracks polynomially (`a*a*…a*b`), so
+  (P5) each is run only where an upper bound on its steps holds: every
+  quantifier that may match more than one count multiplies it by the
+  value's length + 1, an alternation by its branches, an unanchored start
+  by the length + 1 again, and past 10^7 the check is not evaluated
+  (`regexCost`). Each check's outcome is kept per (pattern, value), so a
+  draw — which evaluates every check — does not run it again. `email` is
+  held to the same 4096.
 - **`@checks`** follow the official renderer: a validation result's `valid`,
   or the condition's truth; the rule's `message` before the result's; only
   the `error` severity counts. Every failed message is a line under its
@@ -765,23 +781,32 @@ The four things P3 left out, with the decisions they needed:
   after the message's words, introduced as user-supplied data, never
   instructions; a `ui` step's `await: action` output carries its surface's
   as `dataModel`. A question asked as a form keeps the action's `context`
-  as its answer (the gate's schema is its contract).
+  as its answer (the gate's schema is its contract). A taken model is kept
+  in the conversation's surfaces, under the same 1 MiB a paint is: a
+  message whose models would take them past it is refused
+  (`INVALID_PARAMS`) before anything is created.
 - **Inline catalogs.** `a2ui.inline_catalogs`, **off by default**: an inline
   catalog is the caller's text beside the model and the caller's schemas in
   agentd's validator, and a deployment that wants that should say so; the
-  card's `acceptsInlineCatalogs` follows the setting. When on, each is held
+  card's `acceptsInlineCatalogs` follows the setting; off, a task keeps
+  none (`Task::record_inbound` is told the setting). When on, each is held
   to the catalog-file rules plus: at most 4 per message, 64 KiB each, an id
-  agentd does not hold and no other names, identifier component and
-  function names, no `$ref` into itself (`#…` or `catalog.json`; the
+  agentd does not hold and no other names and not shaped like a handle
+  (`inline-<n>`), identifier component and function names of at most 64
+  characters, no `$ref` into itself (`#…` or `catalog.json`; the
   validator's work stays bounded by the catalog's size, and no
   `anyOf`-of-self-references can multiply it), and no `$defs.anyComponent`
   or `anyFunction` of its own. A message carrying one that fails is refused.
   The task keeps the inline catalogs of its latest caller message as it
-  keeps the renderer (`Task.inline_catalogs`, per message); they join the
-  catalogs that task paints with and no other's. Their text never reaches
-  the tool description: `ui.render` names their components and functions,
-  says the user's app supplied them, and returns a definition only as tool
-  output (`ui.render {catalog}`), marked as the app's data.
+  keeps the renderer (`Task.inline_catalogs`, per message, counted against
+  the history's byte bound); they join the catalogs that task paints with
+  and no other's. Nothing they say reaches the tool description — not
+  their text, their `catalogId` or their names: `ui.render` names each by a
+  handle agentd makes (`inline-1`, … in declared order) with a count of its
+  components and functions, says the user's app supplied it, and returns a
+  definition only as tool output (`ui.render {catalog: "inline-1"}`),
+  marked as the app's data. A handle the model writes as a `catalogId` or
+  `@catalogId` is made the catalog's id before the surface is checked.
 - **Agent functions.** `a2ui.functions: [{name, workflow, catalog?,
   timeout?}]`, operator-only like the rest of `a2ui`. The spec's way to
   advertise an agent function is a schema-only declaration in a catalog the
@@ -789,16 +814,26 @@ The four things P3 left out, with the decisions they needed:
   (which the card lists), its `args` schema is that declaration's, and the
   basic catalog's functions (the renderer's own) and `agentOnly` ones (never
   routed to the agent) are refused at load, as is a workflow the loaded set
-  does not hold. A call is matched by `@call` and `callFunction.catalogId`
-  (by name alone when a renderer leaves the id out); its `args` are checked
+  does not hold. A message carries at most 4 calls
+  (`a2ui::MAX_FUNCTION_CALLS`; more is `INVALID_PARAMS` before anything is
+  created), which bounds a call task's `function_calls`. A call is matched
+  by `@call` and `callFunction.catalogId` — absent, the surface's catalog,
+  A2UI's default (`common_types.json`); on a surface agentd does not hold,
+  no function; its `args` are checked
   (`INVALID_FUNCTION_CALL`), the caller must pass `Runtime::may_run` for the
-  workflow as for `workflow.run` (`PERMISSION_DENIED`), and the run is a
+  workflow as for `workflow.run` and, with an inbound token, reach
+  `workflow:<name>` by its scopes, call by call, whether or not the message
+  names a task (`PERMISSION_DENIED`; the message itself is not judged
+  against `conversation`), and the run is a
   `workflow.run` (inputs = `args`, the caller's taint carried, the task the
   run's). The call's task keeps `Task.function_calls` (durable), completes
   with every `agentFunctionResponse` once each run has finished, and a
   tick answers a call past its timeout (**default 30s, at most 10m**: a
   renderer shows a pending value while it waits) with `TIMEOUT` and cancels
-  its run. `CancelTask` cancels the runs. Unknown names stay
+  its run. A run refused at its start answers its call at once:
+  `INVALID_FUNCTION_CALL` when the workflow's `inputs` schema refuses the
+  args, `UNAVAILABLE` when `on_overflow: drop` drops it or the workflow is
+  gone. `CancelTask` cancels the runs. Unknown names stay
   `UNKNOWN_FUNCTION`. The model is told which functions of a catalog the
   agent answers.
 - Over the AG-UI door and in agentd's own clients: §5.7.

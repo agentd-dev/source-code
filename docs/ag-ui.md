@@ -131,7 +131,8 @@ a new message agentd deferred behind an open gate. Compaction folds the
 oldest messages into a summary: the snapshot declares only what agentd still
 holds, so a client holding a folded message is sent none, and one re-opening
 the thread is sent what is left. A user message is declared as its sender
-wrote it, without the `context[]` that rode beside it.
+wrote it, without the `context[]` that rode beside it and without the A2UI
+data models agentd told the turn after it ([A2UI](a2ui.md#data-model-sync)).
 
 `context[]` entries are given to the model beside the new message, marked as
 information the application supplied rather than instructions.
@@ -192,9 +193,12 @@ false}`.
 
 `RUN_FINISHED` (and `RUN_ERROR`) carries `usage`, one `TokenUsage` per
 provider and model: `inputTokens`, `outputTokens` and `totalTokens` summed
-over every model call made within the run — the conversation's turns, its
-preflight and compaction, a routed workflow's `agent` and `think` steps, and
-the subagents the work spawned. `model` is the model that answered (a
+over every model call made within the run for its own work — the turns of
+the tasks it follows, their preflight and compaction, a routed workflow's
+`agent` and `think` steps, and the subagents the work spawned, a subagent's
+own subagents counted through it. Two runs of one thread at once each count
+their own calls, never the other's. An emulated decision that is asked a
+second time counts both calls, every part of them. `model` is the model that answered (a
 fallback's when one did); `provider` is the `intelligence.providers` name the
 model is on, else the connection's configured `dialect`, and is left out when
 neither is set. A subagent reports its tokens alone, so its entry names no

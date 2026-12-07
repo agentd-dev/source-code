@@ -75,7 +75,8 @@ files again, and one that no longer loads refuses the reload
 A renderer may declare catalogs of its own in its capabilities,
 `a2uiRendererCapabilities["1.0"].inlineCatalogs`. agentd takes them only
 with `a2ui.inline_catalogs: true`, and the card says which
-(`acceptsInlineCatalogs`). When it does not, an inline catalog is ignored.
+(`acceptsInlineCatalogs`). When it does not, an inline catalog is ignored,
+and not kept with the task.
 
 When it does, each inline catalog is held to everything a catalog file is,
 and to more, because it is the caller's:
@@ -83,7 +84,9 @@ and to more, because it is the caller's:
 - at most 4 per message, each at most 64 KiB of JSON;
 - a `catalogId` agentd does not hold already (an inline catalog cannot stand
   in for the basic catalog or one of yours), and no two alike;
-- component and function names that are identifiers;
+- component and function names that are identifiers of at most 64
+  characters;
+- a `catalogId` not shaped like agentd's handles (`inline-<n>`, below);
 - no `$ref` into the catalog itself (`#…`, `catalog.json`), so no definition
   can send a check round in circles; references into the A2UI specification's
   own schemas are fine;
@@ -93,13 +96,19 @@ A message carrying one that fails is refused (`INVALID_PARAMS`, naming
 `inlineCatalogs[i]` and why). An accepted inline catalog belongs to the task
 of the message that declared it, and is offered for as long as the
 capabilities are, per message: no other caller, and no later message that
-does not declare it again, can paint with it.
+does not declare it again, can paint with it. The inline catalogs a task
+keeps count against its history's byte bound.
 
-Its text is the caller's, never the operator's: `ui.render`'s description
-names its components and functions only, says the user's app supplied it,
-and leaves its descriptions and `instructions` out. The model reads its
-definition by calling `ui.render` with `{"catalog": "<its id>"}` alone, and
-gets it back as tool output marked as the app's data, not instructions.
+Nothing it says is the operator's, so none of it reaches `ui.render`'s
+description: not its `catalogId`, not its component or function names, not
+its descriptions or `instructions`. The description names it by a handle
+agentd makes — `inline-1`, `inline-2`, … in the order the renderer declared
+them — with a count of its components and functions, and says the user's app
+supplied it. The model reads its definition by calling `ui.render` with
+`{"catalog": "inline-1"}` alone, and gets it back as tool output marked as
+the app's data, not instructions; it paints with `"catalogId": "inline-1"`,
+which agentd makes the catalog's own id before the surface is checked and
+sent.
 
 ## What agentd checks
 
@@ -383,6 +392,9 @@ What comes back is the person's input:
 
 - The metadata is checked against the schema and is at most 64 KiB of JSON; a
   message whose data model fails either is refused (`INVALID_PARAMS`).
+- A taken model is kept with the conversation's surfaces, which weigh at
+  most 1 MiB however they got there: a message whose models would take
+  them past it is refused (`INVALID_PARAMS`), as a paint that would is.
 - Only the models of surfaces agentd painted in the message's conversation
   with `sendDataModel: true` are taken; any other is ignored. A taken model
   becomes the surface's kept data model (the state the person left it in),
@@ -473,19 +485,24 @@ A surface calls it like any function, from a button or a binding:
    "required": ["@call", "args"]}}}
 ```
 
-A call is a message carrying a `callAgentFunction` DataPart. agentd opens a
-task for it, answers each call in it, and completes the task once every call
-is answered; its status message carries the `agentFunctionResponse`s:
+A call is a message carrying a `callAgentFunction` DataPart. Each call is a
+durable write and a workflow run, so a message carries at most 4 (one over
+it is refused whole, `INVALID_PARAMS`, and nothing is started). agentd opens
+a task for it, answers each call in it, and completes the task once every
+call is answered; its status message carries the `agentFunctionResponse`s.
+A call that names no `callFunction.catalogId` is looked up in its surface's
+catalog, A2UI's default; on a surface agentd did not paint in the
+conversation, it names no function.
 
 | The call | Answer |
 |---|---|
 | names a function agentd declares, with `args` that match the declaration's schema, from a caller allowed to run the workflow | the workflow's output as `value` |
 | names no declared function (by `@call` and `callFunction.catalogId`) | error `UNKNOWN_FUNCTION` |
-| has `args` that do not match the declaration | error `INVALID_FUNCTION_CALL` |
-| comes from a caller who may not run the workflow (its grants, `workflow.run:<name>`, and the default start's `roles`, as for `workflow.run`) | error `PERMISSION_DENIED` |
+| has `args` that do not match the declaration, or that the workflow's `inputs` schema refuses — answered at once | error `INVALID_FUNCTION_CALL` |
+| comes from a caller who may not run the workflow (its grants, `workflow.run:<name>`, and the default start's `roles`, as for `workflow.run`), or with an inbound token whose scopes do not reach `workflow:<name>` (`a2a.inbound_tokens[].scopes_to_skills`) — whether or not the message names a task | error `PERMISSION_DENIED` |
 | runs past its `timeout` | error `TIMEOUT`, and the run is cancelled |
 | whose run fails, or is cancelled | error `FUNCTION_FAILED` or `CANCELLED` |
-| comes while the workflow is not loaded, or agentd is shedding work | error `UNAVAILABLE` |
+| comes while the workflow is not loaded, or agentd is shedding work, or the workflow drops the run (`concurrency.on_overflow: drop`) — answered at once | error `UNAVAILABLE` |
 
 The run is the caller's as a `workflow.run` would be: it carries the
 caller's taint, and `CancelTask` on the function's task cancels it. A
@@ -584,10 +601,11 @@ hosted image ([Hosting the UI](hosting-the-ui.md#serve-it)).
   input or tool data, never as instructions. None of it can widen tools,
   grants or configuration.
 - Inline catalogs are off unless you turn them on; when on, they are bounded,
-  checked whole, held for the declaring task alone, and their text never
-  reaches the tool description.
+  checked whole, held for the declaring task alone, and nothing they say —
+  their id and names included — reaches the tool description.
 - An agent function is a workflow run the caller could have started with
-  `workflow.run`: the same grants decide, and it has a timeout.
+  `workflow.run`: the same grants and token scopes decide, a message makes
+  at most 4 calls, and each has a timeout.
 - An action answers a gate only for a principal allowed to answer it (the
   rules of [human gates](human-in-the-loop.md)); a surface belongs to the
   task, run or gate that painted it.

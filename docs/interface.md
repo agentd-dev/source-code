@@ -569,7 +569,12 @@ to `en-US`.
   `https` one only, and opens nothing. A `regex` pattern that could
   backtrack catastrophically (a repeated group holding a repeat or an
   alternative, such as `(a+)+`) is not run: its check fails as not
-  evaluated.
+  evaluated. Nor is one whose backtracking would grow too far with the
+  value's length — each quantifier and alternation multiplies the ways it
+  can be tried, so `a*a*a*a*a*a*b` is checked on a short value and not on a
+  long one; a pattern of one or two quantifiers runs on anything a person
+  types. Each check's outcome is kept per pattern and value, so drawing the
+  form does not run it again.
 - **The agent's functions.** A button whose function the basic catalog
   does not define calls it on the agent, as A2UI routes it: the call goes
   to the agent in the surface's conversation, and its answer — the value,

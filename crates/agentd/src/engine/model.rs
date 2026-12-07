@@ -4071,6 +4071,46 @@ mod tests {
     /// An `a2a.send` whose `command` is an operator op calls the method with
     /// `args` alone, and `a2a.delegate` does not take one: an operator
     /// method answers at once, with no task to follow.
+    /// `ui.state` takes exactly one of `set` and `patch`, and a patch with no
+    /// template is held to RFC 6902's shape at load.
+    #[test]
+    fn a_ui_state_step_sets_or_patches() {
+        use serde_json::json;
+        let def = |step: &serde_json::Value| {
+            json!({"name": "w", "steps": {"s": {"kind": "manual"}, "p": step,
+                   "f": {"kind": "finish", "depends_on": ["p"]}}})
+        };
+        for step in [
+            json!({"kind": "ui.state", "set": {"a": 1}, "depends_on": ["s"]}),
+            json!({"kind": "ui.state", "patch": [{"op": "add", "path": "/a", "value": 1}], "depends_on": ["s"]}),
+            json!({"kind": "ui.state", "patch": [{"op": "add", "path": "/a", "value": "{{ steps.s.output }}"}], "depends_on": ["s"]}),
+            json!({"kind": "ui.state", "patch": "{{ steps.s.output.patch }}", "depends_on": ["s"]}),
+        ] {
+            assert!(parse_workflow(&def(&step)).is_ok(), "{step}");
+        }
+        for (step, says) in [
+            (
+                json!({"kind": "ui.state", "depends_on": ["s"]}),
+                "exactly one of `set`",
+            ),
+            (
+                json!({"kind": "ui.state", "set": {}, "patch": [], "depends_on": ["s"]}),
+                "exactly one of `set`",
+            ),
+            (
+                json!({"kind": "ui.state", "patch": [{"op": "merge", "path": "/a"}], "depends_on": ["s"]}),
+                "ui.state.patch: /0: op \"merge\"",
+            ),
+            (
+                json!({"kind": "ui.state", "patch": {"op": "add"}, "depends_on": ["s"]}),
+                "an array of operations",
+            ),
+        ] {
+            let e = parse_workflow(&def(&step)).unwrap_err().join("\n");
+            assert!(e.contains(says), "{step}: {e}");
+        }
+    }
+
     #[test]
     fn an_operator_command_is_called_by_a2a_send_with_args_alone() {
         use serde_json::json;

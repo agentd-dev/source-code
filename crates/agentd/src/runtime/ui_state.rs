@@ -14,8 +14,6 @@
 //!   [`LOG_MAX`]), so a run tells `STATE_DELTA` where the operations since
 //!   its consumer's baseline are all known and `STATE_SNAPSHOT` otherwise.
 
-use std::collections::VecDeque;
-
 use serde_json::{Value, json};
 
 use super::reactor::Runtime;
@@ -45,10 +43,7 @@ impl Runtime {
         c.ui_state_rev += 1;
         let rev = c.ui_state_rev;
         c.touch();
-        let log = self
-            .ui_state_log
-            .entry(conv.to_string())
-            .or_insert_with(VecDeque::new);
+        let log = self.ui_state_log.entry(conv.to_string()).or_default();
         log.push_back((rev, ops));
         while log.len() > LOG_MAX {
             log.pop_front();

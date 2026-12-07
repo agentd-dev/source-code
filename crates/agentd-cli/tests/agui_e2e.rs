@@ -847,8 +847,11 @@ fn a_frontend_tool_is_called_left_pending_and_answered_by_the_next_run() {
     assert_eq!(tasks.len(), 1, "one turn, parked and gone on: {tasks:#?}");
     assert_eq!(tasks[0]["status"]["state"], "TASK_STATE_COMPLETED");
     let log = d.stderr();
-    assert!(log.contains("\"event\":\"agui.tool.call\""), "{log}");
-    assert!(log.contains("\"event\":\"agui.tool.answered\""), "{log}");
+    assert!(log.contains("\"event\":\"a2a.agui.tool.call\""), "{log}");
+    assert!(
+        log.contains("\"event\":\"a2a.agui.tool.answered\""),
+        "{log}"
+    );
 
     // A tool named like one of agentd's own is refused, never shadowed.
     let mut clash = input("t-clash", "r-1", json!([user("u1", "hi")]));

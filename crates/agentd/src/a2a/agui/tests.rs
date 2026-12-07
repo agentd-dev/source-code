@@ -442,7 +442,7 @@ fn state_events_replay_from_the_baseline() {
     conforms(&out);
     let baseline = json!({"items": [], "status": "new"});
     assert_eq!(
-        verify::replay_state(&baseline, &out[..3]).unwrap(),
+        verify::replay_state(&baseline, &out[..2]).unwrap(),
         json!({"items": ["a"], "status": "busy"})
     );
     assert_eq!(

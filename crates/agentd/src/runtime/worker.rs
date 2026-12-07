@@ -531,7 +531,7 @@ pub fn run_turn(
             let client: Vec<Value> = resp
                 .tool_calls
                 .iter()
-                .filter(|tc| spec.client_tools.iter().any(|n| *n == tc.name))
+                .filter(|tc| spec.client_tools.contains(&tc.name))
                 .map(|tc| json!({"id": tc.id, "name": tc.name, "arguments": tc.arguments}))
                 .collect();
             if !client.is_empty() {

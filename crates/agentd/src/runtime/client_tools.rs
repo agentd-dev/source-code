@@ -106,7 +106,7 @@ impl Runtime {
             };
             if tools.iter().any(|t| t.name == name) {
                 self.log.warn(
-                    "agui.tool.shadowed",
+                    "a2a.agui.tool.shadowed",
                     json!({"task": t.id, "tool": name, "why": "agentd has a tool of that name"}),
                 );
                 continue;
@@ -240,7 +240,7 @@ impl Runtime {
             self.task_sync(&tid);
         }
         self.child_log(node).info(
-            "agui.tool.call",
+            "a2a.agui.tool.call",
             json!({"node": node.0, "req": req, "task": tid, "tool": name, "call": call.id}),
         );
         Some(ToolOutcome::Deferred(PendingKind::ClientTool {
@@ -323,8 +323,10 @@ impl Runtime {
                 .get(tid)
                 .and_then(|t| t.client_calls.iter().position(|c| c.is(&id)))
             else {
-                self.log
-                    .warn("agui.tool.result.unknown", json!({"task": tid, "call": id}));
+                self.log.warn(
+                    "a2a.agui.tool.result.unknown",
+                    json!({"task": tid, "call": id}),
+                );
                 continue;
             };
             let call_id = match self.tasks.get_mut(tid) {
@@ -349,7 +351,7 @@ impl Runtime {
             }
         }
         self.log.info(
-            "agui.tool.answered",
+            "a2a.agui.tool.answered",
             json!({"task": tid, "calls": answered}),
         );
         if self.client_calls_open(tid).is_empty()

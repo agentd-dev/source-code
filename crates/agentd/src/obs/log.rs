@@ -336,6 +336,7 @@ pub const EVENT_FAMILIES: &[&str] = &[
     "timer",
     "tool",
     "turn",
+    "ui",
     "wait",
     "webhook",
     "webhooks",

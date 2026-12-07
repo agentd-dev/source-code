@@ -12,6 +12,7 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import {
   AgentdClient,
   BASIC_CATALOG_ID,
+  Mirror,
   actionMessage,
   actionOf,
   actionTarget,
@@ -327,4 +328,15 @@ test('AgentdClient.act sends the action on the task, with capabilities', async (
   assert.deepEqual(m.parts[0].data, [action]);
   assert.equal(m.parts[0].mediaType, 'application/a2ui+json');
   assert.deepEqual(m.metadata.a2uiRendererCapabilities['1.0'].supportedCatalogIds, [BASIC_CATALOG_ID]);
+});
+
+test("an action in a task's history is the person's turn in the transcript", () => {
+  const m = new Mirror();
+  const action = actionOf({ name: 'submit', surfaceId: 'order', sourceComponentId: 'send', timestamp: '2026-12-06T10:00:00Z', context: { qty: '8' } });
+  m.apply({ seq: 1, ts: 1, kind: 'task', data: { task: {
+    id: 'g1', contextId: 'c1', status: { state: 'TASK_STATE_WORKING', timestamp: '2026-12-06T10:00:01Z' },
+    history: [{ role: 'ROLE_USER', messageId: 'a1', parts: [{ data: [action], mediaType: 'application/a2ui+json' }] }],
+  } } });
+  const rows = m.getState().transcript.filter((e) => e.taskId === 'g1');
+  assert.deepEqual(rows.map((e) => [e.kind, e.text]), [['user', '▸ submit {"qty":"8"}']]);
 });

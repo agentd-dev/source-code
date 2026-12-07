@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { MessageProcessor } from '@a2ui/web_core';
 import { basicCatalog } from '@a2ui/web_core/catalogs/basic/v1';
 import { ComponentContext, GenericBinder } from '@a2ui/web_core/resolution';
-import { AgentdClient, actionTarget, createMessage, edit, focusables, openSession, press, renderSurface, surfacesOf, toggleCheck } from '../dist/client/index.js';
+import { AgentdClient, TEXT_COMPONENTS, actionTarget, createMessage, edit, focusables, openSession, press, renderSurface, setModal, slide, surfacesOf, switchTab, toggleCheck, typeDate } from '../dist/client/index.js';
 
 const BIN = process.env.AGENTD_E2E_BIN;
 const skip = !BIN && !process.env.CI ? 'set AGENTD_E2E_BIN to an agentd built with a2a,internal-mocks' : false;
@@ -127,6 +127,40 @@ workflows:
             - {id: ok_t, component: Text, text: Invite}
           data: {seats: 1, email: ""}
       done: {kind: finish, depends_on: [ask], output: "invited {{ steps.ask.output.email }}"}
+  - name: booking
+    steps:
+      start: {kind: manual}
+      form:
+        kind: ui
+        depends_on: [start]
+        surface: booking-form
+        text: Book a table
+        await: action
+        components:
+          - {id: root, component: Column, children: [pic, head, rule, tabs, more, book]}
+          - {id: pic, component: Image, url: "https://example.com/room.png", description: The room}
+          - {id: head, component: Row, children: [ic, title]}
+          - {id: ic, component: Icon, name: event}
+          - {id: title, component: Text, text: Your table}
+          - {id: rule, component: Divider}
+          - {id: tabs, component: Tabs, tabs: [{title: When, child: day}, {title: Guests, child: guests}]}
+          - id: day
+            component: DateTimeInput
+            label: Day
+            value: {"@path": /day}
+            "@checks": [{condition: {"@call": required, args: {value: {"@path": /day}}}, message: Pick a day.}]
+          - {id: guests, component: Slider, label: Guests, min: 1, max: 8, value: {"@path": /guests}}
+          - {id: more, component: Modal, trigger: more_t, content: note}
+          - {id: more_t, component: Text, text: Add a note}
+          - {id: note, component: TextField, label: Note, value: {"@path": /note}}
+          - id: book
+            component: Button
+            child: book_t
+            action: {event: {name: book, context: {day: {"@path": /day}, guests: {"@path": /guests}, note: {"@path": /note}}}}
+            "@checks": [{condition: {"@call": required, args: {value: {"@path": /day}}}, message: Pick a day first.}]
+          - {id: book_t, component: Text, text: Book}
+        data: {day: "", guests: 2, note: ""}
+      done: {kind: finish, depends_on: [form], output: "booked {{ steps.form.output.context.day }} for {{ steps.form.output.context.guests }}"}
 `;
 
 /** What the official renderer (the web UI's) resolves component `id` of `surface` to. */
@@ -272,4 +306,36 @@ test('live: a human step asked with ui: checks its form in the client, and the a
   await client.act(p.action, actionTarget(surface, tasks));
   const done = await completed(client, log, task.id);
   assert.match(JSON.stringify(done), /invited grace@example\.com/);
+});
+
+test('live: every basic catalog component a ui step paints is drawn and bound in the TUI, and agrees with the web renderer', { skip }, async (t) => {
+  const { client, log } = await daemon(t);
+  const task = await asked(client, log, 'booking');
+  const tasks = new Map([[task.id, task]]);
+  const [surface] = surfacesOf(tasks.values(), task.contextId);
+  assert.equal(surface?.id, 'booking-form');
+  const text = renderSurface(surface).map((l) => l.text).join('\n');
+  for (const name of TEXT_COMPONENTS) assert.ok(!text.includes(`[${name}]`), `${name}:\n${text}`);
+  assert.match(text, /▣ Image: The room · https:\/\/example\.com\/room\.png/);
+  assert.match(text, /▦ {2}Your table/);
+  assert.match(text, /\[When\] │ {2}Guests/);
+  assert.match(text, /Day: YYYY-MM-DD\n {6}✗ Pick a day\./);
+  assert.deepEqual(webProps(surface, 'day').validationErrors, ['Pick a day.']);
+  assert.equal(webProps(surface, 'book').isValid, false);
+
+  let edits = new Map();
+  const find = (id) => focusables(surface, edits).find((f) => f.id === id);
+  assert.equal(press(surface, edits, find('book')).kind, 'blocked');
+  edits = typeDate(edits, surface, find('day'), '2026-03-07');
+  edits = switchTab(edits, surface, find('tabs'), 1);
+  edits = slide(slide(edits, surface, find('guests'), 1), surface, find('guests'), 1);
+  edits = setModal(edits, surface, 'more', true);
+  edits = edit(edits, surface, find('note'), 'by the window');
+  edits = setModal(edits, surface, 'more', false);
+  const p = press(surface, edits, find('book'));
+  assert.equal(p.kind, 'action');
+  assert.deepEqual(p.action.action.context, { day: '2026-03-07', guests: 4, note: 'by the window' });
+  await client.act(p.action, actionTarget(surface, tasks));
+  const done = await completed(client, log, task.id);
+  assert.match(JSON.stringify(done), /booked 2026-03-07 for 4/);
 });

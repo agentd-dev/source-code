@@ -400,6 +400,10 @@ fn top_level_properties(
                     "enabled": { "type": "boolean", "description": "accept CreateTaskPushNotificationConfig and deliver on transitions" },
                     "allow_private": { "type": "boolean", "description": "permit webhook targets on private / loopback addresses (a separate and larger decision — a peer could otherwise reach agentd's own surfaces or a cloud metadata endpoint)" },
                     "allow": { "type": "array", "items": { "type": "string" }, "description": "under security.egress: closed, the push targets admitted beside the peers' endpoints: URL prefixes (scheme, authority, path on a segment boundary)" } } } } }));
+    m.insert("a2ui".to_string(), json!({ "type": "object", "additionalProperties": false,
+                "description": "A2UI (RFC 0059 §5): the catalogs agentd paints surfaces with beside the basic catalog, which it always holds. Never fetched over the network. Operator-only, reloadable",
+                "properties": {
+                "catalogs": { "type": "array", "items": { "type": "string" }, "description": "A2UI 1.0 catalog definition files (catalogId, protocolVersion \"1.0\", components): absolute, or relative to the first configuration file's directory; a catalogId already held refuses the load" } } }));
     m.insert("webhooks".to_string(), json!({ "type": "object", "additionalProperties": false, "properties": {
                 "listen": { "type": "string", "description": "https://host:port (loopback http:// for dev) — the inbound webhook surface" },
                 "url": { "type": "string", "description": "the URL the listener is reached at from outside (https://host[:port][/prefix]); callback URLs are built on it" },

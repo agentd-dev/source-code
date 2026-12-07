@@ -184,6 +184,9 @@ pub struct Settings {
     /// instance — is started with beyond its allow-listed environment.
     pub spawn: Spawn,
     pub a2a: A2a,
+    /// A2UI (RFC 0059 §5): the catalogs agentd paints surfaces with beside
+    /// the basic catalog.
+    pub a2ui: A2ui,
     /// The inbound webhook HTTP surface: a dedicated listener for `webhook`
     /// start nodes and `wait: {on: webhook}` callbacks.
     pub webhooks: Webhooks,
@@ -1309,6 +1312,11 @@ pub const OPERATOR_ONLY: &[&str] = &[
     // A second door into the same engine (RFC 0059 §7): who may come in, and
     // where, is the deployment's.
     "a2a.agui",
+    // Catalog files on the host (RFC 0059 §7): a path a document could
+    // point anywhere, whose `instructions` become text the model is told.
+    // A document's own components would be an inline catalog, which agentd
+    // does not accept (`acceptsInlineCatalogs: false`).
+    "a2ui",
     "a2a.inbound_tokens",
     "a2a.introspection",
     "a2a.blocking_wait",
@@ -5589,6 +5597,24 @@ pub struct A2aAgui {
     pub path: String,
 }
 
+/// A2UI (RFC 0059 §5, §7): the catalog files agentd may paint surfaces
+/// with, beside the basic catalog it always holds. Catalogs are read from
+/// these files and never fetched over the network; a renderer offered one
+/// agentd does not hold is offered nothing.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct A2ui {
+    /// A2UI 1.0 catalog definitions (`catalogId`, `protocolVersion: "1.0"`,
+    /// `components`): absolute, or relative to the directory of the first
+    /// configuration file (the working directory when there is none).
+    /// Reloadable: a reload reads them again.
+    pub catalogs: Vec<String>,
+    /// The catalogs, read at load: the basic catalog and the files above.
+    /// Derived, never written.
+    #[serde(skip)]
+    pub loaded: crate::a2ui::Catalogs,
+}
+
 /// The AG-UI door's path when `a2a.agui.path` is unset.
 pub const DEFAULT_AGUI_PATH: &str = "/agui";
 
@@ -8248,6 +8274,11 @@ pub fn load_with(
             .find(|p| p.is_dir())
             .map(|p| p.to_string_lossy().into_owned());
     }
+    // --- A2UI catalogs: read here, so a reload reads them again and one
+    //     that does not load refuses the load (RFC 0059 §7). ---
+    let base = config_dirs(&config_paths).into_iter().next();
+    settings.a2ui.loaded = crate::a2ui::Catalogs::load(&settings.a2ui.catalogs, base.as_deref())
+        .map_err(|e| usage(e.join("; ")))?;
     // --- sugar: `agentd --instruction X` with no workflows, in a job ---
     //
     // Decided HERE, on the TYPED settings, not on the raw document: only after
@@ -12748,6 +12779,9 @@ pub const RESTART_ONLY_PATHS: &[&str] = &[
 /// one of the two lists, and prefer [`RESTART_ONLY_PATHS`] when unsure: a
 /// refusal an operator can see beats an apply that lied.
 pub const RELOADABLE_PATHS: &[&str] = &[
+    // Read again by every reload's load (`Settings::a2ui.loaded`), which the
+    // swap installs; a catalog that no longer loads refuses the reload.
+    "a2ui",
     "a2a.cors",
     "a2a.introspection",
     "a2a.peers",

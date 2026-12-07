@@ -39,6 +39,7 @@ pub mod exit; // the public exit-code table + terminal-status -> code map
 pub mod governor; // token governor: windowed durable budgets + shedding tactics
 pub mod identity; // instance identity from the Kubernetes downward API (env-only)
 pub mod intel; // intelligence client + provider adapters
+pub mod jsonpatch; // dependency-free JSON Patch (RFC 6902): ui.state patches, AG-UI STATE_DELTA
 pub mod jsonschema; // dependency-free JSON Schema subset validator (tool contracts, workflow schemas)
 pub mod mcp; // MCP client (to servers) + the A2A peer client + test mocks
 // Transport primitives live in the reusable `net` crate; re-exported so

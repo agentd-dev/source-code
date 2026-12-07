@@ -938,7 +938,15 @@ impl Runtime {
             // A gate on the task a live turn answers ends, and the turn
             // goes on to settle that task itself; a gate's own task ends
             // with it.
-            let turn_settles = self.event_to_task.values().any(|t| t == task);
+            // So does a gate on a run's task while the run goes on: a step
+            // gate's deadline is also its wait-record's, and whichever fires
+            // first, the step's `on_error` decides how the run (and so its
+            // task) ends — never the gate.
+            let turn_settles = self.event_to_task.values().any(|t| t == task)
+                || self
+                    .runs
+                    .values()
+                    .any(|r| !r.status.is_terminal() && r.task.as_deref() == Some(task));
             if let Some(t) = self.tasks.get_mut(task) {
                 t.close_ask();
                 let state = if turn_settles {

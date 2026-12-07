@@ -612,6 +612,25 @@ fn a_run_whose_gate_timed_out_into_its_end_keeps_its_task_completed() {
     std::fs::remove_file(&cfg).ok();
 }
 
+/// …and one whose step fails on the timeout ends its task failed: the run's
+/// end settles the task, whichever of the gate's and the wait-record's
+/// deadlines fired first.
+#[test]
+fn a_run_whose_gate_timed_out_and_failed_fails_its_task() {
+    let llm = spawn_mock_llm(&json!({"turns": [{"content": "unused"}]}));
+    let extra = "workflows:\n  - name: approve\n    steps:\n      s: {kind: manual}\n      gate: {kind: human, question: \"Approve?\", timeout: 1s, depends_on: [s]}\n      f: {kind: finish, depends_on: [gate], status: completed, output: \"went on\"}\n";
+    let (_daemon, addr, cfg) = spawn_bound(|port| base_config(&llm.uri, port, false, extra));
+    let started = command(&addr, "workflow.run", json!({"workflow": "approve"}));
+    let task_id = started["task"]["id"].as_str().unwrap().to_string();
+    wait_task(&addr, &task_id, 10, "the gate", |t| {
+        t["status"]["state"] == "TASK_STATE_INPUT_REQUIRED"
+    });
+    wait_task(&addr, &task_id, 10, "the run's end", |t| {
+        t["status"]["state"] == "TASK_STATE_FAILED"
+    });
+    std::fs::remove_file(&cfg).ok();
+}
+
 /// A gate with a schema answers in that shape: the step's output is the
 /// shaped answer, so a later step reads `steps.<gate>.output.<field>` —
 /// which never resolved while the output was the reply text.

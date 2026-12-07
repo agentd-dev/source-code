@@ -26,7 +26,7 @@
     "build:web": "node build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.web.json",
     "test": "npm run build:node && node --test --test-force-exit test/*.test.mjs",
-    "test:live": "npm run build && node --test test/live.e2e.mjs",
+    "test:live": "npm run build && node --test test/live.e2e.mjs test/a2ui-workflow.e2e.mjs",
     "test:stock": "npm run build:node && node --test test/stock.e2e.mjs test/stock/peer.e2e.mjs && \"${AGENTD_STOCK_PYTHON:-python3}\" test/stock/sdk_client.py",
     "start": "node dist/tui/cli.js",
     "frames": "npm run build:node && node tools/frames.mjs > ../docs/_generated/tui-frames.json && node tools/frames-md.mjs"

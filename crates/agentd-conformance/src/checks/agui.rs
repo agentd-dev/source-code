@@ -69,7 +69,7 @@ pub fn checks() -> Vec<Check> {
         Check {
             id: "ag-ui/usage",
             category: Category::AgUi,
-            desc: "RUN_FINISHED.usage is one TokenUsage per model with the calls' input and output tokens and their total; a run that resumes an interrupted one reports only the calls it made itself, and a run that made no call carries no usage",
+            desc: "RUN_FINISHED.usage is one TokenUsage per model with the calls' input and output tokens and their total, and cachedInputTokens and reasoningTokens where the provider reported them — absent, never zero, where it did not; a run that resumes an interrupted one reports only the calls it made itself, and a run that made no call carries no usage",
             run: usage,
         },
     ]
@@ -625,7 +625,9 @@ fn usage(h: &Harness) -> Outcome {
             h,
             &json!({"turns": [
                 {"tool_calls": [{"name": "ask_human", "arguments": {"question": "Go?"}}],
-                 "usage": {"prompt_tokens": 100, "completion_tokens": 10}},
+                 "usage": {"prompt_tokens": 100, "completion_tokens": 10,
+                           "prompt_tokens_details": {"cached_tokens": 40},
+                           "completion_tokens_details": {"reasoning_tokens": 3}}},
                 {"content": "Went.", "usage": {"prompt_tokens": 50, "completion_tokens": 5}}
             ]}),
             "mock",
@@ -635,8 +637,14 @@ fn usage(h: &Harness) -> Outcome {
         let one = run(&d.addr, &input("t-use", "r-1", history.clone()))?;
         ensure(
             last(&one)["usage"]
-                == json!([{"model": "mock", "inputTokens": 100, "outputTokens": 10, "totalTokens": 110}]),
-            || format!("the interrupted run's own call: {}", last(&one)),
+                == json!([{"model": "mock", "inputTokens": 100, "outputTokens": 10, "totalTokens": 110,
+                           "cachedInputTokens": 40, "reasoningTokens": 3}]),
+            || {
+                format!(
+                    "the interrupted run's own call, with the parts the provider named: {}",
+                    last(&one)
+                )
+            },
         )?;
         let id = last(&one)["outcome"]["interrupts"][0]["id"].clone();
         let mut resume = input("t-use", "r-2", history.clone());
@@ -645,7 +653,11 @@ fn usage(h: &Harness) -> Outcome {
         ensure(
             last(&two)["usage"]
                 == json!([{"model": "mock", "inputTokens": 50, "outputTokens": 5, "totalTokens": 55}]),
-            || format!("the resuming run reports only its own call: {two:#?}"),
+            || {
+                format!(
+                    "the resuming run reports only its own call, and no part its provider did not name: {two:#?}"
+                )
+            },
         )?;
         // Nothing new: no call, no usage — never zeros.
         let three = run(&d.addr, &input("t-use", "r-3", history))?;

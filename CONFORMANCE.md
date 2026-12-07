@@ -115,7 +115,7 @@ skip.
 | `ag-ui/shared-state` | a workflow's ui.state patches are told as STATE_DELTA against the input's state and a set as STATE_SNAPSHOT, the replayed state equalling the thread's; a run that brings no state is given STATE_SNAPSHOT first, and one bringing the thread's own is told nothing |
 | `ag-ui/a2ui-activity-and-action` | a run whose context carries the A2UI middleware's catalog entry is told a gate's form as ACTIVITY_SNAPSHOT (activityType a2ui-surface, replace, the A2UI operations) before its interrupt, and forwardedProps.a2uiAction on that surface answers the gate |
 | `ag-ui/reasoning` | the capabilities declare reasoning; a reasoning model's readable summary is told as REASONING_START, a reasoning message, REASONING_END before the call or the text it led to, and its encrypted reasoning is never sent — no REASONING_ENCRYPTED_VALUE, no encrypted bytes in the stream or a later snapshot |
-| `ag-ui/usage` | RUN_FINISHED.usage is one TokenUsage per model with the calls' input and output tokens and their total; a run that resumes an interrupted one reports only the calls it made itself, and a run that made no call carries no usage |
+| `ag-ui/usage` | RUN_FINISHED.usage is one TokenUsage per model with the calls' input and output tokens and their total, and cachedInputTokens and reasoningTokens where the provider reported them — absent, never zero, where it did not; a run that resumes an interrupted one reports only the calls it made itself, and a run that made no call carries no usage |
 
 ### `auth`
 

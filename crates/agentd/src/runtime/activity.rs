@@ -219,36 +219,89 @@ impl Runtime {
     /// Record one model call of `node`'s (a `turn.usage` progress frame) in
     /// the usage ledger, under the conversation or the run it serves.
     fn usage_recorded(&mut self, node: NodeId, fields: &Value) {
-        let (ctx, run) = match self.children.get(node).map(|c| &c.kind) {
-            Some(ChildKind::RootTurn { ctx, .. }) => (Some(ctx.clone()), None),
-            Some(ChildKind::Think { ctx, .. }) => (ctx.clone(), None),
-            Some(ChildKind::StepTurn { run, .. }) => (None, Some(run.clone())),
-            _ => (None, None),
-        };
+        let (ctx, run, task) = self.usage_owner(node);
         self.usage_ledger.record(
             now_ms(),
             ctx.as_deref(),
             run.as_deref(),
+            task.as_deref(),
             fields["provider"].as_str(),
             fields["model"].as_str(),
             serde_json::from_value(fields["usage"].clone()).unwrap_or_default(),
         );
     }
 
-    /// Record a subagent's model call in the usage ledger, under the
-    /// conversation or the run that spawned it. A subagent reports its
-    /// tokens alone, so the entry names no provider or model.
-    pub(crate) fn subagent_usage_recorded(&mut self, handle: &str, u: crate::wire::intel::Usage) {
-        let by = self
-            .subagents
-            .get(handle)
-            .and_then(|s| s.requested_by.clone());
-        let ctx = by.as_ref().and_then(|b| b["ctx"].as_str());
-        let run = by.as_ref().and_then(|b| b["run"].as_str());
-        if ctx.is_none() && run.is_none() {
-            return;
+    /// The work a model call of `node`'s was made for: its conversation,
+    /// its run, and the A2A task its turn answers. A side call (`Think`)
+    /// is the work of the turn it answers.
+    fn usage_owner(&self, node: NodeId) -> (Option<String>, Option<String>, Option<String>) {
+        let mut node = node;
+        // A side call answers a turn, never another side call: one hop.
+        for _ in 0..2 {
+            match self.children.get(node).map(|c| &c.kind) {
+                Some(ChildKind::RootTurn { ctx, event, .. }) => {
+                    #[cfg(feature = "a2a")]
+                    let task = event
+                        .as_ref()
+                        .and_then(|e| self.event_to_task.get(e).cloned());
+                    #[cfg(not(feature = "a2a"))]
+                    let task = {
+                        let _ = event;
+                        None
+                    };
+                    return (Some(ctx.clone()), None, task);
+                }
+                Some(ChildKind::StepTurn { run, .. }) => return (None, Some(run.clone()), None),
+                Some(ChildKind::Think {
+                    reply_to: Some((to, _)),
+                    ..
+                }) if *to != node => node = *to,
+                Some(ChildKind::Think { ctx, .. }) => return (ctx.clone(), None, None),
+                _ => break,
+            }
         }
-        self.usage_ledger.record(now_ms(), ctx, run, None, None, u);
+        (None, None, None)
+    }
+
+    /// Record a subagent's model call in the usage ledger, under the work
+    /// that spawned it — up its chain of parents, for a subagent a
+    /// subagent spawned. A subagent reports its tokens alone, so the entry
+    /// names no provider or model.
+    pub(crate) fn subagent_usage_recorded(&mut self, handle: &str, u: crate::wire::intel::Usage) {
+        let Some((ctx, run, task)) = self.subagent_owner(handle) else {
+            return;
+        };
+        self.usage_ledger.record(
+            now_ms(),
+            ctx.as_deref(),
+            run.as_deref(),
+            task.as_deref(),
+            None,
+            None,
+            u,
+        );
+    }
+
+    /// The conversation, run and task the subagent `handle` works for: the
+    /// first of its chain of spawners — itself, its parent, … — that names
+    /// one. `None` when none does.
+    #[allow(clippy::type_complexity)]
+    fn subagent_owner(
+        &self,
+        handle: &str,
+    ) -> Option<(Option<String>, Option<String>, Option<String>)> {
+        let mut cur = self.subagents.get(handle)?;
+        // Each hop is a distinct record: the bound only guards a cycle.
+        for _ in 0..=self.subagents.len() {
+            let by = cur.requested_by.as_ref()?;
+            let s = |k: &str| by[k].as_str().map(str::to_string);
+            let (ctx, run, task) = (s("ctx"), s("run"), s("task"));
+            if ctx.is_some() || run.is_some() || task.is_some() {
+                return Some((ctx, run, task));
+            }
+            cur = self.subagents.get(by["subagent"].as_str()?)?;
+        }
+        None
     }
 
     fn unit_of(&self, node: NodeId) -> (Option<String>, Option<String>) {

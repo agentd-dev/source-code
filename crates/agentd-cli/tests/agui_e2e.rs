@@ -845,6 +845,49 @@ fn reasoning_streams_before_what_it_led_to_and_usage_closes_the_run() {
 
 #[cfg(feature = "cel")]
 #[test]
+fn two_runs_of_one_thread_each_report_their_own_calls() {
+    // The first run's call is slow; the second run, on the same thread,
+    // begins while it is still being made.
+    let (_d, addr) = spawn(
+        &json!({"match": [
+            {"when_contains": "BETA", "content": "b",
+             "usage": {"prompt_tokens": 7, "completion_tokens": 1}},
+            {"when_contains": "ALPHA", "content": "a", "delay_ms": 1500,
+             "usage": {"prompt_tokens": 100, "completion_tokens": 1}}
+        ], "turns": [{"content": "x"}]}),
+        true,
+        "",
+    );
+    let a = {
+        let addr = addr.clone();
+        std::thread::spawn(move || {
+            run(
+                &addr,
+                &input("t-two", "r-a", json!([user("u1", "ALPHA")])),
+                ALICE,
+            )
+        })
+    };
+    std::thread::sleep(Duration::from_millis(300));
+    let b = run(
+        &addr,
+        &input("t-two", "r-b", json!([user("u2", "BETA")])),
+        ALICE,
+    );
+    let a = a.join().unwrap();
+    assert_eq!(
+        last(&a)["usage"],
+        json!([{"model": "mock", "inputTokens": 100, "outputTokens": 1, "totalTokens": 101}]),
+        "{a:#?}"
+    );
+    assert_eq!(
+        last(&b)["usage"],
+        json!([{"model": "mock", "inputTokens": 7, "outputTokens": 1, "totalTokens": 8}]),
+        "{b:#?}"
+    );
+}
+
+#[test]
 fn a_routed_workflows_agent_step_tells_its_reasoning_and_its_usage() {
     let (_d, addr) = spawn_model(
         &json!({"turns": [{"content": "The plan.", "reasoning": "weigh the options",

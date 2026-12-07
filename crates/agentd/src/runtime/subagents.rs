@@ -600,6 +600,12 @@ impl Runtime {
             .caller_trace(caller)
             .unwrap_or_else(|| self.trace.clone());
         payload.telemetry.set_trace(&trace);
+        // The A2A task the spawning work answers: whose usage the child's
+        // model calls are.
+        #[cfg(feature = "a2a")]
+        let caller_task = self.caller_task(caller);
+        #[cfg(not(feature = "a2a"))]
+        let caller_task: Option<String> = None;
         // A durable record BEFORE the spawn (restore re-spawns pending ones).
         let mut record = SubagentRecord {
             handle: handle.clone(),
@@ -615,7 +621,7 @@ impl Runtime {
             send_ids: Default::default(),
             error: None,
             requested_by: Some(
-                json!({"caller": caller.node.map(|n| n.0), "ctx": caller.ctx, "run": caller.run, "step": caller.step, "subagent": caller.subagent, "depth": depth}),
+                json!({"caller": caller.node.map(|n| n.0), "ctx": caller.ctx, "run": caller.run, "step": caller.step, "subagent": caller.subagent, "task": caller_task, "depth": depth}),
             ),
             principal: caller.principal.clone(),
             session: caller.session.clone(),

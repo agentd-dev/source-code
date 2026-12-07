@@ -41,6 +41,9 @@ pub struct UsageEntry {
     pub ctx: Option<String>,
     /// The workflow run the call was made for, when it was.
     pub run: Option<String>,
+    /// The A2A task whose turn the call was made for, when it was: what
+    /// tells two runs of one conversation's calls apart.
+    pub task: Option<String>,
     /// The provider that answered: the `intelligence.providers` name the
     /// model is on, else the connection's configured dialect; `None` when
     /// agentd does not know it.
@@ -73,11 +76,13 @@ pub struct UsageLedger {
 
 impl UsageLedger {
     /// Record one call. Nothing for a call that reported no tokens.
+    #[allow(clippy::too_many_arguments)]
     pub fn record(
         &mut self,
         at: u64,
         ctx: Option<&str>,
         run: Option<&str>,
+        task: Option<&str>,
         provider: Option<&str>,
         model: Option<&str>,
         usage: Usage,
@@ -92,6 +97,7 @@ impl UsageLedger {
             at,
             ctx: own(ctx),
             run: own(run),
+            task: own(task),
             provider: own(provider),
             model: own(model),
             usage,
@@ -208,10 +214,26 @@ mod tests {
     #[test]
     fn the_ledger_keeps_reported_calls_and_reads_them_by_work_and_time() {
         let mut l = UsageLedger::default();
-        l.record(10, Some("c1"), None, Some("p"), Some("m"), tokens(0, 0));
-        l.record(10, Some("c1"), None, Some("p"), Some("m"), tokens(5, 2));
-        l.record(20, None, Some("r1"), None, Some("m2"), tokens(7, 1));
-        l.record(30, Some("c2"), None, None, None, tokens(9, 9));
+        l.record(
+            10,
+            Some("c1"),
+            None,
+            None,
+            Some("p"),
+            Some("m"),
+            tokens(0, 0),
+        );
+        l.record(
+            10,
+            Some("c1"),
+            None,
+            Some("t1"),
+            Some("p"),
+            Some("m"),
+            tokens(5, 2),
+        );
+        l.record(20, None, Some("r1"), None, None, Some("m2"), tokens(7, 1));
+        l.record(30, Some("c2"), None, None, None, None, tokens(9, 9));
         let mine: Vec<u64> = l
             .since(15, |e| {
                 e.ctx.as_deref() == Some("c1") || e.run.as_deref() == Some("r1")
@@ -223,7 +245,7 @@ mod tests {
         let all: Vec<u64> = l.since(0, |_| true).iter().map(|e| e.seq).collect();
         assert_eq!(all, [1, 2, 3]);
         for i in 0..(KEPT as u64 + 5) {
-            l.record(40 + i, None, None, None, None, tokens(1, 1));
+            l.record(40 + i, None, None, None, None, None, tokens(1, 1));
         }
         assert_eq!(l.entries.len(), KEPT);
         assert!(l.since(0, |e| e.seq <= 3).is_empty());
@@ -236,7 +258,7 @@ mod tests {
         let mut u = tokens(100, 20);
         u.reasoning_tokens = Some(8);
         u.cached_input_tokens = Some(0);
-        l.record(1, None, None, None, Some("m"), u);
+        l.record(1, None, None, None, None, Some("m"), u);
         let v = l.since(0, |_| true)[0].to_value();
         assert_eq!(v["reasoning_tokens"], 8);
         assert_eq!(

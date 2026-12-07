@@ -284,6 +284,21 @@ impl Usage {
     pub fn total(&self) -> u64 {
         self.input_tokens + self.output_tokens
     }
+
+    /// `o`'s tokens added to these: every total, and each part either
+    /// reported — unreported only where neither did.
+    pub fn add(&mut self, o: Usage) {
+        let part = |a: Option<u64>, b: Option<u64>| match (a, b) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+        };
+        self.input_tokens += o.input_tokens;
+        self.output_tokens += o.output_tokens;
+        self.reasoning_tokens = part(self.reasoning_tokens, o.reasoning_tokens);
+        self.cached_input_tokens = part(self.cached_input_tokens, o.cached_input_tokens);
+        self.cache_write_input_tokens =
+            part(self.cache_write_input_tokens, o.cache_write_input_tokens);
+    }
 }
 
 /// A response from the intelligence endpoint, normalized across providers.
@@ -323,6 +338,42 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(u.total(), 125);
+    }
+
+    /// Two calls' usage summed keeps every part either reported: an
+    /// emulated decision's retry adds to the first call, never replaces it.
+    #[test]
+    fn usage_adds_every_part() {
+        let mut first = Usage {
+            input_tokens: 100,
+            output_tokens: 20,
+            cached_input_tokens: Some(80),
+            reasoning_tokens: Some(5),
+            ..Default::default()
+        };
+        first.add(Usage {
+            input_tokens: 130,
+            output_tokens: 10,
+            cached_input_tokens: Some(100),
+            cache_write_input_tokens: Some(30),
+            ..Default::default()
+        });
+        assert_eq!(
+            first,
+            Usage {
+                input_tokens: 230,
+                output_tokens: 30,
+                reasoning_tokens: Some(5),
+                cached_input_tokens: Some(180),
+                cache_write_input_tokens: Some(30),
+            }
+        );
+        let mut none = Usage::default();
+        none.add(Usage::default());
+        assert_eq!(
+            none.cached_input_tokens, None,
+            "unreported stays unreported"
+        );
     }
 
     #[test]

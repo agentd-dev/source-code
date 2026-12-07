@@ -550,8 +550,8 @@ impl Endpoint {
                 let (again, l) = self.complete_once(&chat, timeout, deadline, trace)?;
                 latency += l;
                 resp = again;
-                resp.usage.input_tokens += first.input_tokens;
-                resp.usage.output_tokens += first.output_tokens;
+                // Both calls' tokens, every part of them.
+                resp.usage.add(first);
                 resp.decision =
                     decisions::parse_emulated(resp.text.as_deref().unwrap_or(""), d).ok();
             }

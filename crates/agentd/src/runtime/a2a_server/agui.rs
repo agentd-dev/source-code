@@ -405,12 +405,19 @@ impl Runtime {
             .as_deref()
             .map(|c| self.ui_state_view(c))
             .unwrap_or(Value::Null);
-        // The model calls made for the thread's turns and the followed runs
-        // since the run began — their subagents' too.
+        // The model calls made for the turns of the tasks this run follows
+        // and for the runs they track since the run began — their
+        // subagents' too, a subagent's subagents' through its parents. A
+        // call of another run of the same thread is that run's.
+        let task_ids: Vec<&str> = tasks
+            .iter()
+            .filter(|t| t["state"] != "gone")
+            .filter_map(|t| t["id"].as_str())
+            .collect();
         let usage: Vec<Value> = self
             .usage_ledger
             .since(usage_since_ms, |e| {
-                (e.ctx.is_some() && e.ctx == conversation)
+                e.task.as_deref().is_some_and(|t| task_ids.contains(&t))
                     || e.run.as_deref().is_some_and(|r| run_ids.contains(&r))
             })
             .into_iter()

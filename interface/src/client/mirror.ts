@@ -12,6 +12,7 @@
 
 import { normalizeTask } from './client.js';
 import { COMMAND_DATA_KEY } from './ext.js';
+import { actionText } from './a2ui.js';
 import { workflowNames } from './composer.js';
 import {
   Activity,
@@ -663,6 +664,10 @@ export class Mirror {
       if (m.role === 'ROLE_USER' && m.text.length > 0) {
         this.claimEcho(m.messageId, t.id, key);
         place({ key, ctx: t.contextId, kind: 'user', text: m.text, taskId: t.id, principal: t.principal, pending: false }, i);
+      } else if (m.role === 'ROLE_USER' && m.a2ui !== undefined && m.a2ui.length > 0) {
+        // An action on a surface: the person's input, shown as what they did.
+        this.claimEcho(m.messageId, t.id, key);
+        place({ key, ctx: t.contextId, kind: 'user', text: m.a2ui.map(actionText).join('\n'), taskId: t.id, principal: t.principal, pending: false }, i);
       } else if (m.role === 'ROLE_USER' && m.data.length > 0) {
         const env = obj(obj(m.data[0])?.[COMMAND_DATA_KEY]);
         place(

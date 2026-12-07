@@ -13,6 +13,7 @@
 import { ClientError, Endpoint, Json } from './types.js';
 import { call, CallOptions, rpcStream } from './wire.js';
 import { COMMAND_DATA_KEY, COMMAND_EXTENSION, STRUCTURED_INPUT_EXTENSION } from './ext.js';
+import { a2uiPart, RENDERER_CAPABILITIES_KEY, rendererCapabilities } from './a2ui.js';
 
 /**
  * The eleven JSON-RPC methods of A2A 1.0 (the `A2AService` rpcs). The client
@@ -59,6 +60,16 @@ export interface MessageTarget {
 }
 
 /**
+ * The metadata every message carries: the A2UI renderer both clients are
+ * (`a2uiRendererCapabilities`, the basic catalog). A2UI capabilities are per
+ * message, so a send without them is a turn in which the agent paints
+ * nothing; any agent that does not speak A2UI ignores the key.
+ */
+function metadata(): Obj {
+  return { [RENDERER_CAPABILITIES_KEY]: rendererCapabilities() };
+}
+
+/**
  * A natural-language message. `role` is required (the official SDKs refuse a
  * message without one). A `taskId` is never sent with a `contextId`: the
  * server infers the context from the task, and two ids that could disagree
@@ -66,7 +77,21 @@ export interface MessageTarget {
  * than checked somewhere else.
  */
 export function userMessage(text: string, to: MessageTarget = {}): Obj {
-  const m: Obj = { role: 'ROLE_USER', messageId: to.messageId ?? newMessageId(), parts: [{ text }] };
+  const m: Obj = { role: 'ROLE_USER', messageId: to.messageId ?? newMessageId(), parts: [{ text }], metadata: metadata() };
+  if (to.taskId) m.taskId = to.taskId;
+  else if (to.contextId) m.contextId = to.contextId;
+  return m;
+}
+
+/**
+ * A user's action on an A2UI surface: one `application/a2ui+json` DataPart
+ * whose `data` is the list holding the `action` message. On the task that
+ * painted the surface while it can take a message, else in its conversation
+ * — an action on a surface no gate waits on is the conversation's next user
+ * message.
+ */
+export function actionMessage(action: Json, to: MessageTarget = {}): Obj {
+  const m: Obj = { role: 'ROLE_USER', messageId: to.messageId ?? newMessageId(), parts: [a2uiPart([action])], metadata: metadata() };
   if (to.taskId) m.taskId = to.taskId;
   else if (to.contextId) m.contextId = to.contextId;
   return m;
@@ -86,6 +111,7 @@ export function structuredMessage(data: Json, to: { taskId: string; requestId?: 
     taskId: to.taskId,
     parts: [{ data, metadata: { [STRUCTURED_INPUT_EXTENSION]: tag } }],
     extensions: [STRUCTURED_INPUT_EXTENSION],
+    metadata: metadata(),
   };
 }
 
@@ -105,6 +131,7 @@ export function commandMessage(op: string, args: Obj = {}, to: { messageId?: str
     messageId: to.messageId ?? newMessageId(),
     parts: [{ data: { [COMMAND_DATA_KEY]: { ...args, op } }, mediaType: 'application/json' }],
     extensions: [COMMAND_EXTENSION],
+    metadata: metadata(),
   };
   if (to.contextId) m.contextId = to.contextId;
   return m;

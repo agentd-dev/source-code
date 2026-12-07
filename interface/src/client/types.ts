@@ -55,8 +55,16 @@ export interface HistoryMessage {
   role: 'ROLE_USER' | 'ROLE_AGENT';
   /** Every text part, joined with '\n'. */
   text: string;
-  /** Every data part's `data`. */
+  /** Every data part's `data`, except A2UI's. */
   data: Json[];
+  /** The A2UI messages its `application/a2ui+json` parts carry: a surface painted, or an action sent. */
+  a2ui?: Json[];
+}
+
+/** A2UI messages one message of a task carried ({@link TaskView.a2ui}). */
+export interface A2uiBlock {
+  messageId: string;
+  messages: Json[];
 }
 
 /**
@@ -93,6 +101,12 @@ export interface TaskView {
    * agentd's extensions.
    */
   inputRequest?: InputRequest;
+  /**
+   * The A2UI messages the agent painted on this task, oldest first: its
+   * history's agent messages, then its status message when history does not
+   * already hold it. Core protocol data, like {@link inputRequest}.
+   */
+  a2ui?: A2uiBlock[];
   /**
    * Where a gate is also announced: the channel the operator's
    * `agent.gate_channels` names for it. It never decides who answers.

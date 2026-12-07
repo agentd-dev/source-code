@@ -15,7 +15,9 @@
  * class only forwards intent and reads projections.
  */
 
+import { a2uiMessagesOf, isA2uiPart } from './a2ui.js';
 import {
+  A2uiBlock,
   ClientError,
   ConsentGate,
   Endpoint,
@@ -30,7 +32,7 @@ import {
   TaskView,
 } from './types.js';
 import { call, CallOptions, rpcStream } from './wire.js';
-import { A2aClient, commandMessage, ListQuery, structuredMessage, userMessage } from './a2a.js';
+import { A2aClient, actionMessage, commandMessage, ListQuery, MessageTarget, structuredMessage, userMessage } from './a2a.js';
 import type { Capabilities } from './discovery.js';
 import {
   COMMAND_EXTENSION,
@@ -62,17 +64,17 @@ function epochMs(v: Json | undefined): number | undefined {
   return Number.isNaN(ms) ? undefined : ms;
 }
 
-/** The text parts of a part list, joined; and its data parts. */
-function partsOf(parts: Json | undefined): { text: string[]; data: Json[] } {
+/** The text parts of a part list, joined; its data parts; and its A2UI messages apart. */
+function partsOf(parts: Json | undefined): { text: string[]; data: Json[]; a2ui: Json[] } {
   const text: string[] = [];
   const data: Json[] = [];
   for (const raw of Array.isArray(parts) ? parts : []) {
     const p = obj(raw);
     if (!p) continue;
     if (typeof p.text === 'string' && p.text.length > 0) text.push(p.text);
-    else if (p.data !== undefined) data.push(p.data);
+    else if (p.data !== undefined && !isA2uiPart(p)) data.push(p.data);
   }
-  return { text, data };
+  return { text, data, a2ui: a2uiMessagesOf(parts) };
 }
 
 /**
@@ -196,15 +198,29 @@ export function normalizeTask(t: Json, o: NormalizeOptions = {}): TaskView | nul
     artifactData.push(...p.data);
   }
   const history: HistoryMessage[] = [];
+  const a2ui: A2uiBlock[] = [];
   for (const raw of Array.isArray(task.history) ? task.history : []) {
     const m = obj(raw);
     const role = m?.role;
     const messageId = str(m?.messageId);
     if (!m || messageId === undefined || (role !== 'ROLE_USER' && role !== 'ROLE_AGENT')) continue;
     const p = partsOf(m.parts);
-    history.push({ messageId, role, text: p.text.join('\n'), data: p.data });
+    const h: HistoryMessage = { messageId, role, text: p.text.join('\n'), data: p.data };
+    if (p.a2ui.length > 0) {
+      h.a2ui = p.a2ui;
+      if (role === 'ROLE_AGENT') a2ui.push({ messageId, messages: p.a2ui });
+    }
+    history.push(h);
   }
-  const message = partsOf(obj(status?.message)?.parts).text;
+  const statusMessage = obj(status?.message);
+  const statusParts = partsOf(statusMessage?.parts);
+  const message = statusParts.text;
+  // The status message is usually in history too (agentd enters every status
+  // into the conversation): painted once, not twice.
+  const statusId = str(statusMessage?.messageId);
+  if (statusParts.a2ui.length > 0 && (statusId === undefined || !history.some((h) => h.messageId === statusId))) {
+    a2ui.push({ messageId: statusId ?? '', messages: statusParts.a2ui });
+  }
   const view: TaskView = {
     id,
     contextId: str(task.contextId) ?? '',
@@ -215,6 +231,7 @@ export function normalizeTask(t: Json, o: NormalizeOptions = {}): TaskView | nul
     updated: epochMs(status?.timestamp) ?? 0,
   };
   if (message.length > 0) view.message = message.join('\n');
+  if (a2ui.length > 0) view.a2ui = a2ui;
   const request = inputRequestOf(obj(status?.message)?.parts);
   if (request) view.inputRequest = request;
   const ann = o.annotations === false ? undefined : obj(obj(task.metadata)?.[TASK_ANNOTATIONS_EXTENSION]);
@@ -352,6 +369,19 @@ export class AgentdClient {
     data: Json,
   ): Promise<{ task: TaskView | null; reply?: Json; messageId: string }> {
     const message = structuredMessage(data, { taskId, requestId: request.id });
+    const messageId = message.messageId as string;
+    const r = await this.a2a.sendMessage(message, { returnImmediately: true }, this.core());
+    const task = r.task ? normalizeTask(r.task, this.annotationsIn(r.echo)) : null;
+    return r.message ? { task, reply: r.message, messageId } : { task, messageId };
+  }
+
+  /**
+   * Send a user's action on an A2UI surface (an A2UI `action` message, see
+   * {@link actionMessage}) to `to`: the task that painted the surface, or
+   * its conversation once that task has ended.
+   */
+  async act(action: Json, to: Pick<MessageTarget, 'taskId' | 'contextId'>): Promise<{ task: TaskView | null; reply?: Json; messageId: string }> {
+    const message = actionMessage(action, to);
     const messageId = message.messageId as string;
     const r = await this.a2a.sendMessage(message, { returnImmediately: true }, this.core());
     const task = r.task ? normalizeTask(r.task, this.annotationsIn(r.echo)) : null;

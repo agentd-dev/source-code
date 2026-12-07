@@ -543,10 +543,12 @@ test('a2a.ts messages', async (t) => {
 
   // A natural-language message: ROLE_USER, and a taskId is never paired with
   // a contextId.
+  // Every message says the client renders the A2UI basic catalog.
+  const metadata = { a2uiRendererCapabilities: { '1.0': { supportedCatalogIds: ['https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json'] } } };
   const plain = userMessage('hi', { messageId: 'm1', contextId: 'c1' });
-  assert.deepEqual(plain, { role: 'ROLE_USER', messageId: 'm1', parts: [{ text: 'hi' }], contextId: 'c1' });
+  assert.deepEqual(plain, { role: 'ROLE_USER', messageId: 'm1', parts: [{ text: 'hi' }], metadata, contextId: 'c1' });
   const answer = userMessage('yes', { messageId: 'm2', contextId: 'c1', taskId: 't1' });
-  assert.deepEqual(answer, { role: 'ROLE_USER', messageId: 'm2', parts: [{ text: 'yes' }], taskId: 't1' });
+  assert.deepEqual(answer, { role: 'ROLE_USER', messageId: 'm2', parts: [{ text: 'yes' }], metadata, taskId: 't1' });
   assert.match(userMessage('x').messageId, /^ui-[0-9a-z]+-\d+$/);
 
   // A command: one application/json DataPart under the envelope key, marked
@@ -557,6 +559,7 @@ test('a2a.ts messages', async (t) => {
     messageId: 'm3',
     parts: [{ data: { [COMMAND_DATA_KEY]: { op: 'workflow.run', workflow: 'deploy' } }, mediaType: 'application/json' }],
     extensions: [COMMAND_EXTENSION],
+    metadata,
     contextId: 'c1',
   });
   assert.equal('taskId' in cmd, false);

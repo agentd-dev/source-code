@@ -23,6 +23,7 @@ const TITLES = {
   'agentd tui — a subagent\'s log': 'subagent-log',
   'agentd tui — debug': 'debug',
   'agentd tui — a question asked as a form': 'a2ui-surface',
+  'agentd tui — two forms, checked': 'a2ui-stack',
 };
 
 /** The colour codes chalk emits. The MARKDOWN gets the stripped text — a fence

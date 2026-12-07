@@ -71,10 +71,10 @@ import {
   inert,
   actionTarget,
   actionText,
-  buttonAction,
   focusables,
   optionCount,
   pickOption,
+  press,
   renderSurface,
   setText,
   surfacesOf,
@@ -83,7 +83,7 @@ import {
 } from '../client/index.js';
 import type { Credential, Edits, Failure, Layout, LoginOption, MirrorState, TaskView } from '../client/index.js';
 import { GatePrompt, gateOptions, gateRows } from './parts/gate.js';
-import { SurfaceView, surfaceHint, surfaceRows } from './parts/surface.js';
+import { FORM_KEYS, SurfaceView, stackRows, stackWindows, surfaceHint } from './parts/surface.js';
 import { theme } from './theme.js';
 import { Transcript } from './parts/transcript.js';
 import { TaskList } from './parts/tasks.js';
@@ -525,27 +525,37 @@ export function App(props: AppProps): React.JSX.Element {
     setGatePick([]);
   }, [gate?.id]);
 
-  // The A2UI surface this conversation shows: the newest one its tasks
-  // painted (RFC 0059 §5.4). What the person typed, ticked and picked is
-  // held beside it (`edits`), so the surface rebuilt from the tasks on every
-  // change keeps them; `uiFocus` is the input that has the keys, if any.
-  const surface = surfacesOf(s.tasks.values(), ctx).at(-1);
+  // The A2UI surfaces this conversation shows (RFC 0059 §5.4): every live
+  // one its tasks painted, oldest first. What the person typed, ticked and
+  // picked is held beside them (`edits`, keyed by each surface's
+  // generation), so the surfaces rebuilt from the tasks on every change keep
+  // it; `uiFocus` is the input that has the keys, if any, named by its
+  // surface, the surface's generation (a repaint drops the focus) and its key.
+  const surfaces = surfacesOf(s.tasks.values(), ctx);
   const [edits, setEdits] = useState<Edits>(() => new Map());
   const [uiFocus, setUiFocus] = useState<string | null>(null);
   const [uiCursor, setUiCursor] = useState<ReadonlyMap<string, number>>(() => new Map());
   // A gate that painted a surface and also asked with Structured Input can
   // be answered with its form instead: ctrl+f switches.
   const [asForm, setAsForm] = useState(false);
-  const surfaceKey = surface ? `${surface.id}\u0000${surface.generation}` : '';
   useEffect(() => {
-    setUiFocus(null);
     setAsForm(false);
-  }, [surfaceKey]);
-  const gateSurface = surface !== undefined && gate !== undefined && surface.taskId === gate.id;
-  const surfaceShown = screen === 'chat' && surface !== undefined && !(gateSurface && asForm);
-  const surfaceFocusables = surface ? focusables(surface, edits) : [];
-  const focused = surfaceShown && uiFocus !== null ? surfaceFocusables.find((f) => f.key === uiFocus) : undefined;
-  const surfaceLines = surface && surfaceShown ? renderSurface(surface, { edits, focus: focused?.key, cursor: uiCursor }) : [];
+  }, [gate?.id]);
+  const gateSurfaceOf = gate !== undefined ? surfaces.find((x) => x.taskId === gate.id) : undefined;
+  const shownSurfaces = screen === 'chat' ? surfaces.filter((x) => !(asForm && x === gateSurfaceOf)) : [];
+  const gateSurfaceShown = gateSurfaceOf !== undefined && shownSurfaces.includes(gateSurfaceOf);
+  const uiKey = (x: { id: string; generation: string }, k: string) => `${x.id}\u0000${x.generation}\u0001${k}`;
+  const uiTargets = shownSurfaces.flatMap((x) => focusables(x, edits).map((f) => ({ s: x, f, key: uiKey(x, f.key) })));
+  const uiTarget = uiFocus !== null ? uiTargets.find((t) => t.key === uiFocus) : undefined;
+  const focused = uiTarget?.f;
+  const activeSurface = uiTarget?.s ?? shownSurfaces.at(-1);
+  const surfaceLines = shownSurfaces.map((x) => {
+    // Each picker's option cursor, by the key the surface knows it by.
+    const cursor = new Map<string, number>();
+    const prefix = uiKey(x, '');
+    for (const [k, v] of uiCursor) if (k.startsWith(prefix)) cursor.set(k.slice(prefix.length), v);
+    return renderSurface(x, { edits, focus: uiTarget?.s === x ? focused?.key : undefined, cursor });
+  });
 
   // Rows the body may use: the terminal minus the chrome (top edge, composer,
   // suggestions, bottom edge — which wraps on narrow terminals). The
@@ -579,14 +589,18 @@ export function App(props: AppProps): React.JSX.Element {
   // hint, and one more for the free-text line when `other…` is selected.
   // A gate's own surface stands in for its options (ctrl+f brings them back).
   const promptRows =
-    screen === 'chat' && waiting && !(surfaceShown && gateSurface)
+    screen === 'chat' && waiting && !gateSurfaceShown
       ? waiting.consentGate !== undefined
         ? 1
         : gateRows(waiting.state, gateForm, gatePick)
       : 0;
-  // The surface gets at most half the terminal; the rest stays the transcript's.
-  const surfaceMax = Math.max(3, Math.floor(rows / 2) - 2);
-  const uiRows = surfaceShown ? surfaceRows(surfaceLines, surfaceMax) : 0;
+  // The surfaces get at most half the terminal; the rest stays the transcript's.
+  const surfaceWindows = stackWindows(
+    surfaceLines.map((l) => l.length),
+    activeSurface ? shownSurfaces.indexOf(activeSurface) : 0,
+    Math.max(3, Math.floor(rows / 2)),
+  );
+  const uiRows = stackRows(surfaceWindows);
   // The banner is boxed: its lines plus the two border rows.
   const bannerRows = banner ? banner.length + 2 : 0;
   const bodyRows = Math.max(
@@ -774,7 +788,7 @@ export function App(props: AppProps): React.JSX.Element {
       try {
         switch (cmd) {
           case 'help':
-            mirror.note(commandHelp(s));
+            mirror.note(`${commandHelp(s)}\n${FORM_KEYS}`);
             break;
           case 'new':
             setCtx(undefined);
@@ -1063,43 +1077,62 @@ export function App(props: AppProps): React.JSX.Element {
       // The surface's keys. `↑` from an empty composer enters it; while an
       // input has the keys everything typed is the surface's, and `esc`
       // gives them back to the composer.
-      if (surfaceShown && surface && gateSurface && gate?.inputRequest && key.ctrl && ch === 'f') {
+      if (gateSurfaceShown && gate?.inputRequest && key.ctrl && ch === 'f') {
         setAsForm(true);
-        setUiFocus(null);
+        if (uiTarget?.s === gateSurfaceOf) setUiFocus(null);
         return;
       }
-      if (screen === 'chat' && gateSurface && asForm && key.ctrl && ch === 'f') {
+      if (screen === 'chat' && gateSurfaceOf !== undefined && asForm && key.ctrl && ch === 'f') {
         setAsForm(false);
         return;
       }
-      if (surfaceShown && surface && focused === undefined && key.upArrow && input.length === 0 && surfaceFocusables.length > 0) {
-        setUiFocus(surfaceFocusables[surfaceFocusables.length - 1].key);
+      if (uiTarget === undefined && key.upArrow && input.length === 0 && uiTargets.length > 0) {
+        setUiFocus(uiTargets[uiTargets.length - 1].key);
         return;
       }
-      if (surfaceShown && surface && focused !== undefined) {
-        const at = surfaceFocusables.indexOf(focused);
+      if (uiTarget !== undefined && focused !== undefined) {
+        const surface = uiTarget.s;
+        const at = uiTargets.indexOf(uiTarget);
         if (key.escape) {
           setUiFocus(null);
           return;
         }
         if (key.upArrow || (key.shift && key.tab)) {
-          setUiFocus(surfaceFocusables[Math.max(0, at - 1)].key);
+          setUiFocus(uiTargets[Math.max(0, at - 1)].key);
           return;
         }
         if (key.downArrow || key.tab) {
           // Past the last input is the composer again.
-          setUiFocus(at + 1 < surfaceFocusables.length ? surfaceFocusables[at + 1].key : null);
+          setUiFocus(at + 1 < uiTargets.length ? uiTargets[at + 1].key : null);
+          return;
+        }
+        if (key.pageUp || key.pageDown) {
+          // The previous or next surface that has an input: its first one.
+          const i = shownSurfaces.indexOf(surface);
+          const order = key.pageUp ? shownSurfaces.slice(0, i).reverse() : shownSurfaces.slice(i + 1);
+          const next = order.map((x) => uiTargets.find((t) => t.s === x)).find((t) => t !== undefined);
+          if (next) setUiFocus(next.key);
           return;
         }
         switch (focused.kind) {
           case 'Button':
             if (key.return || ch === ' ') {
-              const action = buttonAction(surface, edits, focused);
-              if (action === null) {
-                mirror.note('this button acts in the renderer only; nothing is sent to the agent');
+              const p = press(surface, edits, focused);
+              if (p.kind === 'blocked') {
+                mirror.note(`not sent: ${p.errors.join(' · ')}`, 'error');
+                return;
+              }
+              if (p.kind === 'openUrl') {
+                // A terminal opens nothing on an agent's say-so: the URL is shown.
+                mirror.note(`open in your browser: ${p.url}`);
+                return;
+              }
+              if (p.kind === 'local') {
+                mirror.note(p.note);
                 return;
               }
               if (!client) return;
+              const action = p.action;
               const to = actionTarget(surface, s.tasks);
               setUiFocus(null);
               void client
@@ -1113,10 +1146,10 @@ export function App(props: AppProps): React.JSX.Element {
             return;
           case 'ChoicePicker': {
             const n = optionCount(focused);
-            const cur = uiCursor.get(focused.key) ?? 0;
+            const cur = uiCursor.get(uiTarget.key) ?? 0;
             if (key.leftArrow || key.rightArrow) {
               const next = new Map(uiCursor);
-              next.set(focused.key, n === 0 ? 0 : (cur + (key.leftArrow ? n - 1 : 1)) % n);
+              next.set(uiTarget.key, n === 0 ? 0 : (cur + (key.leftArrow ? n - 1 : 1)) % n);
               setUiCursor(next);
             } else if (key.return || ch === ' ') setEdits(pickOption(edits, surface, focused, cur));
             return;
@@ -1124,7 +1157,7 @@ export function App(props: AppProps): React.JSX.Element {
           case 'TextField': {
             const was = textOf(surface, edits, focused);
             if (key.backspace || key.delete) setEdits(setText(edits, surface, focused, was.slice(0, -1)));
-            else if (key.return) setUiFocus(at + 1 < surfaceFocusables.length ? surfaceFocusables[at + 1].key : null);
+            else if (key.return) setUiFocus(at + 1 < uiTargets.length ? uiTargets[at + 1].key : null);
             else if (ch && !key.ctrl && !key.meta) setEdits(setText(edits, surface, focused, was + ch));
             return;
           }
@@ -1365,16 +1398,22 @@ export function App(props: AppProps): React.JSX.Element {
       ) : (
         <DebugScreen s={s} logLines={logLines} />
       )}
-      {surfaceShown && surface ? (
+      {shownSurfaces.map((x, i) => (
         <SurfaceView
-          id={surface.id}
-          lines={surfaceLines}
-          focus={focused?.key}
-          hint={surfaceHint(focused !== undefined, focused?.kind, gateSurface && gate?.inputRequest !== undefined)}
-          max={surfaceMax}
+          key={x.id}
+          id={x.id}
+          lines={surfaceLines[i]}
+          focus={uiTarget?.s === x ? focused?.key : undefined}
+          active={x === activeSurface}
+          hint={
+            x === activeSurface
+              ? surfaceHint(focused !== undefined, focused?.kind, gateSurfaceShown && gate?.inputRequest !== undefined, uiTargets.some((t) => t.s !== x))
+              : undefined
+          }
+          max={surfaceWindows[i]}
         />
-      ) : null}
-      {screen === 'chat' && waiting && !(surfaceShown && gateSurface) ? (
+      ))}
+      {screen === 'chat' && waiting && !gateSurfaceShown ? (
         waiting.consentGate !== undefined ? (
           <Text color={theme.warn} wrap="truncate-end">
             {`  ${consentLine(waiting.consentGate)}`}

@@ -182,3 +182,153 @@ test('a gate without a surface keeps its Structured Input form', async () => {
     ui.unmount();
   }
 });
+
+/** A task of conversation `c3` whose status message paints `messages`. */
+function paintTask(id, second, messages, state = 'TASK_STATE_COMPLETED') {
+  return {
+    id,
+    contextId: 'c3',
+    status: {
+      state,
+      timestamp: at(second),
+      message: { role: 'ROLE_AGENT', messageId: `m-${id}`, parts: [{ data: messages, mediaType: 'application/a2ui+json', metadata: { mimeType: 'application/a2ui+json' } }] },
+    },
+    history: [{ role: 'ROLE_USER', messageId: `u-${id}`, parts: [{ text: 'go' }] }],
+  };
+}
+
+const PGUP = '\u001B[5~';
+const PGDN = '\u001B[6~';
+
+test('the TUI stacks every live surface, moves between them, evaluates functions and blocks a button its checks fail', async () => {
+  const mirror = new Mirror();
+  const acts = [];
+  const client = {
+    send: async () => ({ task: { id: 't0', contextId: 'c3', state: 'TASK_STATE_WORKING', artifacts: [], artifactData: [], history: [], updated: Date.now() }, messageId: 'u1' }),
+    act: async (action, to) => {
+      acts.push({ action, to });
+      return { task: null, messageId: 'act-1' };
+    },
+  };
+  const ui = render(React.createElement(App, { configured: 'http://127.0.0.1:1', client, mirror, observe: false }), { columns: 110, rows: 44 });
+  try {
+    mirror.setSession(session());
+    mirror.setConn('ready');
+    await tick();
+    ui.stdin.write('hello');
+    await tick();
+    ui.stdin.write('\r');
+    await tick(60);
+    mirror.apply({ seq: 1, ts: 1, kind: 'task', data: { task: paintTask('t1', 1, [{ version: '1.0', createSurface: {
+      surfaceId: 'docs', catalogId: BASIC_CATALOG_ID,
+      components: [
+        { id: 'root', component: 'Column', children: ['n', 'open'] },
+        { id: 'n', component: 'Text', text: { '@call': 'pluralize', args: { value: { '@path': '/count' }, one: 'one page', other: 'many pages' } } },
+        { id: 'open', component: 'Button', child: 'open_t', action: { functionCall: { '@call': 'openUrl', args: { url: 'https://example.com/guide' } } } },
+        { id: 'open_t', component: 'Text', text: 'Read the guide' },
+      ],
+      dataModel: { count: 3 },
+    } }]) } });
+    mirror.apply({ seq: 2, ts: 2, kind: 'task', data: { task: paintTask('t2', 2, [{ version: '1.0', createSurface: {
+      surfaceId: 'signup', catalogId: BASIC_CATALOG_ID,
+      components: [
+        { id: 'root', component: 'Column', children: ['hi', 'mail', 'send'] },
+        { id: 'hi', component: 'Text', text: { '@call': 'formatString', args: { value: 'Hello ${/name}, ${formatCurrency(value:${/due}, currency:\'USD\')} due' } } },
+        { id: 'mail', component: 'TextField', label: 'Email', value: { '@path': '/email' }, '@checks': [{ condition: { '@call': 'email', args: { value: { '@path': '/email' } } }, message: 'An email, please.' }] },
+        { id: 'send', component: 'Button', child: 'send_t', action: { event: { name: 'signup', context: { email: { '@path': '/email' } } } },
+          '@checks': [{ condition: { '@call': 'email', args: { value: { '@path': '/email' } } }, message: 'Fix the email first.' }] },
+        { id: 'send_t', component: 'Text', text: 'Sign up' },
+      ],
+      dataModel: { name: 'Ada', due: 12.5, email: 'ada' },
+    } }]) } });
+    await tick(60);
+    let frame = ui.lastFrame();
+    assert.match(frame, /◇ docs/, 'the older surface is shown too');
+    assert.match(frame, /many pages/);
+    assert.match(frame, /◆ signup/, 'the newest surface is the active one');
+    assert.match(frame, /Hello Ada, \$12\.50 due/);
+    assert.match(frame, /✗ An email, please\./);
+    assert.match(frame, /✗ Fix the email first\./);
+    assert.ok(frame.indexOf('◇ docs') < frame.indexOf('◆ signup'), 'stacked oldest first');
+    assert.match(frame, /↑ to act on the forms/);
+
+    // ↑ enters the newest surface at its last input: the disabled button.
+    ui.stdin.write(UP);
+    await tick();
+    assert.match(ui.lastFrame(), /› \[ Sign up \]/);
+    assert.match(ui.lastFrame(), /pgup\/pgdn other form/);
+    ui.stdin.write('\r');
+    await tick(60);
+    assert.equal(acts.length, 0, 'a button whose checks fail sends nothing');
+    assert.match(ui.lastFrame(), /not sent: Fix the email first\./);
+
+    // Fix the email: both checks pass and their messages go.
+    ui.stdin.write(UP);
+    await tick();
+    ui.stdin.write('@example.com');
+    await tick();
+    frame = ui.lastFrame();
+    assert.match(frame, /› Email: ada@example\.com▌/);
+    assert.doesNotMatch(frame, /^ {6}✗ /m, 'no check fails any more');
+    assert.doesNotMatch(frame, /An email, please/);
+
+    // PgUp jumps to the older surface; its openUrl button shows the URL.
+    ui.stdin.write(PGUP);
+    await tick();
+    frame = ui.lastFrame();
+    assert.match(frame, /◆ docs/);
+    assert.match(frame, /◇ signup/);
+    assert.match(frame, /› \[ Read the guide \]/);
+    ui.stdin.write('\r');
+    await tick(60);
+    assert.match(ui.lastFrame(), /open in your browser: https:\/\/example\.com\/guide/);
+    assert.equal(acts.length, 0, 'openUrl sends nothing to the agent');
+
+    // PgDn goes back; the edit is still there, and the button now sends.
+    ui.stdin.write(PGDN);
+    await tick();
+    assert.match(ui.lastFrame(), /› Email: ada@example\.com▌/);
+    ui.stdin.write(DOWN);
+    await tick();
+    ui.stdin.write('\r');
+    await tick(60);
+    assert.equal(acts.length, 1);
+    assert.deepEqual(acts[0].action.action.context, { email: 'ada@example.com' });
+    assert.deepEqual(acts[0].to, { contextId: 'c3' }, 'the painting task ended: the action goes to the conversation');
+  } finally {
+    ui.unmount();
+  }
+});
+
+test('/help in the TUI lists the forms\' keys', async () => {
+  const mirror = new Mirror();
+  const ui = render(React.createElement(App, { configured: 'http://127.0.0.1:1', client: { send: async () => ({}) }, mirror, observe: false }), { columns: 200, rows: 30 });
+  try {
+    mirror.setSession(session());
+    mirror.setConn('ready');
+    await tick();
+    ui.stdin.write('/help');
+    await tick();
+    ui.stdin.write('\r');
+    await tick(60);
+    assert.match(ui.lastFrame(), /forms: ↑ \(empty composer\) enter the newest · ↑\/↓\/tab move · pgup\/pgdn previous\/next form/);
+  } finally {
+    ui.unmount();
+  }
+});
+
+test('stacked surfaces share the rows: the active one first, then the newest down', async () => {
+  const { stackRows, stackWindows } = await import('../dist/tui/parts/surface.js');
+  // Plenty of room: everything shows.
+  assert.deepEqual(stackWindows([3, 4], 1, 20), [3, 4]);
+  // Tight: the active one (the older here) is served first, the other keeps its title.
+  assert.deepEqual(stackWindows([6, 6], 0, 9), [6, 0]);
+  // The rest goes to the newest first.
+  assert.deepEqual(stackWindows([5, 5, 5], 0, 12), [5, 0, 3]);
+  // Never more rows than the budget: titles + hint + lines.
+  for (const [counts, active, budget] of [[[10, 10, 10], 2, 12], [[1, 1], 0, 5], [[30], 0, 8]]) {
+    const w = stackWindows(counts, active, budget);
+    assert.ok(stackRows(w) <= Math.max(budget, counts.length + 2), `${counts} in ${budget}: ${w}`);
+  }
+  assert.equal(stackRows([]), 0);
+});

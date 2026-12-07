@@ -342,4 +342,49 @@ await capture('a2ui-surface', async (m, ui) => {
   ui.stdin.write('8'); await tick();
 }, 92, 30);
 
+// Two surfaces at once: an earlier receipt (formatted by the catalog's
+// functions) above a sign-up form whose checks hold its button back, the
+// person on the email field.
+await capture('a2ui-stack', async (m, ui) => {
+  populate(m);
+  await settle(m);
+  await type(ui, 'Sign me up for the workshop');
+  const paint = (id, second, surface, state) => feed(m, 'task', { task: {
+    id, contextId: 'c1',
+    status: {
+      state,
+      timestamp: new Date(Date.now() + second * 1000).toISOString(),
+      message: { role: 'ROLE_AGENT', messageId: `paint-${id}`, parts: [
+        { data: [{ version: '1.0', createSurface: { catalogId: BASIC_CATALOG_ID, ...surface } }], mediaType: 'application/a2ui+json', metadata: { mimeType: 'application/a2ui+json' } },
+      ] },
+    },
+    history: [{ role: 'ROLE_USER', messageId: `u-${id}`, parts: [{ text: 'Sign me up for the workshop' }] }],
+  } });
+  paint('t-receipt', 1, {
+    surfaceId: 'receipt',
+    components: [
+      { id: 'root', component: 'Column', children: ['what', 'paid'] },
+      { id: 'what', component: 'Text', text: { '@call': 'formatString', args: { value: 'Workshop on ${formatDate(value:${/when}, format:\'EEEE, d MMMM\')}' } } },
+      { id: 'paid', component: 'Text', variant: 'caption', text: { '@call': 'formatString', args: { value: '${formatCurrency(value:${/price}, currency:\'EUR\')} · ${pluralize(value:${/seats}, one:\'one seat left\', other:\'seats left\')}' } } },
+    ],
+    dataModel: { when: '2026-01-16', price: 120, seats: 1 },
+  }, 'TASK_STATE_COMPLETED');
+  paint('t-signup', 2, {
+    surfaceId: 'signup',
+    components: [
+      { id: 'root', component: 'Column', children: ['mail', 'agree', 'send'] },
+      { id: 'mail', component: 'TextField', label: 'Email', value: { '@path': '/email' }, '@checks': [{ condition: { '@call': 'email', args: { value: { '@path': '/email' } } } }] },
+      { id: 'agree', component: 'CheckBox', label: 'I agree to the terms', value: { '@path': '/agree' }, '@checks': [{ condition: { '@path': '/agree' }, message: 'Please agree to the terms.' }] },
+      { id: 'send', component: 'Button', variant: 'primary', child: 'send_t', action: { event: { name: 'signup', context: { email: { '@path': '/email' } } } },
+        '@checks': [{ condition: { '@call': 'and', args: { values: [{ '@call': 'email', args: { value: { '@path': '/email' } } }, { '@path': '/agree' }] } }, message: 'Fill in the form first.' }] },
+      { id: 'send_t', component: 'Text', text: 'Sign up' },
+    ],
+    dataModel: { email: '', agree: false },
+  }, 'TASK_STATE_INPUT_REQUIRED');
+  await tick(80);
+  // Into the form, up to the email field, and start typing.
+  for (let i = 0; i < 3; i++) { ui.stdin.write('\u001B[A'); await tick(); }
+  for (const ch of 'ada@exa') { ui.stdin.write(ch); await tick(5); }
+}, 92, 34);
+
 process.stdout.write(JSON.stringify(frames, null, 2));

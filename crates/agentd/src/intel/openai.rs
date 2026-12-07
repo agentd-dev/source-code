@@ -225,12 +225,21 @@ pub fn parse_response(body: &[u8]) -> Result<Response, String> {
         _ => StopReason::Other,
     };
 
+    // `prompt_tokens` counts the cached tokens and `completion_tokens` the
+    // reasoning tokens; the details name those parts where they are given.
     let usage = v.get("usage").map(|u| Usage {
         input_tokens: u.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0),
         output_tokens: u
             .get("completion_tokens")
             .and_then(Value::as_u64)
             .unwrap_or(0),
+        reasoning_tokens: u
+            .pointer("/completion_tokens_details/reasoning_tokens")
+            .and_then(Value::as_u64),
+        cached_input_tokens: u
+            .pointer("/prompt_tokens_details/cached_tokens")
+            .and_then(Value::as_u64),
+        cache_write_input_tokens: None,
     });
 
     Ok(Response {
@@ -387,6 +396,21 @@ mod tests {
                 .iter()
                 .any(|(k, val)| k == "authorization" && val == "Bearer sk-test")
         );
+    }
+
+    /// The parts a provider names of its totals are kept as named; what it
+    /// does not name is unreported, never zero.
+    #[test]
+    fn usage_keeps_the_reasoning_and_cached_parts_it_is_given() {
+        let body = br#"{"choices":[{"message":{"content":"done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":30,"prompt_tokens_details":{"cached_tokens":64},"completion_tokens_details":{"reasoning_tokens":12}}}"#;
+        let u = parse_response(body).unwrap().usage;
+        assert_eq!((u.input_tokens, u.output_tokens), (100, 30));
+        assert_eq!(u.reasoning_tokens, Some(12));
+        assert_eq!(u.cached_input_tokens, Some(64));
+        assert_eq!(u.cache_write_input_tokens, None);
+        let bare = br#"{"choices":[{"message":{"content":"done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2}}"#;
+        let u = parse_response(bare).unwrap().usage;
+        assert_eq!((u.reasoning_tokens, u.cached_input_tokens), (None, None));
     }
 
     #[test]

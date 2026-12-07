@@ -72,6 +72,7 @@ pub fn parse_response(body: &[u8], d: &Decision) -> Result<(Answers, Usage), Str
     let usage = Usage {
         input_tokens: v["usage"]["input_tokens"].as_u64().unwrap_or(0),
         output_tokens: v["usage"]["output_tokens"].as_u64().unwrap_or(0),
+        ..Default::default()
     };
     Ok((out, usage))
 }

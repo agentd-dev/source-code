@@ -355,8 +355,24 @@ fn responses_answer(chat: &str) -> String {
         count("input_tokens", "prompt_tokens"),
         count("output_tokens", "completion_tokens"),
     );
+    let mut usage =
+        json!({"input_tokens": input, "output_tokens": out, "total_tokens": input + out});
+    // The parts of the totals, in either shape, where the playbook names them.
+    let part = |native: &str, chat: &str| u.pointer(native).or_else(|| u.pointer(chat)).cloned();
+    if let Some(n) = part(
+        "/input_tokens_details/cached_tokens",
+        "/prompt_tokens_details/cached_tokens",
+    ) {
+        usage["input_tokens_details"] = json!({"cached_tokens": n});
+    }
+    if let Some(n) = part(
+        "/output_tokens_details/reasoning_tokens",
+        "/completion_tokens_details/reasoning_tokens",
+    ) {
+        usage["output_tokens_details"] = json!({"reasoning_tokens": n});
+    }
     json!({"id": "resp_mock", "object": "response", "status": "completed", "output": output,
-        "usage": {"input_tokens": input, "output_tokens": out, "total_tokens": input + out}})
+        "usage": usage})
     .to_string()
 }
 
@@ -842,8 +858,11 @@ mod tests {
             std::env::temp_dir().join(format!("agentd-mock-reasoning-{}.json", std::process::id()));
         std::fs::write(
             &play,
-            serde_json::json!({"turns": [{"content": "42", "reasoning": "sum the two"}]})
-                .to_string(),
+            serde_json::json!({"turns": [{"content": "42", "reasoning": "sum the two",
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5,
+                          "prompt_tokens_details": {"cached_tokens": 2},
+                          "completion_tokens_details": {"reasoning_tokens": 3}}}]})
+            .to_string(),
         )
         .unwrap();
         let script = format!("file:{}", play.display());
@@ -853,6 +872,8 @@ mod tests {
         assert_eq!(r.text.as_deref(), Some("42"));
         let parts = r.reasoning.expect("the reasoning item is kept");
         assert_eq!(parts.display(), ["sum the two"]);
+        assert_eq!(r.usage.reasoning_tokens, Some(3));
+        assert_eq!(r.usage.cached_input_tokens, Some(2));
         assert!(
             parts.content[0]["encrypted_content"] == MOCK_ENCRYPTED_REASONING,
             "{:?}",

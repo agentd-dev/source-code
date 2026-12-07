@@ -552,6 +552,7 @@ mod tests {
         Usage {
             input_tokens: n,
             output_tokens: 0,
+            ..Default::default()
         }
     }
 

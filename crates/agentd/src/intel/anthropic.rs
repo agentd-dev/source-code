@@ -207,11 +207,16 @@ pub fn parse_response(body: &[u8]) -> Result<Response, String> {
     // prompt token the call was charged for is counted, so they are added.
     let usage = v.get("usage").map(|u| {
         let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
+        let part = |k: &str| u.get(k).and_then(Value::as_u64);
         Usage {
             input_tokens: n("input_tokens")
                 + n("cache_read_input_tokens")
                 + n("cache_creation_input_tokens"),
             output_tokens: n("output_tokens"),
+            // Anthropic does not count its thinking apart from the output.
+            reasoning_tokens: None,
+            cached_input_tokens: part("cache_read_input_tokens"),
+            cache_write_input_tokens: part("cache_creation_input_tokens"),
         }
     });
 
@@ -418,5 +423,15 @@ mod tests {
         let r = parse_response(body).unwrap();
         assert_eq!(r.usage.input_tokens, 125);
         assert_eq!(r.usage.output_tokens, 7);
+        assert_eq!(r.usage.cached_input_tokens, Some(100));
+        assert_eq!(r.usage.cache_write_input_tokens, Some(20));
+        assert_eq!(r.usage.reasoning_tokens, None);
+        // Not reported, not zero.
+        let plain = br#"{"content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":7}}"#;
+        let p = parse_response(plain).unwrap().usage;
+        assert_eq!(
+            (p.cached_input_tokens, p.cache_write_input_tokens),
+            (None, None)
+        );
     }
 }

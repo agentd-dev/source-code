@@ -259,10 +259,25 @@ pub enum StopReason {
 /// run's budget, and a child's usage also counts against its parent's.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
+    /// Every prompt token the call was charged for, cache reads and writes
+    /// included.
     #[serde(default)]
     pub input_tokens: u64,
+    /// Every generated token, reasoning included.
     #[serde(default)]
     pub output_tokens: u64,
+    /// Of `output_tokens`, those spent reasoning — only where the provider
+    /// says (`None` is unreported, never zero).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_tokens: Option<u64>,
+    /// Of `input_tokens`, those read from the provider's prompt cache —
+    /// only where the provider says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
+    /// Of `input_tokens`, those written to the provider's prompt cache —
+    /// only where the provider says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_input_tokens: Option<u64>,
 }
 
 impl Usage {
@@ -305,6 +320,7 @@ mod tests {
         let u = Usage {
             input_tokens: 100,
             output_tokens: 25,
+            ..Default::default()
         };
         assert_eq!(u.total(), 125);
     }

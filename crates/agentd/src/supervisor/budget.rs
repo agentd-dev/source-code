@@ -97,6 +97,7 @@ mod tests {
         b.record_usage(Usage {
             input_tokens: 40,
             output_tokens: 20,
+            ..Default::default()
         });
         assert_eq!(b.exceeded(), Some(TerminalStatus::ExhaustedTokens));
     }

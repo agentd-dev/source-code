@@ -347,6 +347,7 @@ impl<'a> Session<'a> {
                     Usage {
                         input_tokens: tok_in,
                         output_tokens: tok_out,
+                        ..Default::default()
                     },
                 ));
             }
@@ -364,6 +365,7 @@ impl<'a> Session<'a> {
                     Usage {
                         input_tokens: tok_in,
                         output_tokens: tok_out,
+                        ..Default::default()
                     },
                 ));
             }
@@ -547,6 +549,7 @@ impl<'a> Session<'a> {
                 Usage {
                     input_tokens: tok_in,
                     output_tokens: tok_out,
+                    ..Default::default()
                 },
             ));
         }
@@ -1325,6 +1328,7 @@ mod tests {
             let call = |i, o| Usage {
                 input_tokens: i,
                 output_tokens: o,
+                ..Default::default()
             };
             assert_eq!(handler.0, vec![call(11, 7), call(11, 5)]);
             assert_eq!(usage, call(22, 12));

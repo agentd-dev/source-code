@@ -426,7 +426,9 @@ fn a_tool_call_streams_with_its_arguments_and_its_result() {
     let (_d, addr) = spawn(
         &json!({"turns": [
             {"tool_calls": [{"name": "memory.set", "arguments": {"key": "colour", "value": "blue"}}]},
-            {"content": "Stored it."}
+            {"content": "Stored it.", "usage": {"prompt_tokens": 50, "completion_tokens": 5,
+                "prompt_tokens_details": {"cached_tokens": 32},
+                "completion_tokens_details": {"reasoning_tokens": 0}}}
         ]}),
         true,
         "",
@@ -460,6 +462,16 @@ fn a_tool_call_streams_with_its_arguments_and_its_result() {
     let pos = |t: &str| order.iter().position(|x| *x == t).unwrap();
     assert!(pos("TOOL_CALL_END") < pos("TOOL_CALL_RESULT"));
     assert!(pos("TOOL_CALL_RESULT") < pos("TEXT_MESSAGE_START"));
+    // Chat Completions usage: both calls summed (the mock's first answers
+    // 11 in, 7 out, and names no parts); the parts the second named — a
+    // cache read, and a reasoning count of zero, which is the provider's
+    // to say — are summed over the calls that named them.
+    assert_eq!(
+        last(&ev)["usage"],
+        json!([{"model": "mock", "inputTokens": 61, "outputTokens": 12, "totalTokens": 73,
+                "cachedInputTokens": 32, "reasoningTokens": 0}]),
+        "{ev:#?}"
+    );
 }
 
 #[test]
@@ -710,9 +722,13 @@ fn reasoning_streams_before_what_it_led_to_and_usage_closes_the_run() {
     let (_d, addr) = spawn_model(
         &json!({"turns": [
             {"tool_calls": [{"name": "memory.set", "arguments": {"key": "colour", "value": "blue"}}],
-             "reasoning": "store it first", "usage": {"input_tokens": 100, "output_tokens": 20}},
+             "reasoning": "store it first", "usage": {"input_tokens": 100, "output_tokens": 20,
+                "input_tokens_details": {"cached_tokens": 60},
+                "output_tokens_details": {"reasoning_tokens": 12}}},
             {"content": "Stored.", "reasoning": "now say so",
-             "usage": {"input_tokens": 130, "output_tokens": 10}}
+             "usage": {"input_tokens": 130, "output_tokens": 10,
+                       "input_tokens_details": {"cached_tokens": 80},
+                       "output_tokens_details": {"reasoning_tokens": 6}}}
         ]}),
         true,
         "store:\n  kind: memory\n",
@@ -762,10 +778,13 @@ fn reasoning_streams_before_what_it_led_to_and_usage_closes_the_run() {
     );
     assert_eq!(ev[2]["role"], "reasoning");
     // The calls' tokens, summed per model — the model that answered; no
-    // provider is configured, so none is named.
+    // provider is configured, so none is named — with the parts of the
+    // totals the provider reported: reasoning and cache reads. It reported no
+    // cache writes, so there are none, not zero.
     assert_eq!(
         last(&ev)["usage"],
-        json!([{"model": "gpt-6.1-sol", "inputTokens": 230, "outputTokens": 30, "totalTokens": 260}]),
+        json!([{"model": "gpt-6.1-sol", "inputTokens": 230, "outputTokens": 30, "totalTokens": 260,
+                "cachedInputTokens": 140, "reasoningTokens": 18}]),
         "{ev:#?}"
     );
 
@@ -863,8 +882,9 @@ fn a_routed_workflows_agent_step_tells_its_reasoning_and_its_usage() {
     assert_eq!(
         last(&ev)["usage"],
         json!([{"model": "gpt-6.1-sol", "inputTokens": 40, "outputTokens": 8, "totalTokens": 48}]),
-        "{ev:#?}"
+        "a provider that names no parts of its totals is said with none: {ev:#?}"
     );
+    assert!(last(&ev)["usage"][0].get("reasoningTokens").is_none());
 }
 
 #[test]

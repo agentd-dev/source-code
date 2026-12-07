@@ -4,6 +4,10 @@
 //! answered it and the work it was made for — a conversation's turn, a
 //! workflow run's step, a subagent a conversation or a run spawned.
 //!
+//! Each entry keeps the parts of its totals the provider named — the
+//! reasoning tokens of its output, the cache reads and writes of its input —
+//! and only those: a part the provider did not report is absent, never zero.
+//!
 //! An AG-UI run reports the calls made within it on `RUN_FINISHED.usage`: it
 //! reads the entries of its thread and of the runs it follows, made since it
 //! began, as they come (by `seq`), so a run that resumes an interrupted one
@@ -17,7 +21,9 @@
 
 use std::collections::VecDeque;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+
+use crate::wire::intel::Usage;
 
 /// How many entries are kept. A stream reads every ~100 ms, so the ring
 /// only has to outlast that between reads.
@@ -41,15 +47,20 @@ pub struct UsageEntry {
     pub provider: Option<String>,
     /// The wire model that answered (a fallback's, when it did).
     pub model: Option<String>,
-    pub input_tokens: u64,
-    pub output_tokens: u64,
+    /// The call's tokens, with the parts the provider named.
+    pub usage: Usage,
 }
 
 impl UsageEntry {
     #[cfg_attr(not(feature = "a2a"), allow(dead_code))]
     pub fn to_value(&self) -> Value {
-        json!({"seq": self.seq, "at": self.at, "provider": self.provider, "model": self.model,
-               "input_tokens": self.input_tokens, "output_tokens": self.output_tokens})
+        let mut v = json!({"seq": self.seq, "at": self.at, "provider": self.provider,
+                           "model": self.model});
+        if let (Value::Object(o), Ok(Value::Object(u))) = (&mut v, serde_json::to_value(self.usage))
+        {
+            o.extend(u);
+        }
+        v
     }
 }
 
@@ -62,7 +73,6 @@ pub struct UsageLedger {
 
 impl UsageLedger {
     /// Record one call. Nothing for a call that reported no tokens.
-    #[allow(clippy::too_many_arguments)]
     pub fn record(
         &mut self,
         at: u64,
@@ -70,10 +80,9 @@ impl UsageLedger {
         run: Option<&str>,
         provider: Option<&str>,
         model: Option<&str>,
-        input_tokens: u64,
-        output_tokens: u64,
+        usage: Usage,
     ) {
-        if input_tokens == 0 && output_tokens == 0 {
+        if usage.total() == 0 {
             return;
         }
         self.seq += 1;
@@ -85,8 +94,7 @@ impl UsageLedger {
             run: own(run),
             provider: own(provider),
             model: own(model),
-            input_tokens,
-            output_tokens,
+            usage,
         });
         while self.entries.len() > KEPT {
             self.entries.pop_front();
@@ -103,13 +111,29 @@ impl UsageLedger {
     }
 }
 
+/// The AG-UI names of the parts of a total, by the neutral record's.
+const PARTS: [(&str, &str); 3] = [
+    ("reasoning_tokens", "reasoningTokens"),
+    ("cached_input_tokens", "cachedInputTokens"),
+    ("cache_write_input_tokens", "cacheWriteInputTokens"),
+];
+
 /// Entries summed into AG-UI `TokenUsage`s, one per provider and model, in
 /// the order each pair was first seen: `inputTokens`, `outputTokens`,
-/// `totalTokens` their sum, and `provider`/`model` only where known. An
-/// empty list for no entries — the caller then says no usage at all.
+/// `totalTokens` their sum, `provider`/`model` only where known, and each of
+/// `reasoningTokens`, `cachedInputTokens`, `cacheWriteInputTokens` summed
+/// over the calls that reported it — present only when one did. An empty
+/// list for no entries — the caller then says no usage at all.
 #[cfg_attr(not(feature = "a2a"), allow(dead_code))]
 pub fn token_usage<'a>(entries: impl IntoIterator<Item = &'a Value>) -> Vec<Value> {
-    let mut sums: Vec<(Option<String>, Option<String>, u64, u64)> = Vec::new();
+    struct Sum {
+        provider: Option<String>,
+        model: Option<String>,
+        input: u64,
+        output: u64,
+        parts: [Option<u64>; 3],
+    }
+    let mut sums: Vec<Sum> = Vec::new();
     for e in entries {
         let provider = e["provider"].as_str().map(str::to_string);
         let model = e["model"].as_str().map(str::to_string);
@@ -120,27 +144,49 @@ pub fn token_usage<'a>(entries: impl IntoIterator<Item = &'a Value>) -> Vec<Valu
         if i == 0 && o == 0 {
             continue;
         }
-        match sums
-            .iter_mut()
-            .find(|(p, m, _, _)| *p == provider && *m == model)
+        let at = match sums
+            .iter()
+            .position(|s| s.provider == provider && s.model == model)
         {
-            Some(s) => {
-                s.2 += i;
-                s.3 += o;
+            Some(at) => at,
+            None => {
+                sums.push(Sum {
+                    provider,
+                    model,
+                    input: 0,
+                    output: 0,
+                    parts: [None; 3],
+                });
+                sums.len() - 1
             }
-            None => sums.push((provider, model, i, o)),
+        };
+        let s = &mut sums[at];
+        s.input += i;
+        s.output += o;
+        for (k, (name, _)) in PARTS.iter().enumerate() {
+            if let Some(n) = e[*name].as_u64() {
+                s.parts[k] = Some(s.parts[k].unwrap_or(0) + n);
+            }
         }
     }
     sums.into_iter()
-        .map(|(provider, model, i, o)| {
-            let mut u = json!({"inputTokens": i, "outputTokens": o, "totalTokens": i + o});
-            if let Some(p) = provider {
-                u["provider"] = json!(p);
+        .map(|s| {
+            let mut u = Map::new();
+            if let Some(p) = s.provider {
+                u.insert("provider".into(), json!(p));
             }
-            if let Some(m) = model {
-                u["model"] = json!(m);
+            if let Some(m) = s.model {
+                u.insert("model".into(), json!(m));
             }
-            u
+            u.insert("inputTokens".into(), json!(s.input));
+            u.insert("outputTokens".into(), json!(s.output));
+            u.insert("totalTokens".into(), json!(s.input + s.output));
+            for (k, (_, agui)) in PARTS.iter().enumerate() {
+                if let Some(n) = s.parts[k] {
+                    u.insert((*agui).into(), json!(n));
+                }
+            }
+            Value::Object(u)
         })
         .collect()
 }
@@ -149,15 +195,23 @@ pub fn token_usage<'a>(entries: impl IntoIterator<Item = &'a Value>) -> Vec<Valu
 mod tests {
     use super::*;
 
+    fn tokens(i: u64, o: u64) -> Usage {
+        Usage {
+            input_tokens: i,
+            output_tokens: o,
+            ..Default::default()
+        }
+    }
+
     /// A call that reported nothing is no entry; a reader takes what its
     /// work made since a moment, and the ring forgets the oldest.
     #[test]
     fn the_ledger_keeps_reported_calls_and_reads_them_by_work_and_time() {
         let mut l = UsageLedger::default();
-        l.record(10, Some("c1"), None, Some("p"), Some("m"), 0, 0);
-        l.record(10, Some("c1"), None, Some("p"), Some("m"), 5, 2);
-        l.record(20, None, Some("r1"), None, Some("m2"), 7, 1);
-        l.record(30, Some("c2"), None, None, None, 9, 9);
+        l.record(10, Some("c1"), None, Some("p"), Some("m"), tokens(0, 0));
+        l.record(10, Some("c1"), None, Some("p"), Some("m"), tokens(5, 2));
+        l.record(20, None, Some("r1"), None, Some("m2"), tokens(7, 1));
+        l.record(30, Some("c2"), None, None, None, tokens(9, 9));
         let mine: Vec<u64> = l
             .since(15, |e| {
                 e.ctx.as_deref() == Some("c1") || e.run.as_deref() == Some("r1")
@@ -169,28 +223,53 @@ mod tests {
         let all: Vec<u64> = l.since(0, |_| true).iter().map(|e| e.seq).collect();
         assert_eq!(all, [1, 2, 3]);
         for i in 0..(KEPT as u64 + 5) {
-            l.record(40 + i, None, None, None, None, 1, 1);
+            l.record(40 + i, None, None, None, None, tokens(1, 1));
         }
         assert_eq!(l.entries.len(), KEPT);
         assert!(l.since(0, |e| e.seq <= 3).is_empty());
     }
 
-    /// Summed per provider and model, totals computed, unknowns left out.
+    /// An entry says the parts it has, and only those.
+    #[test]
+    fn an_entry_says_only_the_parts_its_provider_named() {
+        let mut l = UsageLedger::default();
+        let mut u = tokens(100, 20);
+        u.reasoning_tokens = Some(8);
+        u.cached_input_tokens = Some(0);
+        l.record(1, None, None, None, Some("m"), u);
+        let v = l.since(0, |_| true)[0].to_value();
+        assert_eq!(v["reasoning_tokens"], 8);
+        assert_eq!(
+            v["cached_input_tokens"], 0,
+            "a reported zero is the provider's"
+        );
+        assert!(v.get("cache_write_input_tokens").is_none(), "{v}");
+    }
+
+    /// Summed per provider and model, totals computed, unknowns left out;
+    /// a part summed over the calls that reported it, absent when none did.
     #[test]
     fn entries_sum_into_token_usage_per_provider_and_model() {
         let e = [
-            json!({"provider": "anthropic", "model": "claude", "input_tokens": 10, "output_tokens": 4}),
+            json!({"provider": "anthropic", "model": "claude", "input_tokens": 10, "output_tokens": 4,
+                   "cached_input_tokens": 6, "cache_write_input_tokens": 2}),
             json!({"provider": null, "model": "mock", "input_tokens": 3, "output_tokens": 1}),
-            json!({"provider": "anthropic", "model": "claude", "input_tokens": 5, "output_tokens": 6}),
+            json!({"provider": "anthropic", "model": "claude", "input_tokens": 5, "output_tokens": 6,
+                   "cached_input_tokens": 3}),
             json!({"provider": null, "model": null, "input_tokens": 2, "output_tokens": 0}),
             json!({"provider": "x", "model": "y", "input_tokens": 0, "output_tokens": 0}),
+            json!({"provider": "openai", "model": "o", "input_tokens": 9, "output_tokens": 9,
+                   "reasoning_tokens": 4}),
         ];
         assert_eq!(
             token_usage(e.iter()),
             [
-                json!({"provider": "anthropic", "model": "claude", "inputTokens": 15, "outputTokens": 10, "totalTokens": 25}),
+                json!({"provider": "anthropic", "model": "claude", "inputTokens": 15, "outputTokens": 10,
+                       "totalTokens": 25, "cachedInputTokens": 9, "cacheWriteInputTokens": 2}),
                 json!({"model": "mock", "inputTokens": 3, "outputTokens": 1, "totalTokens": 4}),
                 json!({"inputTokens": 2, "outputTokens": 0, "totalTokens": 2}),
+                json!({"provider": "openai", "model": "o", "inputTokens": 9, "outputTokens": 9,
+                       "totalTokens": 18, "reasoningTokens": 4}),
             ]
         );
         assert!(token_usage(std::iter::empty()).is_empty());

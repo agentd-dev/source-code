@@ -2032,6 +2032,7 @@ impl Runtime {
             crate::wire::intel::Usage {
                 input_tokens: delta,
                 output_tokens: 0,
+                ..Default::default()
             },
             &[],
             now_ms(),

@@ -231,8 +231,7 @@ impl Runtime {
             run.as_deref(),
             fields["provider"].as_str(),
             fields["model"].as_str(),
-            fields["tokens_in"].as_u64().unwrap_or(0),
-            fields["tokens_out"].as_u64().unwrap_or(0),
+            serde_json::from_value(fields["usage"].clone()).unwrap_or_default(),
         );
     }
 
@@ -249,15 +248,7 @@ impl Runtime {
         if ctx.is_none() && run.is_none() {
             return;
         }
-        self.usage_ledger.record(
-            now_ms(),
-            ctx,
-            run,
-            None,
-            None,
-            u.input_tokens,
-            u.output_tokens,
-        );
+        self.usage_ledger.record(now_ms(), ctx, run, None, None, u);
     }
 
     fn unit_of(&self, node: NodeId) -> (Option<String>, Option<String>) {

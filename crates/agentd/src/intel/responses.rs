@@ -327,9 +327,18 @@ pub fn parse_response(body: &[u8]) -> Result<Response, String> {
 
     // `output_tokens` counts the reasoning tokens too
     // (`output_tokens_details.reasoning_tokens` is a part of it).
+    // So does `input_tokens` count the cached ones
+    // (`input_tokens_details.cached_tokens`).
     let usage = v.get("usage").map(|u| Usage {
         input_tokens: u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0),
         output_tokens: u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0),
+        reasoning_tokens: u
+            .pointer("/output_tokens_details/reasoning_tokens")
+            .and_then(Value::as_u64),
+        cached_input_tokens: u
+            .pointer("/input_tokens_details/cached_tokens")
+            .and_then(Value::as_u64),
+        cache_write_input_tokens: None,
     });
 
     // A call that reasoned keeps its whole output — the reasoning items and
@@ -590,12 +599,16 @@ mod tests {
                        "content":[{"type":"output_text","text":"do","annotations":[]},
                                   {"type":"output_text","text":"ne","annotations":[]}]}],
             "usage":{"input_tokens":10,"output_tokens":7,
+                     "input_tokens_details":{"cached_tokens":4},
                      "output_tokens_details":{"reasoning_tokens":5}}}"#;
         let r = parse_response(b).unwrap();
         assert_eq!(r.text.as_deref(), Some("done"));
         assert_eq!(r.stop_reason, StopReason::EndTurn);
         assert_eq!(r.usage.input_tokens, 10);
         assert_eq!(r.usage.output_tokens, 7, "reasoning tokens are output");
+        assert_eq!(r.usage.reasoning_tokens, Some(5));
+        assert_eq!(r.usage.cached_input_tokens, Some(4));
+        assert_eq!(r.usage.cache_write_input_tokens, None);
         assert!(!r.wants_tools());
         let parts = r.reasoning.expect("the reasoning is kept");
         assert_eq!(parts.content.len(), 2);

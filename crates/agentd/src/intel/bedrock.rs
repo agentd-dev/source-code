@@ -321,9 +321,13 @@ pub fn parse_response(body: &[u8]) -> Result<Response, String> {
     // prompt token the call was charged for is counted, so they are added.
     let usage = v.get("usage").map(|u| {
         let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
+        let part = |k: &str| u.get(k).and_then(Value::as_u64);
         Usage {
             input_tokens: n("inputTokens") + n("cacheReadInputTokens") + n("cacheWriteInputTokens"),
             output_tokens: n("outputTokens"),
+            reasoning_tokens: None,
+            cached_input_tokens: part("cacheReadInputTokens"),
+            cache_write_input_tokens: part("cacheWriteInputTokens"),
         }
     });
 
@@ -644,6 +648,8 @@ mod tests {
         let r = parse_response(body).unwrap();
         assert_eq!(r.usage.input_tokens, 44);
         assert_eq!(r.usage.output_tokens, 2);
+        assert_eq!(r.usage.cached_input_tokens, Some(30));
+        assert_eq!(r.usage.cache_write_input_tokens, Some(4));
     }
 
     #[test]

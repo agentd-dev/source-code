@@ -372,7 +372,7 @@ fn report_usage(
         "turn.usage",
         json!({"turn": spec.turn_id, "model": served,
                "provider": providers.answered(resp.fallback.as_deref()),
-               "tokens_in": resp.usage.input_tokens, "tokens_out": resp.usage.output_tokens}),
+               "usage": resp.usage}),
     );
 }
 
@@ -1674,13 +1674,8 @@ mod tests {
         assert_eq!(usage.len(), 2, "{:?}", bridge.progress);
         assert_eq!(usage[0]["model"], "gpt-6.1-sol");
         assert_eq!(usage[0]["provider"], "openai-work");
-        assert_eq!(
-            (
-                usage[0]["tokens_in"].as_u64(),
-                usage[1]["tokens_out"].as_u64()
-            ),
-            (Some(40), Some(6))
-        );
+        assert_eq!(usage[0]["usage"]["input_tokens"], 40);
+        assert_eq!(usage[1]["usage"]["output_tokens"], 6);
     }
 
     /// The provider a fallback answered on is that fallback's.

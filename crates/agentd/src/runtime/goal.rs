@@ -198,6 +198,7 @@ impl crate::runtime::reactor::Runtime {
         let usage = crate::wire::intel::Usage {
             input_tokens: u["input_tokens"].as_u64().unwrap_or(0),
             output_tokens: u["output_tokens"].as_u64().unwrap_or(0),
+            ..Default::default()
         };
         if usage.total() > 0 {
             self.governor.charge(usage, &[], now_ms());

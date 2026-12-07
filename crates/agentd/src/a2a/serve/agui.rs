@@ -446,6 +446,24 @@ async fn start(
         }
         action_taken = true;
     }
+    // The renderer's calls for agent functions
+    // (`forwardedProps.a2uiCallAgentFunction`, RFC 0059 §5.6): one message of
+    // their own, as over A2A, whose task completes with the answers the run
+    // then tells as activities.
+    let calls = crate::a2ui::agui_function_calls(input.forwarded_props.as_ref());
+    if !calls.is_empty() {
+        let mut message = user_message(&input, &[], None, None);
+        message["messageId"] = json!(format!("agui-{}-calls", input.run_id));
+        message["parts"] = json!([crate::a2ui::part_json(&calls)]);
+        let task = a2a_types::new_task_id();
+        let params = json!({"message": message, "taskId": task, "newTask": true,
+                            "_transport": TRANSPORT_AGUI});
+        let out = call(app, "SendMessage", params, principal.clone(), trace.clone()).await;
+        if let Some(e) = out.get("_error") {
+            return Err(runtime_refused(e));
+        }
+        watched.push(out["task"]["id"].as_str().unwrap_or(&task).to_string());
+    }
     // The application's answers, each task's together, on that task: the
     // turn waiting for them goes on.
     let mut answered_calls = false;
@@ -668,11 +686,23 @@ fn user_message(input: &RunInput, texts: &[&str], task: Option<&str>, id: Option
         agui.insert("tools".into(), Value::Array(input.tools.clone()));
     }
     let mut meta = HashMap::from([("agui".to_string(), Value::Object(agui))]);
-    if let Some(id) = renderer_catalog(input) {
-        meta.insert(
-            crate::a2ui::CAPABILITIES.to_string(),
-            crate::a2ui::capabilities_metadata(&[id]),
-        );
+    // The renderer's capabilities: the middleware's catalog entry, and
+    // `forwardedProps.a2uiRendererCapabilities` — A2UI's own object, inline
+    // catalogs included — for a renderer that says more than the entry can.
+    if let Some(caps) =
+        crate::a2ui::agui_capabilities(input.forwarded_props.as_ref(), renderer_catalog(input))
+    {
+        meta.insert(crate::a2ui::CAPABILITIES.to_string(), caps);
+    }
+    // The data models of the surfaces that asked for them (`sendDataModel`),
+    // with every message, as A2A metadata carries them; checked where an A2A
+    // message's are.
+    if let Some(dm) = input
+        .forwarded_props
+        .as_ref()
+        .and_then(|f| f.get(crate::a2ui::DATA_MODEL))
+    {
+        meta.insert(crate::a2ui::DATA_MODEL.to_string(), dm.clone());
     }
     m.metadata = Some(meta);
     crate::a2a::wire::message_to_wire(&m)
@@ -810,6 +840,8 @@ async fn tell(app: &Arc<App>, s: Started, tx: &mpsc::Sender<Bytes>) {
     let mut usage: Vec<Value> = Vec::new();
     // Each A2UI surface as last told, by when it was painted.
     let mut surfaces_told: HashMap<String, u64> = HashMap::new();
+    // The agent-function calls whose answers were told, by call id.
+    let mut functions_told: HashSet<String> = HashSet::new();
     let ending = loop {
         if let Some(alive) = &s.alive
             && !alive()
@@ -909,6 +941,24 @@ async fn tell(app: &Arc<App>, s: Started, tx: &mpsc::Sender<Bytes>) {
                 crate::a2ui::AGUI_ACTIVITY_TYPE,
                 json!({crate::a2ui::AGUI_OPERATIONS: sf["operations"].clone()}),
             ));
+        }
+        // An agent function's answer (RFC 0059 §5.6): an `a2ui-surface`
+        // activity of its own, its operations the `agentFunctionResponse`
+        // a renderer's message processor resolves the call with.
+        for t in view["tasks"].as_array().into_iter().flatten() {
+            for a in t["function_answers"].as_array().into_iter().flatten() {
+                let Some(id) = a["agentFunctionResponse"]["functionCallId"].as_str() else {
+                    continue;
+                };
+                if !functions_told.insert(id.to_string()) {
+                    continue;
+                }
+                events.extend(em.activity_snapshot(
+                    &format!("{}{id}", crate::a2ui::AGUI_FUNCTION_ACTIVITY_PREFIX),
+                    crate::a2ui::AGUI_ACTIVITY_TYPE,
+                    json!({crate::a2ui::AGUI_OPERATIONS: [a]}),
+                ));
+            }
         }
         for sa in view["subagents"].as_array().into_iter().flatten() {
             let Some(h) = sa["handle"].as_str() else {

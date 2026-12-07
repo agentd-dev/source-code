@@ -312,6 +312,16 @@ impl Runtime {
                     "answered": c.answer.is_some(),
                 })).collect::<Vec<_>>());
             }
+            // The answers to the renderer's agent-function calls, as they
+            // come (RFC 0059 §5.6).
+            let answers: Vec<&Value> = t
+                .function_calls
+                .iter()
+                .filter_map(|c| c.answer.as_ref())
+                .collect();
+            if !answers.is_empty() {
+                v["function_answers"] = json!(answers);
+            }
             if let Link::Run { id: run } = &t.link {
                 v["run"] = json!(run);
                 if let Some(r) = self.owned_run(principal, run) {

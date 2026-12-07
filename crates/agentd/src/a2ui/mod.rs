@@ -1688,6 +1688,63 @@ pub fn agui_action(forwarded_props: Option<&Value>, now_rfc3339: &str) -> Option
     Some(json!({"version": VERSION, "action": a}))
 }
 
+/// The `forwardedProps` key an AG-UI run's renderer calls agent functions
+/// under: a `callAgentFunction` body, or a list of them. The AG-UI A2UI
+/// middleware defines only `a2uiAction`; this key is named after the A2UI
+/// message it carries, as `a2uiAction` is.
+pub const AGUI_CALL_AGENT_FUNCTION: &str = "a2uiCallAgentFunction";
+/// The activity an agent function's answer is told in over AG-UI: an
+/// `a2ui-surface` activity whose operations are the `agentFunctionResponse`
+/// (what a renderer's message processor takes), one per call.
+pub const AGUI_FUNCTION_ACTIVITY_PREFIX: &str = "a2ui-function-";
+
+/// The agent-function calls an AG-UI run's `forwardedProps` carries
+/// ([`AGUI_CALL_AGENT_FUNCTION`]), each as the renderer → agent message
+/// A2A carries — `{"version": "1.0", "callAgentFunction": …}` — for the
+/// runtime to check. A body that is not an object is left out.
+pub fn agui_function_calls(forwarded_props: Option<&Value>) -> Vec<Value> {
+    let Some(v) = forwarded_props.and_then(|f| f.get(AGUI_CALL_AGENT_FUNCTION)) else {
+        return Vec::new();
+    };
+    let bodies: Vec<&Value> = match v {
+        Value::Array(a) => a.iter().collect(),
+        one => vec![one],
+    };
+    bodies
+        .into_iter()
+        .filter(|b| b.is_object())
+        .map(|b| json!({"version": VERSION, "callAgentFunction": b}))
+        .collect()
+}
+
+/// The renderer's capabilities for an AG-UI run: `forwardedProps`'
+/// `a2uiRendererCapabilities` (A2UI's own object, inline catalogs and all,
+/// as A2A metadata carries it), with the catalog the middleware's context
+/// entry names (`entry`) among its `supportedCatalogIds`. `None` when the
+/// run offers neither.
+pub fn agui_capabilities(forwarded_props: Option<&Value>, entry: Option<String>) -> Option<Value> {
+    let mut caps = forwarded_props
+        .and_then(|f| f.get(CAPABILITIES))
+        .filter(|c| c.get(VERSION).is_some_and(Value::is_object))
+        .cloned();
+    if let Some(id) = entry {
+        match caps.as_mut() {
+            Some(c) => {
+                let v = &mut c[VERSION];
+                if !v["supportedCatalogIds"].is_array() {
+                    v["supportedCatalogIds"] = json!([]);
+                }
+                let ids = v["supportedCatalogIds"].as_array_mut().expect("set above");
+                if !ids.iter().any(|i| i == &json!(id)) {
+                    ids.push(json!(id));
+                }
+            }
+            None => caps = Some(capabilities_metadata(&[id])),
+        }
+    }
+    caps
+}
+
 /// The `ui.render` tool's description for a renderer taking `catalogs`:
 /// what the tool does, then each catalog's components and instructions.
 /// An inline catalog — the caller's — is named with its components and

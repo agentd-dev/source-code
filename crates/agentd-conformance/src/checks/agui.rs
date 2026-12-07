@@ -57,7 +57,7 @@ pub fn checks() -> Vec<Check> {
         Check {
             id: "ag-ui/a2ui-activity-and-action",
             category: Category::AgUi,
-            desc: "a run whose context carries the A2UI middleware's catalog entry is told a gate's form as ACTIVITY_SNAPSHOT (activityType a2ui-surface, replace, the A2UI operations) before its interrupt, and forwardedProps.a2uiAction on that surface answers the gate",
+            desc: "a run whose context carries the A2UI middleware's catalog entry is told a gate's form as ACTIVITY_SNAPSHOT (activityType a2ui-surface, replace, the A2UI operations) before its interrupt, and forwardedProps.a2uiAction on that surface answers the gate; a forwardedProps.a2uiCallAgentFunction for a function the agent does not define is answered as an a2ui-surface activity a2ui-function-<functionCallId> whose operations are an agentFunctionResponse with error UNKNOWN_FUNCTION",
             run: a2ui_activity_and_action,
         },
         Check {
@@ -549,6 +549,27 @@ fn a2ui_activity_and_action(h: &Harness) -> Outcome {
         ensure(
             last(&two).get("outcome").is_none() && said(&two).contains("qty"),
             || format!("the action answers the gate: {two:#?}"),
+        )?;
+        // A renderer's call for a function the agent does not define is
+        // answered UNKNOWN_FUNCTION, as an a2ui-surface activity of its own
+        // whose operations are the agentFunctionResponse.
+        let mut call = with_catalog("r-3");
+        call["messages"] = json!([user("u1", "order some")]);
+        call["forwardedProps"] = json!({"a2uiCallAgentFunction": {"surfaceId": "qty-form",
+            "functionCallId": "conf-1", "callFunction": {"@call": "notDefinedHere", "args": {}}}});
+        let three = run(&d.addr, &call)?;
+        let answered = three
+            .iter()
+            .find(|e| e["type"] == "ACTIVITY_SNAPSHOT" && e["messageId"] == "a2ui-function-conf-1");
+        ensure(
+            answered.is_some_and(|a| {
+                a["activityType"] == "a2ui-surface"
+                    && a["content"]["a2ui_operations"][0]["agentFunctionResponse"]["functionCallId"]
+                        == "conf-1"
+                    && a["content"]["a2ui_operations"][0]["agentFunctionResponse"]["error"]["code"]
+                        == "UNKNOWN_FUNCTION"
+            }),
+            || format!("the call answered UNKNOWN_FUNCTION as an activity: {three:#?}"),
         )
     })())
 }

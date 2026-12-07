@@ -161,7 +161,9 @@ function call(name: string, args: Obj, catalogId: string | undefined, sc: Scope,
       if (typeof re === 'string') return new Unevaluated(name, re);
       const s = v === null || v === undefined ? '' : coerceToString(v);
       if ([...s].length > MAX_REGEX_VALUE) return result(false, 'Value exceeds the maximum length for pattern matching.');
-      return result(re.test(s), 'Value does not match required pattern.');
+      const matched = testRegex(pattern, re, s);
+      if (typeof matched === 'string') return new Unevaluated(name, matched);
+      return result(matched, 'Value does not match required pattern.');
     }
     case 'length': {
       const a = args1('value', 'min', 'max');
@@ -189,7 +191,7 @@ function call(name: string, args: Obj, catalogId: string | undefined, sc: Scope,
     case 'email': {
       const v = arg('value');
       if (v instanceof Unevaluated) return v;
-      const ok = typeof v === 'string' && EMAIL.test(v);
+      const ok = typeof v === 'string' && [...v].length <= MAX_REGEX_VALUE && EMAIL.test(v);
       return result(ok, 'Please enter a valid email address (e.g. user@example.com).', { code: 'INVALID_EMAIL', severity: 'error' });
     }
     case 'formatString': {
@@ -607,6 +609,13 @@ const EMAIL = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 const MAX_REGEX_PATTERN = 256;
 const MAX_REGEX_VALUE = 4096;
 const compiled = new Map<string, RegExp | string>();
+/**
+ * The most backtracking steps a pattern may be allowed to take on a value,
+ * bounded from above (see {@link regexCost}): past it, the check is not run.
+ */
+const MAX_REGEX_STEPS = 1e7;
+/** Each check's outcome by pattern and value: a draw does not run it again. */
+const tested = new Map<string, boolean | string>();
 
 /**
  * A `regex` pattern compiled in the A2UI dialect (ECMAScript, Unicode mode, no
@@ -638,6 +647,86 @@ function compileUncached(pattern: string): RegExp | string {
   }
   if (backtracks(pattern)) return 'pattern could backtrack catastrophically';
   return re;
+}
+
+/**
+ * Whether `s` matches `re` (compiled from `pattern`), or why it is not run:
+ * a pattern that may backtrack more than {@link MAX_REGEX_STEPS} times on a
+ * value this long. Each answer is kept, so a draw — which evaluates every
+ * check — runs a check once per pattern and value.
+ */
+function testRegex(pattern: string, re: RegExp, s: string): boolean | string {
+  const key = `${pattern}\u0000${s}`;
+  const hit = tested.get(key);
+  if (hit !== undefined) return hit;
+  const out = regexCost(pattern, [...s].length) > MAX_REGEX_STEPS ? 'pattern too costly to check on a value this long' : re.test(s);
+  if (tested.size >= 1024) tested.delete(tested.keys().next().value as string);
+  tested.set(key, out);
+  return out;
+}
+
+/**
+ * An upper bound on the backtracking a pattern of no nested repeat (which
+ * {@link backtracks} refuses) can do on a value of `n` code points: every
+ * choice point multiplies the ways a match can be tried — a quantifier that
+ * may match more than one count of its atom (`*`, `+`, `?`, `{m,}`,
+ * `{m,k}`) by `n + 1`, an alternation by its number of branches, and an
+ * unanchored pattern's start positions by `n + 1` more. So `a*a*…a*b`, whose
+ * cost grows with the power of its quantifiers, is never run on a value
+ * long enough to hang the terminal, while a pattern of one or two
+ * quantifiers runs on any value a person types.
+ */
+export function regexCost(p: string, n: number): number {
+  let cost = p.startsWith('^') ? 1 : n + 1;
+  // Per open group: its branches so far.
+  const branches: number[] = [1];
+  let inClass = false;
+  for (let i = 0; i < p.length; i += 1) {
+    const c = p[i];
+    if (c === '\\') {
+      i += 1;
+      continue;
+    }
+    if (inClass) {
+      if (c === ']') inClass = false;
+      continue;
+    }
+    if (c === '[') {
+      inClass = true;
+      continue;
+    }
+    if (c === '(') {
+      branches.push(1);
+      // `(?:`, `(?=`, `(?!`: the `?` opens the group, and quantifies nothing.
+      if (p[i + 1] === '?') i += 1;
+      continue;
+    }
+    if (c === ')') {
+      cost *= branches.pop() ?? 1;
+      continue;
+    }
+    if (c === '|') {
+      branches[branches.length - 1] += 1;
+      continue;
+    }
+    let variable = false;
+    if (c === '*' || c === '+' || c === '?') variable = true;
+    else if (c === '{') {
+      const m = /^\{(\d+)(,(\d*))?\}/.exec(p.slice(i));
+      if (m) {
+        variable = m[2] !== undefined && (m[3] === '' || Number(m[3]) > Number(m[1]));
+        i += m[0].length - 1;
+      }
+    }
+    if (variable) {
+      cost *= n + 1;
+      // A lazy quantifier's `?` is part of it.
+      if (p[i + 1] === '?') i += 1;
+    }
+    if (cost > Number.MAX_SAFE_INTEGER) return Infinity;
+  }
+  for (const b of branches) cost *= b;
+  return cost;
 }
 
 /** Whether a repeated group holds a repeat or an alternative (star height above one). */

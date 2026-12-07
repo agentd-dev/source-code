@@ -208,6 +208,51 @@ test('a regex that could backtrack catastrophically is refused, not run', () => 
   assert.equal(checksState(tui, new Map(), focusables(tui)[0]).valid, true);
 });
 
+test('a pattern whose backtracking grows with the power of its quantifiers is not run on a value long enough to hang', () => {
+  // Polynomial, not exponential: no repeated group, so the star-height guard
+  // passes it; twelve quantifiers in sequence over the same atom.
+  const pattern = 'a*a*a*a*a*a*a*a*a*a*a*a*b';
+  const value = 'a'.repeat(30);
+  const surface = () =>
+    tuiOnly(
+      [
+        { id: 'root', component: 'Column', children: ['f', 'go'] },
+        { id: 'f', component: 'TextField', label: 'X', value, '@checks': [{ condition: call('regex', { value, pattern }) }] },
+        { id: 'go', component: 'Button', child: 'c', action: { event: { name: 'go' } }, '@checks': [{ condition: call('regex', { value, pattern }) }] },
+        { id: 'c', component: 'Text', text: 'Go' },
+      ],
+      {},
+    );
+  const tui = surface();
+  const started = Date.now();
+  // Every draw evaluates every check: a check is run once per pattern and value.
+  for (let i = 0; i < 20; i += 1) renderSurface(tui);
+  const st = checksState(tui, new Map(), focusables(tui)[0]);
+  assert.ok(Date.now() - started < 500, 'the checks ran');
+  assert.equal(st.valid, false);
+  assert.match(st.errors[0], /not checked: ⟨regex: pattern too costly/);
+  // The same pattern on a value short enough to bound is checked.
+  const short = tuiOnly(
+    [
+      { id: 'root', component: 'Column', children: ['f'] },
+      { id: 'f', component: 'TextField', label: 'X', value: 'b', '@checks': [{ condition: call('regex', { value: 'b', pattern }) }] },
+    ],
+    {},
+  );
+  assert.equal(checksState(short, new Map(), focusables(short)[0]).valid, true);
+  // A pattern of a few quantifiers runs on a value a person types.
+  const email = '^[^@]+@[^@]+\\.[a-z]{2,}$';
+  const typed = 'someone.with.a.long.name@example.co.uk';
+  const ok = tuiOnly(
+    [
+      { id: 'root', component: 'Column', children: ['f'] },
+      { id: 'f', component: 'TextField', label: 'X', value: typed, '@checks': [{ condition: call('regex', { value: typed, pattern: email }) }] },
+    ],
+    {},
+  );
+  assert.equal(checksState(ok, new Map(), focusables(ok)[0]).valid, true);
+});
+
 test('openUrl gives back an http(s) URL to show, and refuses every other scheme', () => {
   const button = (id, url) => ({ id, component: 'Button', child: 'l', action: { functionCall: call('openUrl', { url }) } });
   // Not through the official renderer: it refuses the surface outright for its

@@ -14,10 +14,20 @@
  * No Markdown renderer is given to the catalog's Text, so it shows text as
  * text: nothing an agent writes becomes HTML here.
  */
+
+/**
+ * The basic catalog with its functions formatting in the browser's locale
+ * (`navigator.language`; the renderer falls back to `en-US` for one `Intl`
+ * does not know).
+ */
+function localCatalog(): typeof basicCatalog {
+  const locale = typeof navigator !== 'undefined' ? navigator.language : undefined;
+  return basicCatalog.copyWith({ functions: createBasicCatalogFunctions(locale ? { locale } : {}) });
+}
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { A2uiSurface, type ReactCatalogComponent } from '@a2ui/react';
 import { MessageProcessor, type ActionPayload, type SurfaceModel } from '@a2ui/web_core';
-import { basicCatalog } from '@a2ui/web_core/catalogs/basic/v1';
+import { basicCatalog, createBasicCatalogFunctions } from '@a2ui/web_core/catalogs/basic/v1';
 import { actionOf, createMessage, type Json, type UiSurface } from '../client/index.js';
 
 /** What a painted surface was painted from: a new value means paint it again. */
@@ -41,7 +51,7 @@ export function Surfaces({
   const processor = useMemo(
     () =>
       new MessageProcessor<ReactCatalogComponent>(
-        [basicCatalog as never],
+        [localCatalog() as never],
         (p: ActionPayload) => {
           const s = latest.current.surfaces.find((x) => x.id === p.surfaceId);
           if (s) latest.current.onAction(s, actionOf(p));

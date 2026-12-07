@@ -718,24 +718,75 @@ fn an_agent_function_is_one_a_held_catalog_declares() {
     let agent_only = json!({"secret": {"type": "object", "returnType": "string", "allowedCallers": "agentOnly",
         "properties": {"@call": {"const": "secret"}, "args": {"type": "object"}}, "required": ["@call"]}});
     let cats = store_catalogs(agent_only);
-    let (catalog, args) = cats.agent_function("checkInventory", None).unwrap();
+    let (catalog, args) = cats.agent_function("checkInventory", None, None).unwrap();
     assert_eq!(catalog, "https://store.example/catalog.json");
     assert_eq!(args["required"], json!(["sku"]));
     assert_eq!(
-        cats.agent_function("checkInventory", Some("https://store.example/catalog.json"))
-            .unwrap()
-            .0,
+        cats.agent_function(
+            "checkInventory",
+            Some("https://store.example/catalog.json"),
+            None
+        )
+        .unwrap()
+        .0,
         catalog
     );
     let refused = |name: &str, c: Option<&str>, want: &str| {
-        let e = cats.agent_function(name, c).unwrap_err();
+        let e = cats.agent_function(name, c, None).unwrap_err();
         assert!(e.contains(want), "{e} (want {want})");
     };
-    refused("nope", None, "no a2ui.catalogs file declares");
-    refused(
-        "email",
-        Some(BASIC_CATALOG_ID),
-        "the basic catalog's functions are the renderer's own",
+    refused("email", Some(BASIC_CATALOG_ID), "the renderer runs itself");
+    refused("email", None, "the renderer runs itself");
+    // A name no catalog declares is the basic catalog's: its renderers route
+    // it to the agent (fallback routing), its args schema the operator's.
+    let (b, b_args) = cats
+        .agent_function(
+            "lookup",
+            None,
+            Some(&json!({"type": "object", "required": ["q"]})),
+        )
+        .unwrap();
+    assert_eq!(b, BASIC_CATALOG_ID);
+    assert_eq!(b_args["required"], json!(["q"]));
+    assert!(
+        cats.agent_function("checkInventory", None, Some(&json!({"type": "object"})))
+            .unwrap_err()
+            .contains("leave `args` out")
+    );
+    let lookup = AgentFunction {
+        name: "lookup".into(),
+        catalog: BASIC_CATALOG_ID.into(),
+        workflow: "w".into(),
+        timeout_ms: 1000,
+        args: b_args,
+    };
+    // agentd's copy of the basic catalog declares it, so a surface agentd
+    // paints may call it.
+    let with = cats.with_agent_functions(std::slice::from_ref(&lookup));
+    let calling = json!({"version": "1.0", "createSurface": {"surfaceId": "q", "catalogId": BASIC_CATALOG_ID,
+        "components": [{"id": "root", "component": "Button", "child": "t",
+                        "action": {"functionCall": {"@call": "lookup", "args": {"q": "x"}}}},
+                       {"id": "t", "component": "Text", "text": "Look"}]}});
+    let off = [BASIC_CATALOG_ID.to_string()];
+    assert!(
+        check(
+            &cats,
+            &off,
+            std::slice::from_ref(&calling),
+            &mut Surfaces::new()
+        )
+        .is_err()
+    );
+    check(
+        &with,
+        &off,
+        std::slice::from_ref(&calling),
+        &mut Surfaces::new(),
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(
+        basic_catalog().function("lookup").is_none(),
+        "the compiled-in copy is untouched"
     );
     refused(
         "checkInventory",

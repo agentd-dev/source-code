@@ -498,32 +498,50 @@ impl Catalogs {
     }
 
     /// The catalog an agent function `name` is declared in, and the schema
-    /// of its `args`: the held catalog `catalog` names, or the one operator
-    /// catalog that declares `name` when it names none. A function is
-    /// declared the way A2UI has an agent function declared, in a catalog
-    /// the renderer holds too, schema-only (A2UI §`callAgentFunction`): so
-    /// the renderer that knows the catalog routes the call to the agent.
+    /// of its `args`. A2UI has a renderer route to the agent a function its
+    /// catalog declares schema-only, or one its catalog does not declare at
+    /// all (A2UI §`callAgentFunction`, fallback routing). So a function is:
+    ///
+    /// - declared in an `a2ui.catalogs` file (`catalog` names it, or the one
+    ///   file that declares `name`), its `args` schema that declaration's —
+    ///   `args` must then be `None`, one declaration being enough; or
+    /// - none of the catalogs' — the basic catalog's, which the renderer
+    ///   routes undeclared names of to the agent — with `args` (default
+    ///   `{type: object}`) its schema, and a name the basic catalog does not
+    ///   define (the renderer runs those itself).
     pub fn agent_function(
         &self,
         name: &str,
         catalog: Option<&str>,
+        args: Option<&Value>,
     ) -> Result<(String, Value), String> {
         if !is_identifier(name) {
             return Err(format!(
                 "{name:?} is not a function name A2UI allows (a UAX #31 identifier)"
             ));
         }
+        let basic = basic_catalog();
+        let undeclared = |args: Option<&Value>| -> Result<(String, Value), String> {
+            if basic.function(name).is_some() {
+                return Err(format!(
+                    "{name:?} is one of the basic catalog's functions, which the renderer runs itself"
+                ));
+            }
+            let args = args.cloned().unwrap_or_else(|| json!({"type": "object"}));
+            if !args.is_object() || args.get("type").is_some_and(|t| t != "object") {
+                return Err(format!(
+                    "args is the JSON Schema of {name:?}'s args, an object schema"
+                ));
+            }
+            Ok((BASIC_CATALOG_ID.to_string(), args))
+        };
         let declaring: Vec<&Catalog> = match catalog {
+            Some(id) if id == BASIC_CATALOG_ID => return undeclared(args),
             Some(id) => match self.get(id) {
                 None => {
                     return Err(format!(
                         "catalog {id:?} is not one agentd holds ({})",
                         self.ids().join(", ")
-                    ));
-                }
-                Some(c) if c.source.is_none() => {
-                    return Err(format!(
-                        "the basic catalog's functions are the renderer's own; declare {name:?} in an a2ui.catalogs file"
                     ));
                 }
                 Some(c) if c.function(name).is_none() => {
@@ -541,11 +559,7 @@ impl Catalogs {
         };
         let c = match declaring.as_slice() {
             [c] => *c,
-            [] => {
-                return Err(format!(
-                    "no a2ui.catalogs file declares a function {name:?}: declare it there (schema-only), as the renderer's copy of the catalog does"
-                ));
-            }
+            [] => return undeclared(args),
             many => {
                 return Err(format!(
                     "{} catalogs declare {name:?} ({}): name one with `catalog`",
@@ -557,6 +571,12 @@ impl Catalogs {
                 ));
             }
         };
+        if args.is_some() {
+            return Err(format!(
+                "catalog {:?} declares {name:?}, and its declaration is the schema of its args: leave `args` out",
+                c.id
+            ));
+        }
         let decl = c.function(name).expect("found above");
         if decl["allowedCallers"].as_str() == Some("agentOnly") {
             return Err(format!(
@@ -569,6 +589,38 @@ impl Catalogs {
             .cloned()
             .unwrap_or_else(|| json!({"type": "object"}));
         Ok((c.id.clone(), args))
+    }
+
+    /// These catalogs, with each agent function that is the basic catalog's
+    /// (one it does not declare, routed to the agent by fallback) declared
+    /// schema-only in agentd's copy of it — so a surface agentd paints may
+    /// call it, as a renderer may. The renderer's copy is untouched: it
+    /// routes the undeclared name all the same.
+    pub fn with_agent_functions(&self, functions: &[AgentFunction]) -> Catalogs {
+        let mine: Vec<&AgentFunction> = functions
+            .iter()
+            .filter(|f| f.catalog == BASIC_CATALOG_ID)
+            .collect();
+        if mine.is_empty() {
+            return self.clone();
+        }
+        let mut all: Vec<Catalog> = self.0.as_ref().clone();
+        if let Some(c) = all.iter_mut().find(|c| c.source.is_none()) {
+            for f in mine {
+                let decl = json!({
+                    "type": "object",
+                    "description": format!("Answered by this agent ({}).", f.workflow),
+                    "returnType": "any",
+                    "properties": {"@call": {"const": f.name}, "args": f.args},
+                    "required": ["@call"],
+                });
+                c.doc["functions"][&f.name] = decl;
+                if let Some(one_of) = c.doc["$defs"]["anyFunction"]["oneOf"].as_array_mut() {
+                    one_of.push(json!({"$ref": format!("#/functions/{}", ptr_escape(&f.name))}));
+                }
+            }
+        }
+        Catalogs(Arc::new(all))
     }
 }
 

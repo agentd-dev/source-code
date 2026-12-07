@@ -939,6 +939,7 @@ fn an_agent_function_is_a_workflow_run_for_whoever_may_run_it() {
         "a2ui:\n  catalogs: [{catalog}]\n  functions:\n\
 \x20   - {{name: checkInventory, workflow: inventory}}\n\
 \x20   - {{name: slowCheck, workflow: slow, timeout: 1s}}\n\
+\x20   - {{name: lookupStock, workflow: inventory, args: {{type: object, required: [sku]}}}}\n\
 workflows:\n\
 \x20 - name: inventory\n\
 \x20   steps:\n\
@@ -959,6 +960,17 @@ workflows:\n\
     );
     assert_eq!(ok["functionCallId"], "c-1", "{ok}");
     assert_eq!(ok["value"], json!({"inStock": true, "sku": "A-1"}), "{ok}");
+
+    // A function no catalog file declares is the basic catalog's: a renderer
+    // routes the undeclared name to the agent, naming the basic catalog.
+    let mut basic = call_part("c-b", "lookupStock", json!({"sku": "Z"}));
+    basic["data"][0]["callAgentFunction"]["callFunction"]["catalogId"] = json!(BASIC);
+    let routed = function_answer(&addr, ALICE, basic);
+    assert_eq!(
+        routed["value"],
+        json!({"inStock": true, "sku": "Z"}),
+        "{routed}"
+    );
 
     let invalid = function_answer(&addr, ALICE, call_part("c-2", "checkInventory", json!({})));
     assert_eq!(

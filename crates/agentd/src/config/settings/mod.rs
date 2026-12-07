@@ -5638,9 +5638,14 @@ pub struct A2uiFunction {
     /// (checked against the declaration's schema), its output the value.
     pub workflow: String,
     /// The catalog that declares it; when absent, the one `a2ui.catalogs`
-    /// file that does.
+    /// file that does — or, when none does, the basic catalog, whose
+    /// renderers route a name it does not declare to the agent.
     #[serde(default)]
     pub catalog: Option<String>,
+    /// The JSON Schema of its `args`, for a function no catalog file
+    /// declares (the basic catalog's); a file's declaration is its own.
+    #[serde(default)]
+    pub args: Option<serde_json::Value>,
     /// How long a call may take (default 30s, at most 10m).
     #[serde(default)]
     pub timeout: Option<String>,
@@ -5678,7 +5683,10 @@ pub fn a2ui_functions(a: &A2ui) -> Result<Vec<crate::a2ui::AgentFunction>, Vec<S
                 }
             },
         };
-        match a.loaded.agent_function(&f.name, f.catalog.as_deref()) {
+        match a
+            .loaded
+            .agent_function(&f.name, f.catalog.as_deref(), f.args.as_ref())
+        {
             Ok((catalog, args)) => {
                 if out.iter().any(|o| o.name == f.name && o.catalog == catalog) {
                     errs.push(format!("{at}: declared twice for catalog {catalog:?}"));
@@ -8364,6 +8372,12 @@ pub fn load_with(
         .map_err(|e| usage(e.join("; ")))?;
     settings.a2ui.agent_functions =
         a2ui_functions(&settings.a2ui).map_err(|e| usage(e.join("; ")))?;
+    // A function of the basic catalog's is declared in agentd's copy of it,
+    // so a surface agentd paints may call it.
+    settings.a2ui.loaded = settings
+        .a2ui
+        .loaded
+        .with_agent_functions(&settings.a2ui.agent_functions);
     // --- sugar: `agentd --instruction X` with no workflows, in a job ---
     //
     // Decided HERE, on the TYPED settings, not on the raw document: only after
@@ -17927,9 +17941,14 @@ mod tests {
             "inline catalogs are off by default"
         );
         for (fns, want) in [
+            ("{name: email, workflow: w}", "the renderer runs itself"),
             (
-                "{name: nope, workflow: w}",
-                "no a2ui.catalogs file declares",
+                "{name: checkInventory, workflow: w, args: {type: object}}",
+                "leave `args` out",
+            ),
+            (
+                "{name: lookup, workflow: w, args: {type: string}}",
+                "an object schema",
             ),
             (
                 "{name: checkInventory, workflow: w, timeout: 11m}",
@@ -17942,7 +17961,7 @@ mod tests {
             ("{name: checkInventory, workflow: \"\"}", "workflow names"),
             (
                 "{name: email, workflow: w, catalog: \"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json\"}",
-                "renderer's own",
+                "the renderer runs itself",
             ),
         ] {
             let e = load_yaml(&format!(

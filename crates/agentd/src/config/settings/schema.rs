@@ -408,7 +408,8 @@ fn top_level_properties(
                 "functions": { "type": "array", "description": "agent functions (A2UI callAgentFunction), each answered by a run of a workflow", "items": { "type": "object", "additionalProperties": false, "required": ["name", "workflow"], "properties": {
                     "name": { "type": "string", "description": "the function's name, as a renderer's @call says it; declared (schema-only) in an a2ui.catalogs file" },
                     "workflow": { "type": "string", "description": "the workflow that answers it: inputs are the call's args, checked against the declaration's schema; its output is the answer's value. The caller must be allowed to run it" },
-                    "catalog": { "type": "string", "description": "the catalogId that declares it; default: the one a2ui.catalogs file that does" },
+                    "catalog": { "type": "string", "description": "the catalogId that declares it; default: the one a2ui.catalogs file that does, else the basic catalog (whose renderers route a name it does not declare to the agent)" },
+                    "args": { "type": "object", "description": "the JSON Schema of the args, for a function no a2ui.catalogs file declares (default {type: object}); a file's declaration is its own" },
                     "timeout": { "type": "string", "description": "how long a call may take before it is answered with an error and its run cancelled (default 30s, at most 10m)" } } } } } }));
     m.insert("webhooks".to_string(), json!({ "type": "object", "additionalProperties": false, "properties": {
                 "listen": { "type": "string", "description": "https://host:port (loopback http:// for dev) — the inbound webhook surface" },

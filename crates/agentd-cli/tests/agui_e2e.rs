@@ -71,6 +71,18 @@ fn spawn(playbook: &Value, door: bool, extra: &str) -> (Daemon, String) {
 
 /// [`spawn`] with the store `store` (a `store:` block).
 fn spawn_in(playbook: &Value, door: bool, store: &str, extra: &str) -> (Daemon, String) {
+    spawn_model(playbook, door, store, "mock", extra)
+}
+
+/// [`spawn_in`] asking the model `model` — `gpt-6.1-sol` is asked on the
+/// Responses API, where the mock answers with a turn's `reasoning`.
+fn spawn_model(
+    playbook: &Value,
+    door: bool,
+    store: &str,
+    model: &str,
+    extra: &str,
+) -> (Daemon, String) {
     let pb = common::unique_path("agui-playbook", "json");
     std::fs::write(&pb, playbook.to_string()).unwrap();
     let cfg = common::unique_path("agui-e2e", "yaml");
@@ -85,7 +97,7 @@ fn spawn_in(playbook: &Value, door: bool, store: &str, extra: &str) -> (Daemon, 
             format!(
                 "\
 agent:\n  name: agui-e2e\n  description: An agent behind the AG-UI door.\n  instruction: You are a helpful test agent.\n  preflight: never\n\
-intelligence:\n  endpoints: \"mock:file:{pb}\"\n  model: mock\n\
+intelligence:\n  endpoints: \"mock:file:{pb}\"\n  model: {model}\n\
 {store}\
 a2a:\n  listen: http://127.0.0.1:{port}\n{agui}\
 \x20 principals:\n\
@@ -367,10 +379,40 @@ fn a_run_streams_its_answer_and_the_thread_is_agentds() {
     inbound.sort();
     assert_eq!(inbound, ["u1=first question", "u2=second question"]);
 
-    // The same input again is nothing new: the run starts and finishes.
+    let second_id = two
+        .iter()
+        .find(|e| e["type"] == "TEXT_MESSAGE_START")
+        .and_then(|e| e["messageId"].as_str())
+        .unwrap()
+        .to_string();
+
+    // The same input again is nothing new: the run starts and finishes,
+    // having first given the client the thread as agentd holds it — the
+    // second answer it never sent back — every message under the id it was
+    // told by (RFC 0059 §4.2).
     let again = run(&addr, &input("t-plain", "r-3", history), ALICE);
-    assert_eq!(types(&again), ["RUN_STARTED", "RUN_FINISHED"]);
+    assert_eq!(
+        types(&again),
+        ["RUN_STARTED", "MESSAGES_SNAPSHOT", "RUN_FINISHED"]
+    );
+    assert_eq!(
+        again[1]["messages"],
+        json!([
+            user("u1", "first question"),
+            {"id": answer_id, "role": "assistant", "content": "First answer."},
+            user("u2", "second question"),
+            {"id": second_id, "role": "assistant", "content": "Second answer."},
+        ])
+    );
+    assert!(
+        again.last().unwrap().get("usage").is_none(),
+        "no call, no usage: {again:#?}"
+    );
     assert_eq!(tasks_of(&addr, ALICE, "t-plain").len(), 2);
+    // A client holding the whole thread is given nothing more.
+    let whole = again[1]["messages"].clone();
+    let same = run(&addr, &input("t-plain", "r-4", whole), ALICE);
+    assert_eq!(types(&same), ["RUN_STARTED", "RUN_FINISHED"]);
 
     // The thread is the caller's: another principal naming it holds nothing
     // of it, and its run is a conversation of its own.
@@ -533,9 +575,15 @@ fn a_cancelled_interrupt_cancels_the_work() {
         json!({"type": "cancelled"}),
         "{two:#?}"
     );
-    // The gate is gone: a later run on the thread has nothing to raise.
+    // The gate is gone: a later run on the thread has nothing to raise. A
+    // client re-opening it with no messages is given the thread first.
     let three = run(&addr, &input("t-cancel", "r-3", json!([])), ALICE);
-    assert_eq!(types(&three), ["RUN_STARTED", "RUN_FINISHED"], "{three:#?}");
+    assert_eq!(
+        types(&three),
+        ["RUN_STARTED", "MESSAGES_SNAPSHOT", "RUN_FINISHED"],
+        "{three:#?}"
+    );
+    assert_eq!(three[1]["messages"][0], user("u1", "do the thing"));
     // The turn stopped with its task: nothing finishes later and settles
     // the cancelled task as completed.
     std::thread::sleep(std::time::Duration::from_millis(1500));
@@ -636,6 +684,186 @@ fn a_routed_workflow_streams_its_steps_and_its_human_node_is_an_interrupt() {
     assert!(
         task.to_string().contains("a turn, not the workflow"),
         "{task}"
+    );
+}
+
+/// What the mock's Responses answers carry beside a turn's reasoning: an
+/// encrypted artefact no client is ever shown.
+const ENCRYPTED: &str = "mock-encrypted-reasoning-never-shown";
+
+/// The reasoning messages of a stream, by id, with their text.
+fn reasoned(events: &[Value]) -> Vec<(String, String)> {
+    events
+        .iter()
+        .filter(|e| e["type"] == "REASONING_MESSAGE_CONTENT")
+        .map(|e| {
+            (
+                e["messageId"].as_str().unwrap_or_default().to_string(),
+                e["delta"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn reasoning_streams_before_what_it_led_to_and_usage_closes_the_run() {
+    let (_d, addr) = spawn_model(
+        &json!({"turns": [
+            {"tool_calls": [{"name": "memory.set", "arguments": {"key": "colour", "value": "blue"}}],
+             "reasoning": "store it first", "usage": {"input_tokens": 100, "output_tokens": 20}},
+            {"content": "Stored.", "reasoning": "now say so",
+             "usage": {"input_tokens": 130, "output_tokens": 10}}
+        ]}),
+        true,
+        "store:\n  kind: memory\n",
+        "gpt-6.1-sol",
+        "",
+    );
+    let ev = run(
+        &addr,
+        &input("t-think", "r-1", json!([user("u1", "remember blue")])),
+        ALICE,
+    );
+    let raw = serde_json::to_string(&ev).unwrap();
+    assert!(
+        !raw.contains(ENCRYPTED),
+        "encrypted reasoning is never sent: {raw}"
+    );
+    assert!(!types(&ev).contains(&"REASONING_ENCRYPTED_VALUE"));
+    assert_eq!(
+        types(&ev),
+        [
+            "RUN_STARTED",
+            "REASONING_START",
+            "REASONING_MESSAGE_START",
+            "REASONING_MESSAGE_CONTENT",
+            "REASONING_MESSAGE_END",
+            "REASONING_END",
+            "TOOL_CALL_START",
+            "TOOL_CALL_ARGS",
+            "TOOL_CALL_END",
+            "TOOL_CALL_RESULT",
+            "REASONING_START",
+            "REASONING_MESSAGE_START",
+            "REASONING_MESSAGE_CONTENT",
+            "REASONING_MESSAGE_END",
+            "REASONING_END",
+            "TEXT_MESSAGE_START",
+            "TEXT_MESSAGE_CONTENT",
+            "TEXT_MESSAGE_END",
+            "RUN_FINISHED"
+        ],
+        "{ev:#?}"
+    );
+    let thoughts = reasoned(&ev);
+    assert_eq!(
+        thoughts.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(),
+        ["store it first", "now say so"]
+    );
+    assert_eq!(ev[2]["role"], "reasoning");
+    // The calls' tokens, summed per model — the model that answered; no
+    // provider is configured, so none is named.
+    assert_eq!(
+        last(&ev)["usage"],
+        json!([{"model": "gpt-6.1-sol", "inputTokens": 230, "outputTokens": 30, "totalTokens": 260}]),
+        "{ev:#?}"
+    );
+
+    // Re-opened with no messages, the thread comes back whole, each message
+    // under the id it was streamed by — the reasoning too.
+    let back = run(&addr, &input("t-think", "r-2", json!([])), ALICE);
+    assert_eq!(
+        types(&back),
+        ["RUN_STARTED", "MESSAGES_SNAPSHOT", "RUN_FINISHED"]
+    );
+    let msgs = back[1]["messages"].as_array().unwrap();
+    let roles: Vec<&str> = msgs.iter().filter_map(|m| m["role"].as_str()).collect();
+    assert_eq!(
+        roles,
+        [
+            "user",
+            "reasoning",
+            "assistant",
+            "tool",
+            "reasoning",
+            "assistant"
+        ]
+    );
+    let id_of = |t: &str, k: &str| {
+        ev.iter()
+            .find(|e| e["type"] == t)
+            .and_then(|e| e[k].as_str())
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(msgs[0], user("u1", "remember blue"));
+    assert_eq!(msgs[1]["id"], json!(thoughts[0].0));
+    assert_eq!(msgs[1]["content"], "store it first");
+    assert_eq!(
+        msgs[2]["id"],
+        json!(id_of("TOOL_CALL_START", "parentMessageId"))
+    );
+    assert_eq!(
+        msgs[2]["toolCalls"][0]["id"],
+        json!(id_of("TOOL_CALL_START", "toolCallId"))
+    );
+    assert_eq!(msgs[3]["id"], json!(id_of("TOOL_CALL_RESULT", "messageId")));
+    assert_eq!(msgs[4]["id"], json!(thoughts[1].0));
+    assert_eq!(
+        msgs[5]["id"],
+        json!(id_of("TEXT_MESSAGE_START", "messageId"))
+    );
+    assert_eq!(msgs[5]["content"], "Stored.");
+    assert!(!back[1].to_string().contains(ENCRYPTED));
+
+    // A client holding a message agentd never kept is not given a snapshot:
+    // it would drop that message.
+    let mut theirs = msgs.clone();
+    theirs.push(json!({"id": "their-note", "role": "assistant", "content": "a note of the app's"}));
+    let kept = run(&addr, &input("t-think", "r-3", Value::Array(theirs)), ALICE);
+    assert_eq!(types(&kept), ["RUN_STARTED", "RUN_FINISHED"], "{kept:#?}");
+}
+
+#[cfg(feature = "cel")]
+#[test]
+fn a_routed_workflows_agent_step_tells_its_reasoning_and_its_usage() {
+    let (_d, addr) = spawn_model(
+        &json!({"turns": [{"content": "The plan.", "reasoning": "weigh the options",
+                           "usage": {"input_tokens": 40, "output_tokens": 8}}]}),
+        true,
+        "store:\n  kind: memory\n",
+        "gpt-6.1-sol",
+        "workflows:\n\
+\x20 - name: plan\n\
+\x20   steps:\n\
+\x20     start: {kind: a2a, match: 'transport == \"agui\" && text == \"plan it\"'}\n\
+\x20     think: {kind: agent, depends_on: [start], instruction: \"Make the plan.\"}\n\
+\x20     done: {kind: finish, depends_on: [think], output: \"{{ steps.think.output }}\"}\n",
+    );
+    let ev = run(
+        &addr,
+        &input("t-plan", "r-1", json!([user("u1", "plan it")])),
+        ALICE,
+    );
+    let raw = serde_json::to_string(&ev).unwrap();
+    assert!(!raw.contains(ENCRYPTED), "{raw}");
+    let order = types(&ev);
+    let at = |t: &str, name: &str| {
+        ev.iter()
+            .position(|e| e["type"] == t && e["stepName"] == name)
+            .unwrap_or_else(|| panic!("{t} {name}: {ev:#?}"))
+    };
+    let thought = order
+        .iter()
+        .position(|t| *t == "REASONING_MESSAGE_CONTENT")
+        .unwrap_or_else(|| panic!("the step's reasoning: {ev:#?}"));
+    assert!(at("STEP_STARTED", "think") < thought && thought < at("STEP_FINISHED", "think"));
+    assert_eq!(ev[thought]["delta"], "weigh the options");
+    assert_eq!(said(&ev), "The plan.");
+    assert_eq!(
+        last(&ev)["usage"],
+        json!([{"model": "gpt-6.1-sol", "inputTokens": 40, "outputTokens": 8, "totalTokens": 48}]),
+        "{ev:#?}"
     );
 }
 

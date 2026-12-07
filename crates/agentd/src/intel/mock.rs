@@ -42,7 +42,9 @@
 //! appears in the request body answers); otherwise `turns[i]` answers where `i`
 //! is the number of `role: tool` messages already in the transcript (clamped to
 //! the last turn). A turn carries `content` (final text) or `tool_calls`, an
-//! optional `usage`, and an optional `delay_ms`; `"echo_tool_result": true`
+//! optional `usage`, an optional `reasoning` (a summary the Responses API
+//! answer carries as a `reasoning` item, with an encrypted artefact beside
+//! it), and an optional `delay_ms`; `"echo_tool_result": true`
 //! answers with the content of the last tool result in the transcript. A
 //! tool call's `arguments_from_tool_result` maps argument names to JSON
 //! pointers into the last tool result, so a call can name what an earlier
@@ -310,6 +312,10 @@ fn chat_view(body: &str) -> String {
     Value::Object(req).to_string()
 }
 
+/// The encrypted reasoning artefact the mock's Responses answers carry beside
+/// a turn's `reasoning`: a test holds a client stream to never showing it.
+pub const MOCK_ENCRYPTED_REASONING: &str = "mock-encrypted-reasoning-never-shown";
+
 /// A chat completion written as a Responses API answer: the text a
 /// `message` item of `output_text`, each tool call a `function_call` item
 /// under its `call_id`, and the usage `input_tokens`/`output_tokens` (a
@@ -319,6 +325,11 @@ fn responses_answer(chat: &str) -> String {
     let v: Value = serde_json::from_str(chat).unwrap_or_default();
     let msg = &v["choices"][0]["message"];
     let mut output = Vec::new();
+    if let Some(r) = msg["reasoning_summary"].as_str() {
+        output.push(json!({"type": "reasoning", "id": "rs_mock",
+            "summary": [{"type": "summary_text", "text": r}],
+            "encrypted_content": MOCK_ENCRYPTED_REASONING}));
+    }
     if let Some(t) = msg["content"].as_str() {
         output.push(
             json!({"type": "message", "id": "msg_mock", "role": "assistant",
@@ -593,6 +604,12 @@ fn playbook_response(playbook: &serde_json::Value, body: &str) -> String {
     if let Some(u) = usage {
         resp["usage"] = u;
     }
+    // A turn's `reasoning`: the summary a reasoning model returns beside its
+    // answer, told on the Responses API only (Chat Completions has no place
+    // for it) — with an encrypted artefact beside it, as a real one carries.
+    if let Some(r) = turn.get("reasoning").and_then(serde_json::Value::as_str) {
+        resp["choices"][0]["message"]["reasoning_summary"] = serde_json::json!(r);
+    }
     resp.to_string()
 }
 
@@ -813,6 +830,35 @@ mod tests {
             responses::parse_response(respond("final", "/v1/chat/completions", &body).as_bytes())
                 .is_err()
         );
+    }
+
+    /// A turn's `reasoning` is a Responses `reasoning` item: its summary
+    /// readable, an encrypted artefact beside it; the chat shape has none.
+    #[test]
+    fn a_playbook_turns_reasoning_is_a_responses_reasoning_item() {
+        use crate::intel::responses;
+        use crate::wire::intel::Message;
+        let play =
+            std::env::temp_dir().join(format!("agentd-mock-reasoning-{}.json", std::process::id()));
+        std::fs::write(
+            &play,
+            serde_json::json!({"turns": [{"content": "42", "reasoning": "sum the two"}]})
+                .to_string(),
+        )
+        .unwrap();
+        let script = format!("file:{}", play.display());
+        let body = responses_body(vec![Message::user("go")]);
+        let r =
+            responses::parse_response(respond(&script, "/v1/responses", &body).as_bytes()).unwrap();
+        assert_eq!(r.text.as_deref(), Some("42"));
+        let parts = r.reasoning.expect("the reasoning item is kept");
+        assert_eq!(parts.display(), ["sum the two"]);
+        assert!(
+            parts.content[0]["encrypted_content"] == MOCK_ENCRYPTED_REASONING,
+            "{:?}",
+            parts.content
+        );
+        let _ = std::fs::remove_file(&play);
     }
 
     #[test]

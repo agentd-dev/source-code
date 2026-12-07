@@ -480,8 +480,106 @@ fn the_capabilities_are_the_schemas() {
     assert_eq!(c["humanInTheLoop"]["interrupts"], true);
     assert_eq!(c["tools"]["clientProvided"], true);
     assert_eq!(c["state"]["deltas"], true);
+    assert_eq!(
+        c["reasoning"],
+        json!({"supported": true, "streaming": false})
+    );
     assert_eq!(c["identity"]["metadata"]["description"], "helps");
     check_def(&schema(), "AgentCapabilities", &capabilities("a", None)).unwrap();
+}
+
+/// Reasoning is one span before the message it led to, a reasoning message
+/// per text, told once; a snapshot leads the run; usage rides every
+/// terminal event, `RUN_ERROR` too, and no usage is no field.
+#[test]
+fn reasoning_a_snapshot_and_usage_are_the_schemas_and_in_order() {
+    let usage = vec![
+        json!({"provider": "anthropic", "model": "claude-x", "inputTokens": 12, "outputTokens": 5, "totalTokens": 17}),
+        json!({"model": "mock", "inputTokens": 3, "outputTokens": 1, "totalTokens": 4}),
+    ];
+    let mut em = Emitter::new("th", "r1");
+    let mut events = em.run_started(None);
+    events.extend(em.messages_snapshot(vec![
+        json!({"id": "u1", "role": "user", "content": "hi"}),
+        json!({"id": "a1.r1", "role": "reasoning", "content": "think"}),
+        json!({"id": "a1", "role": "assistant", "content": "hello",
+               "toolCalls": [{"id": "c1", "type": "function", "function": {"name": "x", "arguments": "{}"}}]}),
+        json!({"id": "t1", "role": "tool", "content": "ok", "toolCallId": "c1", "error": "ok"}),
+    ]));
+    let thoughts = ["first".to_string(), "then".to_string()];
+    events.extend(em.reasoning("a2", &thoughts));
+    assert!(em.reasoning("a2", &thoughts).is_empty(), "told once");
+    assert!(em.reasoning("a3", &[]).is_empty(), "nothing to tell");
+    events.extend(em.text("a2", "the answer"));
+    em.set_usage(usage.clone());
+    events.extend(em.end(Ending::Success { result: None }));
+    conforms(&events);
+    let types: Vec<&str> = events.iter().filter_map(|e| e["type"].as_str()).collect();
+    assert_eq!(
+        types,
+        [
+            "RUN_STARTED",
+            "MESSAGES_SNAPSHOT",
+            "REASONING_START",
+            "REASONING_MESSAGE_START",
+            "REASONING_MESSAGE_CONTENT",
+            "REASONING_MESSAGE_END",
+            "REASONING_MESSAGE_START",
+            "REASONING_MESSAGE_CONTENT",
+            "REASONING_MESSAGE_END",
+            "REASONING_END",
+            "TEXT_MESSAGE_START",
+            "TEXT_MESSAGE_CONTENT",
+            "TEXT_MESSAGE_END",
+            "RUN_FINISHED"
+        ]
+    );
+    assert_eq!(events[2]["messageId"], reasoning_span_id("a2"));
+    assert_eq!(events[3]["messageId"], reasoning_id("a2", 0));
+    assert_eq!(events[3]["role"], "reasoning");
+    assert_eq!(events[7]["delta"], "then");
+    assert_eq!(events.last().unwrap()["usage"], json!(usage));
+
+    // Every terminal event carries it; none carries an empty one.
+    for ending in [
+        Ending::Interrupt(vec![Interrupt {
+            id: "g".into(),
+            reason: "input_required".into(),
+            message: None,
+            response_schema: None,
+            expires_at: None,
+        }]),
+        Ending::Cancelled,
+        Ending::Error {
+            message: "m".into(),
+            code: None,
+        },
+    ] {
+        let mut em = Emitter::new("th", "r2");
+        let mut ev = em.run_started(None);
+        em.set_usage(usage.clone());
+        ev.extend(em.end(ending));
+        conforms(&ev);
+        assert_eq!(ev.last().unwrap()["usage"], json!(usage));
+    }
+    let mut em = Emitter::new("th", "r3");
+    let mut ev = em.run_started(None);
+    em.set_usage(Vec::new());
+    ev.extend(em.end(Ending::Success { result: None }));
+    assert!(ev.last().unwrap().get("usage").is_none());
+}
+
+/// What a person wrote is shown without the context the application sent
+/// beside it.
+#[test]
+fn a_user_messages_text_is_shown_without_the_applications_context() {
+    let grounded = format!("look at this\n{GROUNDING_INTRO}\n- page: /billing");
+    assert_eq!(shown_user_text(&grounded), "look at this");
+    assert_eq!(shown_user_text("plain"), "plain");
+    assert_eq!(shown_user_text(&format!("{GROUNDING_INTRO}\n- a: b")), "");
+    assert_eq!(arguments_text(&json!({"a": 1})), r#"{"a":1}"#);
+    assert_eq!(arguments_text(&json!("raw")), "raw");
+    assert_eq!(arguments_text(&Value::Null), "");
 }
 
 // ---- the order check, held to the specification's own streams ---------------

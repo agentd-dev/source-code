@@ -113,6 +113,11 @@ pub struct StepState {
     /// can outlive the process.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
+    /// The displayable reasoning an `agent` or `think` step's turn returned
+    /// (RFC 0059 §4.2), in order — what an AG-UI run following the run
+    /// tells inside the step. Never an encrypted or redacted block.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasoning: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

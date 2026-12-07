@@ -203,9 +203,16 @@ pub fn parse_response(body: &[u8]) -> Result<Response, String> {
         _ => StopReason::Other,
     };
 
-    let usage = v.get("usage").map(|u| Usage {
-        input_tokens: u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0),
-        output_tokens: u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0),
+    // `input_tokens` leaves out what the prompt cache read and wrote; every
+    // prompt token the call was charged for is counted, so they are added.
+    let usage = v.get("usage").map(|u| {
+        let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
+        Usage {
+            input_tokens: n("input_tokens")
+                + n("cache_read_input_tokens")
+                + n("cache_creation_input_tokens"),
+            output_tokens: n("output_tokens"),
+        }
     });
 
     let text = if text_parts.is_empty() {
@@ -401,5 +408,15 @@ mod tests {
         assert_eq!(r.tool_calls[0].arguments["p"], 1);
         assert_eq!(r.stop_reason, StopReason::ToolUse);
         assert_eq!(r.usage.total(), 12);
+    }
+
+    /// Every prompt token is counted: what the cache read and wrote is
+    /// added to `input_tokens`, which leaves them out.
+    #[test]
+    fn cached_prompt_tokens_count_as_input() {
+        let body = br#"{"content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"cache_read_input_tokens":100,"cache_creation_input_tokens":20,"output_tokens":7}}"#;
+        let r = parse_response(body).unwrap();
+        assert_eq!(r.usage.input_tokens, 125);
+        assert_eq!(r.usage.output_tokens, 7);
     }
 }

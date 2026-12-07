@@ -45,6 +45,10 @@ pub enum Msg {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         principal: Option<String>,
+        /// The id the sender gave the message (an A2A `messageId`, an AG-UI
+        /// message's `id`): how a client that holds the message names it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         #[serde(default)]
         ts: u64,
     },
@@ -53,6 +57,14 @@ pub enum Msg {
         text: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tool_calls: Vec<ToolCall>,
+        /// The model's reasoning that came before this message, as a person
+        /// may read it (RFC 0059 §4.2): the summary or thinking text a
+        /// provider returned, in order — never an encrypted or redacted
+        /// block, which stays on the wire with the turn that made it
+        /// ([`crate::wire::intel::ReasoningParts::display`]). Kept for the
+        /// clients that show it; never sent back to a model.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        reasoning: Vec<String>,
         #[serde(default)]
         ts: u64,
     },
@@ -85,6 +97,7 @@ impl Msg {
         Msg::User {
             text: text.into(),
             principal,
+            id: None,
             ts: now_ms(),
         }
     }
@@ -92,8 +105,23 @@ impl Msg {
         Msg::Assistant {
             text,
             tool_calls,
+            reasoning: Vec::new(),
             ts: now_ms(),
         }
+    }
+    /// A user message under the id its sender gave it.
+    pub fn with_id(mut self, message_id: Option<String>) -> Msg {
+        if let Msg::User { id, .. } = &mut self {
+            *id = message_id.filter(|i| !i.is_empty());
+        }
+        self
+    }
+    /// An assistant message with the displayable reasoning that led to it.
+    pub fn with_reasoning(mut self, texts: Vec<String>) -> Msg {
+        if let Msg::Assistant { reasoning, .. } = &mut self {
+            *reasoning = texts;
+        }
+        self
     }
     pub fn tool(
         id: impl Into<String>,
@@ -288,6 +316,12 @@ pub struct ContextState {
     pub summary: Summary,
     #[serde(default)]
     pub messages: Vec<Msg>,
+    /// How many messages compaction has dropped from the front of
+    /// [`Self::messages`] over the conversation's life: the position the
+    /// first kept message had. With [`Self::created`] it makes a message's
+    /// id ([`Self::message_id`]) the same however much is folded later.
+    #[serde(default)]
+    pub folded: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<SkillRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -344,6 +378,7 @@ impl ContextState {
             version: 1,
             summary: Summary::default(),
             messages: Vec::new(),
+            folded: 0,
             skills: Vec::new(),
             plan: None,
             preflight: None,
@@ -405,8 +440,26 @@ impl ContextState {
         if let Some(p) = &self.plan {
             out.push(Msg::system(p.render()));
         }
-        out.extend(self.messages.iter().cloned());
+        // The reasoning a client may read is the clients'; a model is never
+        // sent it, so a worker is not handed it either.
+        out.extend(self.messages.iter().map(|m| match m {
+            Msg::Assistant { reasoning, .. } if !reasoning.is_empty() => {
+                m.clone().with_reasoning(Vec::new())
+            }
+            _ => m.clone(),
+        }));
         out
+    }
+
+    /// The id a client knows message `i` of [`Self::messages`] by (RFC 0059
+    /// §4.2): the conversation's birth and the message's position in it
+    /// since it began. Compaction drops messages only from the front and
+    /// counts them ([`Self::folded`]), and nothing else moves a message, so
+    /// the id a message is streamed under is the id it has in every later
+    /// snapshot; a conversation forgotten and begun again under the same
+    /// name has another birth, so its ids are new.
+    pub fn message_id(&self, i: usize) -> String {
+        format!("agentd-{:x}-{}", self.created, self.folded + i as u64)
     }
 
     /// The prompt slice for a turn: summary block (if any) + plan block (if

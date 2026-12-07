@@ -66,6 +66,7 @@ pub mod reactor;
 pub(crate) mod registries; // registry servers: resolved on use, pinned per run (RFC 0055 §4)
 pub mod reload;
 pub(crate) mod retire;
+pub(crate) mod run_usage; // each model call's tokens, as an AG-UI run reports them (RFC 0059 §4.2)
 pub(crate) mod skills; // the skills catalogue: built, loaded into contexts, its tools (RFC 0051)
 pub(crate) mod spending; // allowances as the runtime holds them: live, reported, swept (RFC 0057)
 pub mod starts;
@@ -1016,6 +1017,7 @@ pub fn run_with(loaded: &Loaded, args: &[String], env: &[(String, String)], opts
         #[cfg(feature = "a2a")]
         webhook_handler: None,
         activity: BTreeMap::new(),
+        usage_ledger: Default::default(),
         last_root_reply: None,
         root_turn_exit: None,
         #[cfg(feature = "a2a")]

@@ -3317,6 +3317,23 @@ impl Runtime {
     /// A step's turn worker finished.
     pub(crate) fn on_step_turn_done(&mut self, run_id: &str, step_id: &str, turn: TurnResult) {
         let tokens = turn.usage.total();
+        // What the step's model reasoned, as a person may read it: kept with
+        // the step for the clients that tell it (RFC 0059 §4.2).
+        let reasoning: Vec<String> = turn
+            .messages
+            .iter()
+            .flat_map(|m| match m {
+                Msg::Assistant { reasoning, .. } => reasoning.clone(),
+                _ => Vec::new(),
+            })
+            .collect();
+        if let Some(st) = self
+            .runs
+            .get_mut(run_id)
+            .and_then(|r| r.steps.get_mut(step_id))
+        {
+            st.reasoning = reasoning;
+        }
         if turn.status == "completed" {
             let output = turn
                 .value

@@ -36,12 +36,13 @@ pub enum AguiAsk {
         ids: Vec<String>,
         tools: Vec<Value>,
     },
-    /// The tasks `tasks` on thread `thread`, and what their work said since
-    /// `since_ms`.
+    /// The tasks `tasks` on thread `thread`, what their work said since
+    /// `since_ms`, and the model calls made for it since `usage_since_ms`.
     View {
         thread: String,
         tasks: Vec<String>,
         since_ms: u64,
+        usage_since_ms: u64,
     },
     /// The thread's shared state (RFC 0059 §4.4): with `state`, the caller's
     /// value replaces it — a run's input `state` — and the answer is the
@@ -99,7 +100,8 @@ impl Runtime {
                 thread,
                 tasks,
                 since_ms,
-            } => self.agui_view(&principal, &thread, &tasks, since_ms),
+                usage_since_ms,
+            } => self.agui_view(&principal, &thread, &tasks, since_ms, usage_since_ms),
             AguiAsk::State { thread, state } => self.agui_state(&principal, &thread, state),
         };
         let _ = reply.send(out);
@@ -170,7 +172,15 @@ impl Runtime {
                 )
             })
             .collect();
-        json!({"held": held, "gates": gates, "calls": calls})
+        // The thread's messages as agentd holds them, each under the id it
+        // was told by: what a run declares in `MESSAGES_SNAPSHOT` when that
+        // is safe (RFC 0059 §4.2).
+        let messages = self
+            .conversation_named(principal, thread)
+            .and_then(|key| self.contexts.get(&key))
+            .map(agui_messages)
+            .unwrap_or_default();
+        json!({"held": held, "gates": gates, "calls": calls, "messages": messages})
     }
 
     /// Whether `t` waits on nothing but the application's answers to its
@@ -265,6 +275,7 @@ impl Runtime {
         thread: &str,
         ids: &[String],
         since_ms: u64,
+        usage_since_ms: u64,
     ) -> Value {
         let mut tasks = Vec::new();
         let mut runs = Vec::new();
@@ -319,6 +330,7 @@ impl Runtime {
                             "status": serde_json::to_value(s.status).unwrap_or(Value::Null),
                             "error": s.error,
                             "finished": s.finished,
+                            "reasoning": s.reasoning,
                         })).collect::<Vec<_>>(),
                     }));
                 }
@@ -328,15 +340,22 @@ impl Runtime {
         // What the turns of the thread said since the run began: the
         // agent's messages and its tools' results, in the order they were
         // kept.
+        // Each carries `mid`, the id it is told by — the one it keeps in a
+        // later snapshot.
         let transcript: Vec<Value> = conversation
             .as_deref()
             .and_then(|c| self.contexts.get(c))
             .map(|c| {
                 c.messages
                     .iter()
-                    .filter(|m| m.ts() >= since_ms)
-                    .filter(|m| matches!(m, Msg::Assistant { .. } | Msg::Tool { .. }))
-                    .filter_map(|m| serde_json::to_value(m).ok())
+                    .enumerate()
+                    .filter(|(_, m)| m.ts() >= since_ms)
+                    .filter(|(_, m)| matches!(m, Msg::Assistant { .. } | Msg::Tool { .. }))
+                    .filter_map(|(i, m)| {
+                        let mut v = serde_json::to_value(m).ok()?;
+                        v["mid"] = json!(c.message_id(i));
+                        Some(v)
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -371,7 +390,155 @@ impl Runtime {
             .as_deref()
             .map(|c| self.ui_state_view(c))
             .unwrap_or(Value::Null);
+        // The model calls made for the thread's turns and the followed runs
+        // since the run began — their subagents' too.
+        let usage: Vec<Value> = self
+            .usage_ledger
+            .since(usage_since_ms, |e| {
+                (e.ctx.is_some() && e.ctx == conversation)
+                    || e.run.as_deref().is_some_and(|r| run_ids.contains(&r))
+            })
+            .into_iter()
+            .map(super::super::run_usage::UsageEntry::to_value)
+            .collect();
         json!({"tasks": tasks, "runs": runs, "transcript": transcript, "subagents": subagents,
-               "surfaces": surfaces, "state": state})
+               "surfaces": surfaces, "state": state, "usage": usage})
+    }
+}
+
+/// A conversation's messages as AG-UI `Message`s, in order, each under the id
+/// a run told it by (RFC 0059 §4.2): a user message under the id its sender
+/// gave it, as the sender wrote it (without the application's `context[]`,
+/// which rode beside it); a message of agentd's under
+/// [`crate::context::ContextState::message_id`], its displayable reasoning
+/// before it as reasoning messages under `<id>.r<n>`; a tool's result as the
+/// tool message it is. Runtime notes and system messages are agentd's own and
+/// no client's, so they are not among them; nor is an assistant message that
+/// said nothing and called nothing, which no run tells.
+pub(crate) fn agui_messages(c: &crate::context::ContextState) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (i, m) in c.messages.iter().enumerate() {
+        let mid = c.message_id(i);
+        match m {
+            Msg::User { text, id, .. } => {
+                let shown = crate::a2a::agui::shown_user_text(text);
+                out.push(
+                    json!({"id": id.clone().unwrap_or(mid), "role": "user", "content": shown}),
+                );
+            }
+            Msg::Assistant {
+                text,
+                tool_calls,
+                reasoning,
+                ..
+            } => {
+                for (k, r) in reasoning.iter().enumerate() {
+                    out.push(json!({"id": crate::a2a::agui::reasoning_id(&mid, k), "role": "reasoning", "content": r}));
+                }
+                let said = text.as_deref().filter(|t| !t.trim().is_empty());
+                if said.is_none() && tool_calls.is_empty() {
+                    continue;
+                }
+                let mut a = json!({"id": mid, "role": "assistant"});
+                if let Some(t) = said {
+                    a["content"] = json!(t);
+                }
+                if !tool_calls.is_empty() {
+                    a["toolCalls"] = json!(
+                        tool_calls
+                            .iter()
+                            .map(|tc| json!({"id": tc.id, "type": "function", "function": {
+                                "name": tc.name,
+                                "arguments": crate::a2a::agui::arguments_text(&tc.arguments),
+                            }}))
+                            .collect::<Vec<_>>()
+                    );
+                }
+                out.push(a);
+            }
+            Msg::Tool {
+                id,
+                content,
+                is_error,
+                ..
+            } => {
+                let content = match content {
+                    Value::String(s) => s.clone(),
+                    v => v.to_string(),
+                };
+                let mut t =
+                    json!({"id": mid, "role": "tool", "toolCallId": id, "content": content});
+                if *is_error {
+                    t["error"] = t["content"].clone();
+                }
+                out.push(t);
+            }
+            Msg::System { .. } | Msg::Note { .. } => {}
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::{ContextKind, ContextState};
+    use crate::wire::intel::ToolCall;
+
+    /// The thread as a snapshot declares it: a user message under its
+    /// sender's id and words, agentd's under ids that survive compaction,
+    /// reasoning before what it led to, tool results as tool messages, and
+    /// nothing of agentd's own notes.
+    #[test]
+    fn a_threads_messages_are_agui_messages_under_stable_ids() {
+        let mut c = ContextState::new(ContextKind::Conversation, 1000);
+        c.append(Msg::user("old", None).with_id(Some("u0".into())));
+        c.append(
+            Msg::user(
+                format!("look\n{}\n- page: /x", crate::a2a::agui::GROUNDING_INTRO),
+                None,
+            )
+            .with_id(Some("u1".into())),
+        );
+        c.append(
+            Msg::assistant(
+                None,
+                vec![ToolCall {
+                    id: "c1".into(),
+                    name: "files.read".into(),
+                    arguments: json!({"p": 1}),
+                }],
+            )
+            .with_reasoning(vec!["read it".into()]),
+        );
+        c.append(Msg::tool("c1", "files.read", json!({"ok": false}), true));
+        c.append(Msg::note("a runtime note"));
+        c.append(Msg::assistant(Some("  ".into()), Vec::new()));
+        c.append(Msg::assistant(Some("Done.".into()), Vec::new()));
+        let all = agui_messages(&c);
+        let a = c.message_id(2);
+        assert_eq!(
+            all,
+            vec![
+                json!({"id": "u0", "role": "user", "content": "old"}),
+                json!({"id": "u1", "role": "user", "content": "look"}),
+                json!({"id": format!("{a}.r1"), "role": "reasoning", "content": "read it"}),
+                json!({"id": a, "role": "assistant", "toolCalls": [
+                    {"id": "c1", "type": "function", "function": {"name": "files.read", "arguments": "{\"p\":1}"}}]}),
+                json!({"id": c.message_id(3), "role": "tool", "toolCallId": "c1",
+                       "content": "{\"ok\":false}", "error": "{\"ok\":false}"}),
+                json!({"id": c.message_id(6), "role": "assistant", "content": "Done."}),
+            ]
+        );
+        // Folded away, the first message is gone; the rest keep their ids.
+        let req = crate::context::compact::CompactionRequest {
+            version: c.version,
+            fold: 1,
+            system: String::new(),
+            input: String::new(),
+            output_schema: json!({}),
+        };
+        crate::context::compact::apply_compaction(&mut c, &req, &json!({})).unwrap();
+        assert_eq!(agui_messages(&c), all[1..].to_vec());
     }
 }

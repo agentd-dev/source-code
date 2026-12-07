@@ -907,6 +907,9 @@ pub struct Runtime {
     pub(crate) webhook_handler: Option<std::sync::Arc<super::webhooks::WebhookHandler>>,
     /// Live per-unit activity, keyed by child node id.
     pub(crate) activity: BTreeMap<u64, super::activity::Activity>,
+    /// Each model call's tokens as it is made, for the work it was made for
+    /// (RFC 0059 §4.2): what an AG-UI run reports as its usage.
+    pub(crate) usage_ledger: super::run_usage::UsageLedger,
     /// The newest root-context reply, so a `--prompt` job can print its answer
     /// (a prompt runs as a turn, not as a `once` run with an output).
     pub(crate) last_root_reply: Option<String>,
@@ -1838,7 +1841,10 @@ impl Runtime {
                 ctx,
                 Some(ev.id.clone()),
                 principal.clone(),
-                Some(crate::context::Msg::user(text.clone(), principal)),
+                Some(
+                    crate::context::Msg::user(text.clone(), principal)
+                        .with_id(ev.payload["message_id"].as_str().map(str::to_string)),
+                ),
                 skills,
                 text,
             )
@@ -2065,8 +2071,11 @@ impl Runtime {
                 crate::obs::metrics::record_tokens(u.input_tokens, u.output_tokens);
                 // A subagent's usage is charged as it reports; turn usage is
                 // settled on TurnDone against its reservation.
-                if let Some(ChildKind::Subagent { .. }) = self.children.get(node).map(|c| &c.kind) {
+                if let Some(ChildKind::Subagent { handle }) =
+                    self.children.get(node).map(|c| c.kind.clone())
+                {
                     self.governor.charge(u, &[], now_ms());
+                    self.subagent_usage_recorded(&handle, u);
                 }
             }
             AgentMsg::IntelHealth { all_down, .. } => {

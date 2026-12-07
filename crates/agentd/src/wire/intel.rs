@@ -168,6 +168,49 @@ impl ReasoningParts {
         format!("{dialect}:{model}")
     }
 
+    /// The reasoning a person may read, in order: an Anthropic `thinking`
+    /// block's text, a Responses `reasoning` item's summary (and its
+    /// `reasoning_text`, from a model that returns its reasoning in the
+    /// open), a Bedrock `reasoningContent` block's `reasoningText`. A
+    /// redacted block, an encrypted artefact and a signature are never
+    /// read: what a provider did not return readable is not shown.
+    pub fn display(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut take = |t: Option<&str>| {
+            if let Some(t) = t.map(str::trim).filter(|t| !t.is_empty()) {
+                out.push(t.to_string());
+            }
+        };
+        for block in &self.content {
+            match block.get("type").and_then(Value::as_str) {
+                Some("thinking") => take(block.get("thinking").and_then(Value::as_str)),
+                Some("reasoning") => {
+                    for key in ["summary", "content"] {
+                        for p in block
+                            .get(key)
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                        {
+                            if matches!(
+                                p.get("type").and_then(Value::as_str),
+                                Some("summary_text" | "reasoning_text")
+                            ) {
+                                take(p.get("text").and_then(Value::as_str));
+                            }
+                        }
+                    }
+                }
+                _ => take(
+                    block
+                        .pointer("/reasoningContent/reasoningText/text")
+                        .and_then(Value::as_str),
+                ),
+            }
+        }
+        out
+    }
+
     /// `parts`, when they came from `dialect` and `model`.
     pub fn for_model<'a>(
         parts: &'a Option<ReasoningParts>,
@@ -294,6 +337,36 @@ mod tests {
             reasoning: None,
         };
         assert!(r.wants_tools());
+    }
+
+    /// Only what a provider returned readable is shown: thinking text, a
+    /// summary, a reasoning text — never a redacted block, an encrypted
+    /// artefact or a signature.
+    #[test]
+    fn only_readable_reasoning_is_displayed() {
+        let parts = ReasoningParts {
+            origin: "anthropic:m".into(),
+            content: vec![
+                serde_json::json!({"type": "thinking", "thinking": "first, the dates", "signature": "SIG"}),
+                serde_json::json!({"type": "redacted_thinking", "data": "REDACTED"}),
+                serde_json::json!({"type": "text", "text": "the answer"}),
+                serde_json::json!({"type": "reasoning", "id": "rs_1", "encrypted_content": "ENC",
+                    "summary": [{"type": "summary_text", "text": "then the totals"}],
+                    "content": [{"type": "reasoning_text", "text": "raw step"}]}),
+                serde_json::json!({"reasoningContent": {"reasoningText": {"text": "bedrock thought", "signature": "S"}}}),
+                serde_json::json!({"reasoningContent": {"redactedContent": "RED"}}),
+                serde_json::json!({"type": "thinking", "thinking": "  "}),
+            ],
+        };
+        assert_eq!(
+            parts.display(),
+            [
+                "first, the dates",
+                "then the totals",
+                "raw step",
+                "bedrock thought"
+            ]
+        );
     }
 
     #[test]

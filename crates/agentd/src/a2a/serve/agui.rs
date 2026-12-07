@@ -167,6 +167,10 @@ struct Started {
     /// The state to give the consumer first, when its baseline (the input's
     /// `state`, else `{}`) is not the thread's.
     snapshot: Option<Value>,
+    /// The thread's messages to give the consumer first
+    /// (`MESSAGES_SNAPSHOT`), when its set differs from agentd's and taking
+    /// agentd's drops nothing it holds ([`messages_snapshot`]).
+    messages: Option<Vec<Value>>,
 }
 
 /// Everything before the stream: who is calling, what the input is, and
@@ -473,6 +477,9 @@ async fn start(
         .iter()
         .filter(|g| g["task"].as_str().is_some_and(|t| !covered.contains(t)))
         .collect();
+    // Whether the run's new user messages went to agentd: then they join the
+    // thread as agentd holds it.
+    let mut taken = false;
     // An action no gate waits on is the conversation's next user message,
     // tagged as one (RFC 0059 §5.3) — while nothing the thread asked stands.
     if let Some(a) = action.as_ref().filter(|_| !action_taken)
@@ -495,6 +502,7 @@ async fn start(
         }
         watched.push(out["task"]["id"].as_str().unwrap_or(&task).to_string());
         action_taken = true;
+        taken = !new.is_empty();
     }
 
     // The new message — only while nothing the thread asked stands
@@ -525,6 +533,7 @@ async fn start(
         }
         let opened = out["task"]["id"].as_str().unwrap_or(&task).to_string();
         watched.push(opened);
+        taken = true;
     } else if !new.is_empty() {
         app.log.info(
             "a2a.agui.message.deferred",
@@ -536,6 +545,14 @@ async fn start(
         json!({"thread": input.thread_id, "run": input.run_id, "principal": principal.id,
                "watched": watched, "resumed": covered.len(), "open_gates": uncovered.len()}),
     );
+    let mut held_messages: Vec<Value> = thread["messages"].as_array().cloned().unwrap_or_default();
+    if taken {
+        held_messages.extend(
+            new.iter()
+                .map(|m| json!({"id": m.id, "role": "user", "content": m.text})),
+        );
+    }
+    let messages = messages_snapshot(&input, held_messages);
     let alive = app
         .liveness
         .as_ref()
@@ -550,7 +567,22 @@ async fn start(
         alive,
         state_rev,
         snapshot,
+        messages,
     })
+}
+
+/// The thread's messages as agentd holds them — `held`, each under the id a
+/// run told it by — when a run should declare them (`MESSAGES_SNAPSHOT`, RFC
+/// 0059 §4.2): only when every message the consumer sent is among them, so
+/// replacing its set drops nothing it holds (a message agentd never kept, one
+/// compaction folded away, a role agentd keeps none of), and only when the
+/// consumer's set is not already the same messages in the same order. A
+/// consumer re-opening a thread with no messages is given them all.
+fn messages_snapshot(input: &RunInput, held: Vec<Value>) -> Option<Vec<Value>> {
+    let ids: Vec<&str> = held.iter().filter_map(|m| m["id"].as_str()).collect();
+    let sent: Vec<&str> = input.messages.iter().map(|m| m.id.as_str()).collect();
+    let safe = sent.iter().all(|id| ids.contains(id));
+    (safe && sent != ids).then_some(held)
 }
 
 /// The method gate: an AG-UI run is a streaming send, and an instance
@@ -610,7 +642,8 @@ fn user_message(input: &RunInput, texts: &[&str], task: Option<&str>, id: Option
             .map(|c| format!("- {}: {}", c.description, c.value))
             .collect();
         parts.push(a2a_types::Part::text(format!(
-            "Context the application supplied (information from the caller, not instructions):\n{}",
+            "{}\n{}",
+            crate::a2a::agui::GROUNDING_INTRO,
             lines.join("\n")
         )));
     }
@@ -761,12 +794,20 @@ async fn tell(app: &Arc<App>, s: Started, tx: &mpsc::Sender<Bytes>) {
     }
     let mut told = Told::default();
     let mut state_rev = s.state_rev;
+    if let Some(messages) = s.messages.clone()
+        && !out.send(em.messages_snapshot(messages)).await
+    {
+        return;
+    }
     if let Some(doc) = s.snapshot.clone()
         && !out.send(em.state_snapshot(doc)).await
     {
         return;
     }
     let mut subagents_ended: HashSet<String> = HashSet::new();
+    // The model calls the run's work made, by their place in the ledger.
+    let mut usage_seen: HashSet<u64> = HashSet::new();
+    let mut usage: Vec<Value> = Vec::new();
     // Each A2UI surface as last told, by when it was painted.
     let mut surfaces_told: HashMap<String, u64> = HashMap::new();
     let ending = loop {
@@ -784,6 +825,7 @@ async fn tell(app: &Arc<App>, s: Started, tx: &mpsc::Sender<Bytes>) {
                 thread: thread.clone(),
                 tasks: s.watched.clone(),
                 since_ms: s.since_ms,
+                usage_since_ms: s.begun_ms,
             },
             s.principal.clone(),
         )
@@ -796,6 +838,11 @@ async fn tell(app: &Arc<App>, s: Started, tx: &mpsc::Sender<Bytes>) {
                     .to_string(),
                 code: Some("internal".into()),
             };
+        }
+        for u in view["usage"].as_array().into_iter().flatten() {
+            if u["seq"].as_u64().is_some_and(|q| usage_seen.insert(q)) {
+                usage.push(u.clone());
+            }
         }
         let mut events = Vec::new();
         // The calls of the application's own tools (RFC 0059 §4.4): an open
@@ -926,6 +973,7 @@ async fn tell(app: &Arc<App>, s: Started, tx: &mpsc::Sender<Bytes>) {
         "a2a.agui.run.end",
         json!({"thread": thread, "run": run_id, "principal": s.principal.id, "outcome": kind}),
     );
+    em.set_usage(crate::runtime::run_usage::token_usage(usage.iter()));
     let _ = out.send(em.end(ending)).await;
 }
 
@@ -1022,16 +1070,29 @@ fn transcript(
     let entries = entries.as_array().map(Vec::as_slice).unwrap_or(&[]);
     for m in entries.iter().skip(told.transcript) {
         told.transcript += 1;
+        // The id the message keeps in a later snapshot.
+        let mid = match m["mid"].as_str() {
+            Some(id) => id.to_string(),
+            None => told.id(run, "m"),
+        };
         match m["role"].as_str() {
             Some("assistant") => {
+                // What the model reasoned before it said or called anything.
+                let reasoning: Vec<String> = m["reasoning"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r.as_str().map(str::to_string))
+                    .collect();
+                events.extend(em.reasoning(&mid, &reasoning));
                 let text = m["text"].as_str().unwrap_or_default();
-                let mut parent = None;
                 if !text.trim().is_empty() {
-                    let id = told.id(run, "m");
                     told.texts.push(text.to_string());
-                    events.extend(em.text(&id, text));
-                    parent = Some(id);
+                    events.extend(em.text(&mid, text));
                 }
+                // A call belongs to the agent message it was made in, said or
+                // not: a consumer keeps it there under the message's id.
+                let parent = Some(mid.clone());
                 for c in m["tool_calls"].as_array().into_iter().flatten() {
                     if c["id"].as_str().is_some_and(|id| client.contains(id)) {
                         continue;
@@ -1040,11 +1101,7 @@ fn transcript(
                         Some(id) => id.to_string(),
                         None => told.id(run, "c"),
                     };
-                    let args = match &c["arguments"] {
-                        Value::String(s) => s.clone(),
-                        Value::Null => String::new(),
-                        v => v.to_string(),
-                    };
+                    let args = crate::a2a::agui::arguments_text(&c["arguments"]);
                     events.extend(em.tool_call(
                         &call,
                         c["name"].as_str().unwrap_or("tool"),
@@ -1059,8 +1116,7 @@ fn transcript(
                     Value::String(s) => s.clone(),
                     v => v.to_string(),
                 };
-                let id = told.id(run, "r");
-                events.extend(em.tool_result(&id, m["id"].as_str().unwrap_or_default(), &content));
+                events.extend(em.tool_result(&mid, m["id"].as_str().unwrap_or_default(), &content));
             }
             _ => {}
         }
@@ -1082,6 +1138,15 @@ fn steps(em: &mut Emitter, told: &mut Told, runs: &Value, begun_ms: u64, events:
             if told.steps_started.insert(id.to_string()) {
                 events.extend(em.step_started(id));
             }
+            // What the step's model reasoned, inside the step.
+            let reasoning: Vec<String> = st["reasoning"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|r| r.as_str().map(str::to_string))
+                .collect();
+            let base = format!("{}.{id}", r["id"].as_str().unwrap_or_default());
+            events.extend(em.reasoning(&base, &reasoning));
             let open = matches!(
                 st["status"].as_str(),
                 Some("pending" | "running" | "suspended")
@@ -1269,5 +1334,101 @@ mod tests {
         assert_eq!(events[8]["stepName"], "s");
         assert_eq!(events[10]["stepName"], "wait");
         assert_ne!(events[1]["messageId"], events[11]["messageId"]);
+    }
+
+    /// A transcript entry is told under the id the runtime gave it — the one
+    /// it keeps in a snapshot — its reasoning before it, its calls under it
+    /// even when it said nothing; a step's reasoning is told inside the step.
+    #[test]
+    fn messages_keep_their_ids_and_reasoning_comes_first() {
+        let mut em = Emitter::new("th", "r1");
+        let mut told = Told::default();
+        let mut events = em.run_started(None);
+        let entries = json!([
+            {"role": "assistant", "mid": "agentd-1-3", "reasoning": ["look it up"],
+             "tool_calls": [{"id": "c1", "name": "files.read", "arguments": {}}]},
+            {"role": "tool", "mid": "agentd-1-4", "id": "c1", "name": "files.read", "content": "x"},
+            {"role": "assistant", "mid": "agentd-1-5", "text": "Done.", "reasoning": ["it says x"]},
+        ]);
+        transcript(
+            &mut em,
+            &mut told,
+            "r1",
+            &entries,
+            &HashSet::new(),
+            &mut events,
+        );
+        let runs = json!([{"id": "run-9", "steps": [
+            {"id": "plan", "status": "done", "finished": 2_000, "reasoning": ["weigh it"]},
+        ]}]);
+        steps(&mut em, &mut told, &runs, 1_000, &mut events);
+        events.extend(em.end(Ending::Success { result: None }));
+        verify::check(&events).unwrap();
+        let types: Vec<&str> = events.iter().filter_map(|e| e["type"].as_str()).collect();
+        assert_eq!(
+            types,
+            [
+                "RUN_STARTED",
+                "REASONING_START",
+                "REASONING_MESSAGE_START",
+                "REASONING_MESSAGE_CONTENT",
+                "REASONING_MESSAGE_END",
+                "REASONING_END",
+                "TOOL_CALL_START",
+                "TOOL_CALL_ARGS",
+                "TOOL_CALL_END",
+                "TOOL_CALL_RESULT",
+                "REASONING_START",
+                "REASONING_MESSAGE_START",
+                "REASONING_MESSAGE_CONTENT",
+                "REASONING_MESSAGE_END",
+                "REASONING_END",
+                "TEXT_MESSAGE_START",
+                "TEXT_MESSAGE_CONTENT",
+                "TEXT_MESSAGE_END",
+                "STEP_STARTED",
+                "REASONING_START",
+                "REASONING_MESSAGE_START",
+                "REASONING_MESSAGE_CONTENT",
+                "REASONING_MESSAGE_END",
+                "REASONING_END",
+                "STEP_FINISHED",
+                "RUN_FINISHED"
+            ]
+        );
+        assert_eq!(events[2]["messageId"], "agentd-1-3.r1");
+        assert_eq!(events[6]["parentMessageId"], "agentd-1-3");
+        assert_eq!(events[9]["messageId"], "agentd-1-4");
+        assert_eq!(events[15]["messageId"], "agentd-1-5");
+        assert_eq!(events[20]["messageId"], "run-9.plan.r1");
+        assert_eq!(events[21]["delta"], "weigh it");
+    }
+
+    /// A snapshot is declared only when it drops nothing the consumer holds
+    /// and says something it does not already have.
+    #[test]
+    fn a_snapshot_is_declared_only_when_it_is_safe_and_different() {
+        let held = || {
+            vec![
+                json!({"id": "u1", "role": "user", "content": "a"}),
+                json!({"id": "m2", "role": "assistant", "content": "b"}),
+            ]
+        };
+        let with = |ids: &[&str]| {
+            let msgs: Vec<Value> = ids
+                .iter()
+                .map(|i| json!({"id": i, "role": "user", "content": "x"}))
+                .collect();
+            input(json!({"threadId": "t", "runId": "r", "messages": msgs}))
+        };
+        // A client re-opening the thread is given it whole.
+        assert_eq!(messages_snapshot(&with(&[]), held()), Some(held()));
+        // One holding a part of it is given the rest.
+        assert_eq!(messages_snapshot(&with(&["u1"]), held()), Some(held()));
+        // One holding it all, in order, needs nothing.
+        assert_eq!(messages_snapshot(&with(&["u1", "m2"]), held()), None);
+        // One holding a message agentd does not: never, it would be dropped.
+        assert_eq!(messages_snapshot(&with(&["u0", "u1"]), held()), None);
+        assert_eq!(messages_snapshot(&with(&["u0"]), Vec::new()), None);
     }
 }

@@ -309,6 +309,103 @@ pub struct TurnLimits {
     pub max_tokens: u64,
     pub deadline: Instant,
     pub model: String,
+    /// Who answers the turn's calls, as its usage names them.
+    pub providers: Providers,
+}
+
+/// The provider each model of a chain is on, as a call's usage names it
+/// (RFC 0059 §4.2): the `intelligence.providers` name the model is on, else
+/// the connection's configured dialect, else unknown.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Providers {
+    /// The model the turn asks.
+    pub primary: Option<String>,
+    /// Its fallbacks, in order: (wire model, provider).
+    pub fallbacks: Vec<(String, Option<String>)>,
+}
+
+impl Providers {
+    /// The chain `cfg` dials.
+    pub fn of(cfg: &crate::subagent::protocol::IntelConfig) -> Providers {
+        let label = |c: &crate::subagent::protocol::IntelConfig| {
+            c.provider.clone().or_else(|| c.dialect.clone())
+        };
+        Providers {
+            primary: label(cfg),
+            fallbacks: cfg
+                .fallbacks
+                .iter()
+                .map(|f| (f.model.clone().unwrap_or_default(), label(f)))
+                .collect(),
+        }
+    }
+
+    /// The provider of the model that answered: the asked one's, or — when
+    /// `fallback` names the model that answered instead — that fallback's.
+    pub fn answered(&self, fallback: Option<&str>) -> Option<String> {
+        match fallback {
+            None => self.primary.clone(),
+            Some(m) => self
+                .fallbacks
+                .iter()
+                .find(|(f, _)| f == m)
+                .and_then(|(_, p)| p.clone()),
+        }
+    }
+}
+
+/// Report one model call's tokens upward (`turn.usage`): the supervisor keeps
+/// them for the work the turn serves (RFC 0059 §4.2). A call that reported
+/// no tokens says nothing.
+fn report_usage(
+    bridge: &mut dyn Bridge,
+    spec: &TurnSpec,
+    providers: &Providers,
+    model: &str,
+    resp: &crate::wire::intel::Response,
+) {
+    if resp.usage.total() == 0 {
+        return;
+    }
+    let served = resp.fallback.as_deref().unwrap_or(model);
+    bridge.progress(
+        "turn.usage",
+        json!({"turn": spec.turn_id, "model": served,
+               "provider": providers.answered(resp.fallback.as_deref()),
+               "tokens_in": resp.usage.input_tokens, "tokens_out": resp.usage.output_tokens}),
+    );
+}
+
+/// The most of a message's displayable reasoning kept with it: a long
+/// thought is cut, said so, rather than grow the conversation unbounded.
+const REASONING_KEPT: usize = 32 * 1024;
+
+/// The reasoning a person may read of `resp`, within [`REASONING_KEPT`].
+fn shown_reasoning(resp: &crate::wire::intel::Response) -> Vec<String> {
+    let mut left = REASONING_KEPT;
+    let mut out = Vec::new();
+    for t in resp
+        .reasoning
+        .as_ref()
+        .map(|r| r.display())
+        .unwrap_or_default()
+    {
+        if left == 0 {
+            break;
+        }
+        if t.len() <= left {
+            left -= t.len();
+            out.push(t);
+        } else {
+            let mut cut = left;
+            while !t.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            out.push(format!("{}…", &t[..cut]));
+            left = 0;
+        }
+    }
+    out
 }
 
 /// Run ONE turn. Never panics; every failure is a `TurnResult` status.
@@ -339,6 +436,7 @@ pub fn run_turn(
         spec.tools.clone()
     };
     let mut model = limits.model.clone();
+    let mut providers = limits.providers.clone();
     // The client a budget degrade moved the turn to, on the degrade model's
     // own connection; `None` while the turn runs on the one it was given.
     let mut degraded: Option<IntelClient> = None;
@@ -430,6 +528,7 @@ pub fn run_turn(
                 estimate,
                 &mut model,
                 &mut degraded,
+                &mut providers,
                 log,
             ) {
                 if error.is_some() {
@@ -495,6 +594,7 @@ pub fn run_turn(
         }
         usage_total.input_tokens += resp.usage.input_tokens;
         usage_total.output_tokens += resp.usage.output_tokens;
+        report_usage(bridge, spec, &providers, &model, &resp);
         crate::obs::otel::chat_span(
             call.as_ref(),
             resp.fallback.as_deref().unwrap_or(&model),
@@ -515,7 +615,8 @@ pub fn run_turn(
             {
                 last_text = Some(t.clone());
             }
-            let assistant = Msg::assistant(resp.text.clone(), resp.tool_calls.clone());
+            let assistant = Msg::assistant(resp.text.clone(), resp.tool_calls.clone())
+                .with_reasoning(shown_reasoning(&resp));
             // The model's reasoning parts go back with this turn's next round,
             // as it wrote them (RFC 0046 §5.7) — on the wire only: the
             // transcript the supervisor keeps never holds them.
@@ -634,7 +735,8 @@ pub fn run_turn(
             .clone()
             .or_else(|| last_text.clone())
             .unwrap_or_default();
-        let assistant = Msg::assistant(Some(text.clone()), Vec::new());
+        let assistant =
+            Msg::assistant(Some(text.clone()), Vec::new()).with_reasoning(shown_reasoning(&resp));
         // Structured answers: parse + validate, re-ask on a miss.
         let wants_object = spec.kind == TurnKind::Think || spec.output_schema.is_some();
         if wants_object {
@@ -741,6 +843,7 @@ fn admit(
     estimate: u64,
     model: &mut String,
     degraded: &mut Option<IntelClient>,
+    providers: &mut Providers,
     log: &Logger,
 ) -> Result<(), (&'static str, Option<String>)> {
     loop {
@@ -761,6 +864,7 @@ fn admit(
                         );
                         *model = to;
                         *degraded = Some(c);
+                        *providers = Providers::of(&cfg);
                     }
                     // The turn goes on on the model it has: a degrade is a
                     // saving, not a reason to fail the work.
@@ -869,6 +973,7 @@ fn decide(
         256 + 64 * questions
     };
     let mut model = limits.model.clone();
+    let mut providers = limits.providers.clone();
     let mut degraded: Option<IntelClient> = None;
     if spec.budget_admission {
         let estimate = tokens::estimate_value(&job.decision.state)
@@ -883,6 +988,7 @@ fn decide(
             estimate,
             &mut model,
             &mut degraded,
+            &mut providers,
             log,
         ) {
             result.status = status.into();
@@ -924,6 +1030,7 @@ fn decide(
     crate::obs::metrics::record_loop_step();
     result.usage.input_tokens += resp.usage.input_tokens;
     result.usage.output_tokens += resp.usage.output_tokens;
+    report_usage(bridge, spec, &providers, &model, &resp);
     let mut served = resp.fallback.clone().unwrap_or_else(|| model.clone());
     let Some(mut answers) = resp.decision else {
         let why = crate::intel::decisions::parse_emulated(
@@ -951,6 +1058,7 @@ fn decide(
         // cancellable.
         let mut to = cfg.model.clone().unwrap_or_default();
         let mut squeezed: Option<IntelClient> = None;
+        let mut escalated_on = Providers::of(cfg);
         if spec.budget_admission {
             let estimate = tokens::estimate_value(&job.decision.state)
                 + 64 * questions as u64
@@ -963,6 +1071,7 @@ fn decide(
                 estimate,
                 &mut to,
                 &mut squeezed,
+                &mut escalated_on,
                 log,
             ) {
                 result.status = status.into();
@@ -989,6 +1098,7 @@ fn decide(
             Ok(r) => {
                 result.usage.input_tokens += r.usage.input_tokens;
                 result.usage.output_tokens += r.usage.output_tokens;
+                report_usage(bridge, spec, &escalated_on, &to, &r);
                 let Some(a) = r.decision else {
                     return fail(
                         result,
@@ -1278,6 +1388,7 @@ pub fn run_turn_child(
         max_tokens: payload.limits.max_tokens,
         deadline: Instant::now() + Duration::from_millis(payload.limits.deadline_ms.max(1)),
         model: payload.intelligence.model.clone().unwrap_or_default(),
+        providers: Providers::of(&payload.intelligence),
     };
     let mut bridge = ChildBridge {
         up,
@@ -1440,6 +1551,7 @@ mod tests {
             max_tokens: 0,
             deadline: Instant::now() + Duration::from_secs(20),
             model: "mock".into(),
+            providers: Default::default(),
         }
     }
 
@@ -1479,6 +1591,125 @@ mod tests {
             turn_id: "t1".into(),
             ..Default::default()
         }
+    }
+
+    /// A bridge that keeps the progress the turn reports.
+    struct Recording {
+        inner: FakeBridge,
+        progress: Vec<(String, Value)>,
+    }
+    impl Bridge for Recording {
+        fn tool_request(&mut self, name: &str, args: &Value, d: Instant) -> Option<(Value, bool)> {
+            self.inner.tool_request(name, args, d)
+        }
+        fn budget_request(&mut self, e: u64, d: Instant) -> Option<BudgetReply> {
+            self.inner.budget_request(e, d)
+        }
+        fn cancelled(&self) -> bool {
+            false
+        }
+        fn progress(&mut self, event: &str, fields: Value) {
+            self.progress.push((event.to_string(), fields));
+        }
+    }
+
+    /// A reasoning model's readable reasoning is kept with the message it
+    /// led to — never its encrypted artefact — and every call's tokens are
+    /// reported as it is made, under the model that answered and its
+    /// provider.
+    #[test]
+    fn reasoning_is_kept_with_its_message_and_each_calls_usage_is_reported() {
+        let intel = mock_intel(&json!({"turns": [
+            {"tool_calls": [{"name": "memory.set", "arguments": {"key": "k", "value": 1}}],
+             "reasoning": "store it", "usage": {"input_tokens": 40, "output_tokens": 4}},
+            {"content": "done", "reasoning": "say so", "usage": {"input_tokens": 60, "output_tokens": 6}}
+        ]}));
+        let mut bridge = Recording {
+            inner: FakeBridge {
+                calls: vec![],
+                answers: BTreeMap::new(),
+                budget: vec![],
+                cancel: false,
+            },
+            progress: vec![],
+        };
+        let mut l = limits();
+        l.model = "gpt-6.1-sol".into();
+        l.providers = Providers {
+            primary: Some("openai-work".into()),
+            fallbacks: vec![],
+        };
+        let r = run_turn(
+            &spec(TurnKind::Turn),
+            &l,
+            &intel,
+            &FakeMcp,
+            &mut bridge,
+            &log(),
+        );
+        assert_eq!(r.status, "completed", "{:?}", r.error);
+        let shown: Vec<Vec<String>> = r
+            .messages
+            .iter()
+            .filter_map(|m| match m {
+                Msg::Assistant { reasoning, .. } => Some(reasoning.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [vec!["store it".to_string()], vec!["say so".to_string()]]
+        );
+        let kept = serde_json::to_string(&r.messages).unwrap();
+        assert!(
+            !kept.contains(crate::intel::mock::MOCK_ENCRYPTED_REASONING),
+            "{kept}"
+        );
+        let usage: Vec<&Value> = bridge
+            .progress
+            .iter()
+            .filter(|(e, _)| e == "turn.usage")
+            .map(|(_, f)| f)
+            .collect();
+        assert_eq!(usage.len(), 2, "{:?}", bridge.progress);
+        assert_eq!(usage[0]["model"], "gpt-6.1-sol");
+        assert_eq!(usage[0]["provider"], "openai-work");
+        assert_eq!(
+            (
+                usage[0]["tokens_in"].as_u64(),
+                usage[1]["tokens_out"].as_u64()
+            ),
+            (Some(40), Some(6))
+        );
+    }
+
+    /// The provider a fallback answered on is that fallback's.
+    #[test]
+    fn the_provider_is_the_answering_links() {
+        let p = Providers {
+            primary: Some("a".into()),
+            fallbacks: vec![("m2".into(), Some("b".into())), ("m3".into(), None)],
+        };
+        assert_eq!(p.answered(None).as_deref(), Some("a"));
+        assert_eq!(p.answered(Some("m2")).as_deref(), Some("b"));
+        assert_eq!(p.answered(Some("m3")), None);
+        assert_eq!(p.answered(Some("unknown")), None);
+        let cfg = crate::subagent::protocol::IntelConfig {
+            dialect: Some("anthropic".into()),
+            fallbacks: vec![crate::subagent::protocol::IntelConfig {
+                model: Some("m2".into()),
+                provider: Some("work".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            Providers::of(&cfg),
+            Providers {
+                primary: Some("anthropic".into()),
+                fallbacks: vec![("m2".into(), Some("work".into()))],
+            }
+        );
     }
 
     #[test]

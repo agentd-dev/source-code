@@ -154,6 +154,12 @@ impl Runtime {
         if event == "tool.called" {
             return;
         }
+        // A model call's tokens, for the work it was made for (RFC 0059
+        // §4.2): no display change, an entry in the ledger.
+        if event == "turn.usage" {
+            self.usage_recorded(node, fields);
+            return;
+        }
         // The round's calls of the application's own tools (RFC 0059 §4.4).
         if event == "turn.client_calls" {
             #[cfg(feature = "a2a")]
@@ -210,6 +216,50 @@ impl Runtime {
     /// The A2A task + conversation a child answers, when it has one. Without
     /// the `a2a` feature there are no tasks to bind to — the record still
     /// tracks the unit's phase for `status`.
+    /// Record one model call of `node`'s (a `turn.usage` progress frame) in
+    /// the usage ledger, under the conversation or the run it serves.
+    fn usage_recorded(&mut self, node: NodeId, fields: &Value) {
+        let (ctx, run) = match self.children.get(node).map(|c| &c.kind) {
+            Some(ChildKind::RootTurn { ctx, .. }) => (Some(ctx.clone()), None),
+            Some(ChildKind::Think { ctx, .. }) => (ctx.clone(), None),
+            Some(ChildKind::StepTurn { run, .. }) => (None, Some(run.clone())),
+            _ => (None, None),
+        };
+        self.usage_ledger.record(
+            now_ms(),
+            ctx.as_deref(),
+            run.as_deref(),
+            fields["provider"].as_str(),
+            fields["model"].as_str(),
+            fields["tokens_in"].as_u64().unwrap_or(0),
+            fields["tokens_out"].as_u64().unwrap_or(0),
+        );
+    }
+
+    /// Record a subagent's model call in the usage ledger, under the
+    /// conversation or the run that spawned it. A subagent reports its
+    /// tokens alone, so the entry names no provider or model.
+    pub(crate) fn subagent_usage_recorded(&mut self, handle: &str, u: crate::wire::intel::Usage) {
+        let by = self
+            .subagents
+            .get(handle)
+            .and_then(|s| s.requested_by.clone());
+        let ctx = by.as_ref().and_then(|b| b["ctx"].as_str());
+        let run = by.as_ref().and_then(|b| b["run"].as_str());
+        if ctx.is_none() && run.is_none() {
+            return;
+        }
+        self.usage_ledger.record(
+            now_ms(),
+            ctx,
+            run,
+            None,
+            None,
+            u.input_tokens,
+            u.output_tokens,
+        );
+    }
+
     fn unit_of(&self, node: NodeId) -> (Option<String>, Option<String>) {
         match self.children.get(node).map(|c| c.kind.clone()) {
             Some(ChildKind::RootTurn { ctx, event, .. }) => {

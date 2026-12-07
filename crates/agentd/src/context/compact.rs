@@ -213,6 +213,7 @@ pub fn apply_compaction(
     let before_tokens = ctx.est_tokens;
     ctx.summary.absorb(newer);
     ctx.messages.drain(..req.fold);
+    ctx.folded += req.fold as u64;
     ctx.version += 1;
     ctx.recount();
     ctx.touch();
@@ -428,6 +429,7 @@ mod tests {
         )
         .unwrap();
         let before = c.est_tokens;
+        let ids_before: Vec<String> = (0..c.messages.len()).map(|i| c.message_id(i)).collect();
         let req = plan_compaction(&c, 3, None).unwrap();
         let out = apply_compaction(
             &mut c,
@@ -441,6 +443,9 @@ mod tests {
         assert_eq!(c.summary.goals, vec!["finish".to_string()]);
         assert_eq!(c.summary.covers_messages, 7);
         assert!(c.est_tokens < before);
+        // A kept message keeps the id it had before the fold.
+        assert_eq!(c.folded, 7);
+        assert_eq!(c.message_id(0), ids_before[7]);
         assert!(c.plan.is_some(), "plan kept verbatim");
         assert_eq!(c.skills.len(), 1, "skill names kept");
         assert!(c.dirty);

@@ -7,6 +7,22 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 
 ## Unreleased
 
+- **Security: one request could crash the daemon.** serde_json 1.0.157, for
+  RUSTSEC-2026-0650 and RUSTSEC-2026-0649. `axum` turns on serde_json's
+  `raw_value` feature, and through its private raw-value token a request
+  body could nest past the parser's depth limit and overflow the A2A
+  listener's stack: a single `SendMessage` from anyone who could reach the
+  listener aborted the whole daemon, in v1.31.0 and before. agentd never
+  builds a `RawValue` from untrusted data, so RUSTSEC-2026-0649 did not
+  apply; the version clears it all the same. A test sends the advisory's
+  body and checks that the daemon answers the next request.
+
+- **Fix: a step gate's timeout leaves the run to settle its task.** A
+  `human` step's gate and its wait-record share one deadline. When the
+  gate's fired first it failed the run's task, so a step with
+  `on_error: continue` finished into a task already failed. The run's end
+  now settles its task, as a turn's does.
+
 - **Fix: a cancelled turn task stays cancelled.** `CancelTask` on a
   conversation turn's task that was waiting at a gate failed only the gate;
   the turn went on and settled the task COMPLETED when it finished. The turn

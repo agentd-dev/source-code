@@ -209,6 +209,40 @@ fn malformed_send_params_are_refused_and_the_daemon_keeps_serving() {
     std::fs::remove_file(&cfg_path).ok();
 }
 
+/// RUSTSEC-2026-0650: serde_json's raw-value token (`axum` turns the
+/// `raw_value` feature on) let a body nest past the parser's depth limit, a
+/// layer of string at a time, and overflow the stack — a crash, not an error,
+/// for one request from anyone who can reach the listener.
+#[test]
+fn a_body_nested_through_the_raw_value_token_does_not_kill_the_daemon() {
+    let (mut daemon, addr, cfg_path) = spawn_bound("a2a-raw-value");
+    let mut nested = "1".to_string();
+    for _ in 0..400 {
+        let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120))
+            .replace('\\', "\\u005c")
+            .replace('"', "\\u0022");
+        nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+    }
+    let body = format!(
+        r#"{{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{{"message":{nested}}}}}"#
+    );
+    // Whatever the answer — an error, or the connection closed on a body
+    // over a limit — the daemon must still be there to give the next one.
+    let _ = common::try_a2a_post(&addr, &body, &[]);
+    assert!(
+        daemon.alive(),
+        "the daemon died on the nested body\nstderr:\n{}",
+        daemon.stderr()
+    );
+    let v = common::SendMessage::text("hello")
+        .return_immediately()
+        .try_post_raw(&addr)
+        .and_then(parse)
+        .unwrap_or_else(|e| panic!("the listener stopped answering after the nested body: {e}"));
+    assert!(v["result"]["task"]["id"].is_string(), "{v}");
+    std::fs::remove_file(&cfg_path).ok();
+}
+
 #[test]
 fn a_feed_cursor_ahead_of_the_feed_is_told_to_resync() {
     let (mut daemon, addr, cfg_path) = spawn_bound("a2a-malformed-feed");

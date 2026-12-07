@@ -24,6 +24,7 @@ const TITLES = {
   'agentd tui — debug': 'debug',
   'agentd tui — a question asked as a form': 'a2ui-surface',
   'agentd tui — two forms, checked': 'a2ui-stack',
+  'agentd tui — the rest of the basic catalog': 'a2ui-catalog',
 };
 
 /** The colour codes chalk emits. The MARKDOWN gets the stripped text — a fence

@@ -12,7 +12,7 @@
  *   catalog, the one both clients render;
  * - the surfaces a conversation holds, rebuilt from its tasks' messages
  *   ({@link surfacesOf});
- * - the basic catalog as text ({@link renderSurface}) with its data bindings
+ * - the whole basic catalog as text ({@link renderSurface}) with its data bindings
  *   resolved and its functions evaluated (`a2ui-functions.ts`), each
  *   component's failed `@checks` under it, the components a person can act on
  *   ({@link focusables}), and edits held beside the agent's data model
@@ -30,7 +30,7 @@
 import { inert, TERMINAL_STATES, type Json, type TaskView } from './types.js';
 import { absolutePath, checksOf, coerceToString, evaluate, openUrlTarget, Unevaluated, type CheckState, type Scope, type Value } from './a2ui-functions.js';
 
-export { absolutePath, BASIC_FUNCTIONS, Unevaluated, type CheckState } from './a2ui-functions.js';
+export { absolutePath, BASIC_FUNCTIONS, Unevaluated, setLocale as setA2uiLocale, currentLocale as a2uiLocale, localeFromEnv, type CheckState } from './a2ui-functions.js';
 
 type Obj = { [k: string]: Json };
 
@@ -43,8 +43,27 @@ export const BASIC_CATALOG_ID = 'https://a2ui.org/specification/v1_0/catalogs/ba
 /** The message metadata key a renderer advertises itself under (A2UI's A2A extension). */
 export const RENDERER_CAPABILITIES_KEY = 'a2uiRendererCapabilities';
 
-/** The basic catalog's components the TUI draws as text; any other is a placeholder. */
-export const TEXT_COMPONENTS = ['Text', 'Card', 'Row', 'Column', 'List', 'Button', 'TextField', 'CheckBox', 'ChoicePicker'] as const;
+/** The basic catalog's components the TUI draws as text: all of them; a component of another catalog is a placeholder. */
+export const TEXT_COMPONENTS = [
+  'Text',
+  'Image',
+  'Icon',
+  'Video',
+  'AudioPlayer',
+  'Row',
+  'Column',
+  'List',
+  'Card',
+  'Tabs',
+  'Modal',
+  'Divider',
+  'Button',
+  'TextField',
+  'CheckBox',
+  'ChoicePicker',
+  'Slider',
+  'DateTimeInput',
+] as const;
 
 function obj(v: Json | undefined): Obj | undefined {
   return v !== null && v !== undefined && typeof v === 'object' && !Array.isArray(v) ? v : undefined;
@@ -333,8 +352,12 @@ export interface Focusable {
   key: string;
   id: string;
   basePath: string;
-  kind: 'Button' | 'TextField' | 'CheckBox' | 'ChoicePicker';
+  kind: 'Button' | 'TextField' | 'CheckBox' | 'ChoicePicker' | 'Slider' | 'DateTimeInput' | 'Tabs' | 'Modal';
   component: Obj;
+  /** The Modal whose content it is in, by that Modal's key: `Esc` closes it. */
+  modal?: string;
+  /** The Modal a press of it opens (it is that Modal's trigger, or in it). */
+  opens?: string;
 }
 
 /** One row of a surface drawn as text. */
@@ -359,6 +382,28 @@ interface Walk {
   focusables: Focusable[];
   depth: number;
   seen: Set<string>;
+  /** Inside the content of this Modal. */
+  modal?: string;
+  /** Inside the trigger of this Modal. */
+  opens?: string;
+}
+
+/** A focusable as the walk found it: with the Modal it sits in, or opens. */
+function focusable(w: Walk, f: Focusable): void {
+  if (w.modal !== undefined) f.modal = w.modal;
+  if (w.opens !== undefined) f.opens = w.opens;
+  w.focusables.push(f);
+}
+
+/** The renderer's own state for a component (a tab picked, a modal open, a draft): never the data model's. */
+function local(s: UiSurface, edits: Edits, slot: string): Json | undefined {
+  return edits.get(editKey(s, `#${slot}`));
+}
+
+function setLocal(edits: Edits, s: UiSurface, slot: string, value: Json): Edits {
+  const next = new Map(edits);
+  next.set(editKey(s, `#${slot}`), value);
+  return next;
 }
 
 const MAX_DEPTH = 32;
@@ -440,7 +485,7 @@ function drawComponent(w: Walk, c: Obj, id: string, key: string, basePath: strin
       return [{ text: '┌', dim: true }, ...indent(inner, '│ '), { text: '└', dim: true }];
     }
     case 'Button': {
-      w.focusables.push({ key, id, basePath, kind: 'Button', component: c });
+      focusable(w, { key, id, basePath, kind: 'Button', component: c });
       const label = typeof c.child === 'string' ? draw(w, c.child, basePath).map((l) => l.text.trim()).join(' ') : inert(id);
       // A button whose checks fail is disabled: drawn dim, and pressing it sends nothing.
       const off = !checksOf(c, scopeOf(w.s, w.edits, basePath)).valid;
@@ -449,7 +494,7 @@ function drawComponent(w: Walk, c: Obj, id: string, key: string, basePath: strin
       return checked([line]);
     }
     case 'TextField': {
-      w.focusables.push({ key, id, basePath, kind: 'TextField', component: c });
+      focusable(w, { key, id, basePath, kind: 'TextField', component: c });
       const label = text(r(c.label));
       const value = text(inputValue(w.s, w.edits, c, key, basePath));
       const shown = c.variant === 'obscured' ? '•'.repeat(value.length) : value;
@@ -458,12 +503,12 @@ function drawComponent(w: Walk, c: Obj, id: string, key: string, basePath: strin
       return checked([{ text: `${mark(focused)}${inert(label)}: ${inert(body)}${focused ? '▌' : ''}`, focus: key, ...(placeholder ? { dim: true } : {}) }]);
     }
     case 'CheckBox': {
-      w.focusables.push({ key, id, basePath, kind: 'CheckBox', component: c });
+      focusable(w, { key, id, basePath, kind: 'CheckBox', component: c });
       const on = inputValue(w.s, w.edits, c, key, basePath) === true;
       return checked([{ text: `${mark(focused)}[${on ? 'x' : ' '}] ${inert(text(r(c.label)))}`, focus: key }]);
     }
     case 'ChoicePicker': {
-      w.focusables.push({ key, id, basePath, kind: 'ChoicePicker', component: c });
+      focusable(w, { key, id, basePath, kind: 'ChoicePicker', component: c });
       const multi = c.variant === 'multipleSelection';
       const picked = pickedOf(inputValue(w.s, w.edits, c, key, basePath));
       const at = w.cursor.get(key) ?? 0;
@@ -476,9 +521,212 @@ function drawComponent(w: Walk, c: Obj, id: string, key: string, basePath: strin
       });
       return checked([{ text: `${mark(focused)}${label ? `${inert(label)}: ` : ''}${opts.join('  ')}`, focus: key }]);
     }
+    case 'Slider': {
+      focusable(w, { key, id, basePath, kind: 'Slider', component: c });
+      const { min, max } = sliderRange(c);
+      const v = sliderValue(inputValue(w.s, w.edits, c, key, basePath), min, max);
+      const width = 20;
+      const at = max > min ? Math.round(((v - min) / (max - min)) * (width - 1)) : 0;
+      const bar = `${'━'.repeat(at)}●${'─'.repeat(width - 1 - at)}`;
+      const label = text(r(c.label));
+      return checked([{ text: `${mark(focused)}${label ? `${inert(label)}: ` : ''}${bar} ${inert(String(v))}`, focus: key }]);
+    }
+    case 'DateTimeInput': {
+      focusable(w, { key, id, basePath, kind: 'DateTimeInput', component: c });
+      const mode = dateMode(c);
+      const draft = local(w.s, w.edits, `draft:${key}`);
+      const value = typeof draft === 'string' ? draft : text(inputValue(w.s, w.edits, c, key, basePath));
+      const label = text(r(c.label));
+      const shown = value === '' ? DATE_FORMS[mode] : value;
+      const out: SurfaceLine[] = [
+        { text: `${mark(focused)}${inert(label || DATE_LABELS[mode])}: ${inert(shown)}${focused ? '▌' : ''}`, focus: key, ...(value === '' ? { dim: true } : {}) },
+      ];
+      if (value !== '') {
+        const problem = dateProblem(value, mode, text(r(c.min)), text(r(c.max)));
+        if (problem !== undefined) out.push({ text: `    ✗ ${inert(problem)}`, error: true });
+      }
+      return checked(out);
+    }
+    case 'Image':
+    case 'Video':
+    case 'AudioPlayer': {
+      const a11y = obj(c['@accessibility']);
+      const about = text(r(a11y?.label ?? c.description));
+      const url = mediaUrl(r(c.url));
+      const what = kind === 'Image' ? '▣ Image' : kind === 'Video' ? '▶ Video' : '♪ Audio';
+      const poster = kind === 'Video' && c.posterUrl !== undefined ? mediaUrl(r(c.posterUrl)) : undefined;
+      const parts = [about, url ?? '(no http(s) URL)', poster ? `poster ${poster}` : ''].filter((x) => x !== '');
+      return [{ text: `${what}: ${inert(parts.join(' · '))}` }];
+    }
+    case 'Icon': {
+      const name = r(c.name);
+      if (obj(name as Json) && typeof (name as Obj).svgPath !== 'undefined') return [{ text: '◆' }];
+      const n = typeof name === 'string' ? name : text(name);
+      return [{ text: ICONS[n] ?? `:${inert(n)}:` }];
+    }
+    case 'Divider':
+      return [{ text: c.axis === 'vertical' ? '│' : '─'.repeat(32), dim: true }];
+    case 'Tabs': {
+      const tabs = tabsOf(c);
+      if (tabs.length === 0) return [];
+      focusable(w, { key, id, basePath, kind: 'Tabs', component: c });
+      const at = tabIndex(w.s, w.edits, key, tabs.length);
+      const titles = tabs.map((t, i) => {
+        const title = inert(text(r(t.title)));
+        return i === at ? (focused ? `‹${title}›` : `[${title}]`) : ` ${title} `;
+      });
+      const child = tabs[at].child;
+      return [{ text: `${mark(focused)}${titles.join(' │ ')}`, focus: key }, ...(child ? indent(draw(w, child, basePath), '  ') : [])];
+    }
+    case 'Modal': {
+      const was = { modal: w.modal, opens: w.opens };
+      const before = w.focusables.length;
+      w.opens = key;
+      const trigger = typeof c.trigger === 'string' ? draw(w, c.trigger, basePath) : [];
+      w.opens = was.opens;
+      const open = local(w.s, w.edits, `open:${key}`) === true;
+      let head = trigger;
+      // A trigger with nothing to press in it (a Text, an Icon) is pressed as the Modal.
+      if (w.focusables.length === before) {
+        const f: Focusable = { key, id, basePath, kind: 'Modal', component: c };
+        if (w.modal !== undefined) f.modal = w.modal;
+        w.focusables.splice(before, 0, f);
+        const label = trigger.map((l) => l.text.trim()).join(' ') || inert(id);
+        head = [{ text: `${mark(focused)}⧉ ${label}`, focus: key }];
+      }
+      if (!open || typeof c.content !== 'string') return head;
+      w.modal = key;
+      const content = draw(w, c.content, basePath);
+      w.modal = was.modal;
+      return [...head, { text: '╭─ esc closes', dim: true }, ...indent(content, '│ '), { text: '╰', dim: true }];
+    }
     default:
       return [{ text: `[${inert(kind)}]`, dim: true }];
   }
+}
+
+// ---- the rest of the basic catalog ---------------------------------------------
+
+/** The Material icon names the basic catalog lists, as a glyph a terminal draws one cell wide; any other is `:name:`. */
+const ICONS: Record<string, string> = {
+  accountCircle: '◉',
+  add: '+',
+  arrowBack: '←',
+  arrowForward: '→',
+  attachFile: '⎘',
+  calendarToday: '▦',
+  call: '✆',
+  check: '✓',
+  close: '✕',
+  delete: '⌫',
+  download: '↓',
+  edit: '✎',
+  event: '▦',
+  error: '⊗',
+  fastForward: '»',
+  favorite: '♥',
+  favoriteOff: '♡',
+  help: '?',
+  home: '⌂',
+  info: 'ⓘ',
+  locationOn: '⌖',
+  mail: '✉',
+  menu: '≡',
+  moreVert: '⋮',
+  moreHoriz: '⋯',
+  pause: '‖',
+  phone: '✆',
+  play: '▶',
+  print: '⎙',
+  refresh: '↻',
+  rewind: '«',
+  search: '⌕',
+  send: '➤',
+  skipNext: '⇥',
+  skipPrevious: '⇤',
+  star: '★',
+  starHalf: '⯨',
+  starOff: '☆',
+  stop: '■',
+  upload: '↑',
+};
+
+/** An http(s) URL as text (normalized), else undefined: a terminal shows where media is, and fetches nothing. */
+function mediaUrl(v: Value): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  try {
+    const u = new URL(v);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function tabsOf(c: Obj): { title: Json; child?: string }[] {
+  const out: { title: Json; child?: string }[] = [];
+  for (const t of Array.isArray(c.tabs) ? c.tabs : []) {
+    const o = obj(t);
+    if (o) out.push({ title: o.title ?? '', ...(typeof o.child === 'string' ? { child: o.child } : {}) });
+  }
+  return out;
+}
+
+function tabIndex(s: UiSurface, edits: Edits, key: string, n: number): number {
+  const v = local(s, edits, `tab:${key}`);
+  return typeof v === 'number' && v >= 0 && v < n ? v : 0;
+}
+
+/** A Slider's range: `min` (0 by default) to `max`, and the step its `steps` divisions make (else 1, as a range input's). */
+function sliderRange(c: Obj): { min: number; max: number; step: number } {
+  const min = typeof c.min === 'number' ? c.min : 0;
+  const max = typeof c.max === 'number' && c.max >= min ? c.max : Math.max(min, 100);
+  const steps = typeof c.steps === 'number' && c.steps > 0 ? c.steps : undefined;
+  return { min, max, step: steps !== undefined && max > min ? (max - min) / steps : 1 };
+}
+
+function sliderValue(v: Value, min: number, max: number): number {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min;
+}
+
+type DateMode = 'date' | 'time' | 'datetime';
+
+/** What a DateTimeInput takes, from its enable flags (a date when neither is set, as the official renderer does). */
+function dateMode(c: Obj): DateMode {
+  const time = c.enableTime === true;
+  const date = c.enableDate === true || (c.enableDate === undefined && !time);
+  return date && time ? 'datetime' : time ? 'time' : 'date';
+}
+
+const DATE_FORMS: Record<DateMode, string> = { date: 'YYYY-MM-DD', time: 'HH:MM', datetime: 'YYYY-MM-DDTHH:MM' };
+const DATE_LABELS: Record<DateMode, string> = { date: 'Date', time: 'Time', datetime: 'Date and time' };
+
+function validDate(s: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
+
+function validTime(s: string): boolean {
+  const m = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(s);
+  return !!m && Number(m[1]) < 24 && Number(m[2]) < 60 && (m[3] === undefined || Number(m[3]) < 60);
+}
+
+/** Whether `s` is what the input takes: ISO 8601 `date`, `time` (`HH:MM[:SS]`) or the two joined by `T`. */
+export function dateValid(s: string, mode: DateMode): boolean {
+  if (mode === 'date') return validDate(s);
+  if (mode === 'time') return validTime(s);
+  const [d, t, more] = s.split('T');
+  return more === undefined && t !== undefined && validDate(d) && validTime(t);
+}
+
+/** What is wrong with a typed date, against its form and `min`/`max` (compared as the ISO text they are). */
+function dateProblem(v: string, mode: DateMode, min: string, max: string): string | undefined {
+  if (!dateValid(v, mode)) return `not a ${mode === 'datetime' ? 'date and time' : mode}: ${DATE_FORMS[mode]}`;
+  if (min !== '' && dateValid(min, mode) && v < min) return `on or after ${min}`;
+  if (max !== '' && dateValid(max, mode) && v > max) return `on or before ${max}`;
+  return undefined;
 }
 
 function optionsOf(c: Obj): { label: Json; value: string }[] {
@@ -509,7 +757,7 @@ function walk(s: UiSurface, st: DrawState): { lines: SurfaceLine[]; focusables: 
   return { lines: out, focusables: w.focusables };
 }
 
-/** A surface drawn as text, from its `root`: the basic catalog's rows, any other component a `[Name]` placeholder. */
+/** A surface drawn as text, from its `root`: the basic catalog's rows, a component of another catalog a `[Name]` placeholder. */
 export function renderSurface(s: UiSurface, st: DrawState = {}): SurfaceLine[] {
   return walk(s, st).lines;
 }
@@ -526,9 +774,50 @@ export function setText(edits: Edits, s: UiSurface, f: Focusable, value: string)
   return edit(edits, s, f, value);
 }
 
-/** The TextField's current text. */
+/** The TextField's current text; a DateTimeInput's, as typed so far. */
 export function textOf(s: UiSurface, edits: Edits, f: Focusable): string {
+  if (f.kind === 'DateTimeInput') {
+    const draft = local(s, edits, `draft:${f.key}`);
+    if (typeof draft === 'string') return draft;
+  }
   return text(inputValue(s, edits, f.component, f.key, f.basePath));
+}
+
+/**
+ * `edits` with the DateTimeInput `f` typed as `typed`. The text is held as a
+ * draft; it reaches the data model (and so a check, or an action's context)
+ * only once it is a whole date, time or date-time, or empty — what a
+ * browser's date input gives its page.
+ */
+export function typeDate(edits: Edits, s: UiSurface, f: Focusable, typed: string): Edits {
+  const next = setLocal(edits, s, `draft:${f.key}`, typed);
+  return typed === '' || dateValid(typed, dateMode(f.component)) ? edit(next, s, f, typed) : next;
+}
+
+/** `edits` with the Slider `f` moved one step down (`-1`) or up (`1`), within its range. */
+export function slide(edits: Edits, s: UiSurface, f: Focusable, dir: 1 | -1): Edits {
+  const { min, max, step } = sliderRange(f.component);
+  const cur = sliderValue(inputValue(s, edits, f.component, f.key, f.basePath), min, max);
+  const on = Math.round((cur - min) / step) + dir;
+  const v = Math.min(max, Math.max(min, Number((min + on * step).toPrecision(12))));
+  return edit(edits, s, f, v);
+}
+
+/** `edits` with the Tabs `f` on the previous (`-1`) or next (`1`) tab. */
+export function switchTab(edits: Edits, s: UiSurface, f: Focusable, dir: 1 | -1): Edits {
+  const n = tabsOf(f.component).length;
+  if (n === 0) return edits;
+  return setLocal(edits, s, `tab:${f.key}`, (tabIndex(s, edits, f.key, n) + dir + n) % n);
+}
+
+/** Whether the Modal `key` is open. */
+export function modalOpen(s: UiSurface, edits: Edits, key: string): boolean {
+  return local(s, edits, `open:${key}`) === true;
+}
+
+/** `edits` with the Modal `key` open or closed. */
+export function setModal(edits: Edits, s: UiSurface, key: string, open: boolean): Edits {
+  return setLocal(edits, s, `open:${key}`, open);
 }
 
 /** `edits` with the CheckBox `f` flipped. */

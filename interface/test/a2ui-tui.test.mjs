@@ -95,7 +95,7 @@ test('the TUI draws a gate\'s A2UI surface, edits it, and sends the action on th
     assert.match(frame, /Quantity: 1/);
     assert.match(frame, /\[ \] Gift wrap/);
     assert.match(frame, /Size: \(•\) S {2}\( \) L/);
-    assert.match(frame, /\[Image\]/, 'a component the TUI does not draw is a placeholder');
+    assert.match(frame, /▣ Image: https:\/\/example\.com\/x\.png/, 'media is a line naming its URL, never fetched');
     assert.match(frame, /\[ Order \]/);
     assert.match(frame, /↑ to act on it · ctrl\+f answer as a form/);
 
@@ -331,4 +331,107 @@ test('stacked surfaces share the rows: the active one first, then the newest dow
     assert.ok(stackRows(w) <= Math.max(budget, counts.length + 2), `${counts} in ${budget}: ${w}`);
   }
   assert.equal(stackRows([]), 0);
+});
+
+test('the TUI takes keys on sliders, dates, tabs and modals, and Esc closes a modal', async () => {
+  const mirror = new Mirror();
+  const acts = [];
+  const client = {
+    send: async () => ({ task: { id: 't0', contextId: 'c3', state: 'TASK_STATE_WORKING', artifacts: [], artifactData: [], history: [], updated: Date.now() }, messageId: 'u1' }),
+    act: async (action, to) => {
+      acts.push({ action, to });
+      return { task: null, messageId: 'act-1' };
+    },
+  };
+  const ui = render(React.createElement(App, { configured: 'http://127.0.0.1:1', client, mirror, observe: false }), { columns: 110, rows: 50 });
+  const LEFT = '\u001B[D';
+  const ESC = '\u001B';
+  try {
+    mirror.setSession(session());
+    mirror.setConn('ready');
+    await tick();
+    ui.stdin.write('book');
+    await tick();
+    ui.stdin.write('\r');
+    await tick(60);
+    mirror.apply({ seq: 1, ts: 1, kind: 'task', data: { task: paintTask('t1', 1, [{ version: '1.0', createSurface: {
+      surfaceId: 'booking', catalogId: BASIC_CATALOG_ID,
+      components: [
+        { id: 'root', component: 'Column', children: ['tabs', 'more', 'book'] },
+        { id: 'tabs', component: 'Tabs', tabs: [{ title: 'When', child: 'when' }, { title: 'Guests', child: 'guests' }] },
+        { id: 'when', component: 'DateTimeInput', label: 'Day', value: { '@path': '/day' } },
+        { id: 'guests', component: 'Slider', label: 'Guests', min: 1, max: 6, value: { '@path': '/guests' } },
+        { id: 'more', component: 'Modal', trigger: 'more_t', content: 'note' },
+        { id: 'more_t', component: 'Text', text: 'Add a note' },
+        { id: 'note', component: 'TextField', label: 'Note', value: { '@path': '/note' } },
+        { id: 'book', component: 'Button', child: 'book_t', action: { event: { name: 'book', context: { day: { '@path': '/day' }, guests: { '@path': '/guests' }, note: { '@path': '/note' } } } },
+          '@checks': [{ condition: { '@call': 'required', args: { value: { '@path': '/day' } } }, message: 'Pick a day.' }] },
+        { id: 'book_t', component: 'Text', text: 'Book' },
+      ],
+      dataModel: { day: '', guests: 2, note: '' },
+    } }]) } });
+    await tick(60);
+    let frame = ui.lastFrame();
+    assert.match(frame, /\[When\] │ {2}Guests/);
+    assert.match(frame, /Day: YYYY-MM-DD/);
+    assert.match(frame, /⧉ Add a note/);
+    assert.doesNotMatch(frame, /Note:/, 'the modal is closed');
+
+    // Up to the date and type it.
+    for (let i = 0; i < 3; i++) {
+      ui.stdin.write(UP);
+      await tick();
+    }
+    assert.match(ui.lastFrame(), /› Day: YYYY-MM-DD▌/);
+    for (const ch of '2026-03-0') ui.stdin.write(ch), await tick(5);
+    assert.match(ui.lastFrame(), /✗ not a date: YYYY-MM-DD/);
+    ui.stdin.write('7');
+    await tick();
+    assert.doesNotMatch(ui.lastFrame(), /✗/);
+
+    // The tabs: → shows the guests slider; → on it adds one.
+    ui.stdin.write(UP);
+    await tick();
+    ui.stdin.write(RIGHT);
+    await tick();
+    frame = ui.lastFrame();
+    assert.match(frame, /› {2}When {2}│ ‹Guests›/);
+    assert.match(frame, /Guests: ━+●─+ 2/);
+    ui.stdin.write(DOWN);
+    await tick();
+    ui.stdin.write(RIGHT);
+    await tick();
+    ui.stdin.write(RIGHT);
+    await tick();
+    ui.stdin.write(LEFT);
+    await tick();
+    assert.match(ui.lastFrame(), /› Guests: ━+●─+ 3/);
+    assert.match(ui.lastFrame(), /←\/→ adjust/);
+
+    // The modal: enter opens it with the keys on its field; esc closes it.
+    ui.stdin.write(DOWN);
+    await tick();
+    ui.stdin.write('\r');
+    await tick();
+    frame = ui.lastFrame();
+    assert.match(frame, /╭─ esc closes/);
+    assert.match(frame, /› Note: ▌/);
+    assert.match(frame, /esc close/);
+    for (const ch of 'window') ui.stdin.write(ch), await tick(5);
+    ui.stdin.write(ESC);
+    await tick(80);
+    frame = ui.lastFrame();
+    assert.doesNotMatch(frame, /╭─ esc closes/);
+    assert.match(frame, /› ⧉ Add a note/, 'the keys go back to the trigger');
+
+    // And the booking carries every value the person set.
+    ui.stdin.write(DOWN);
+    await tick();
+    ui.stdin.write('\r');
+    await tick(60);
+    assert.equal(acts.length, 1);
+    assert.deepEqual(acts[0].action.action.context, { day: '2026-03-07', guests: 3, note: 'window' });
+  } finally {
+    ui.unmount();
+  }
 });

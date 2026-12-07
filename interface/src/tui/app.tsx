@@ -72,9 +72,14 @@ import {
   actionTarget,
   actionText,
   focusables,
+  modalOpen,
   optionCount,
   pickOption,
   press,
+  setModal,
+  slide,
+  switchTab,
+  typeDate,
   renderSurface,
   setText,
   surfacesOf,
@@ -1094,6 +1099,14 @@ export function App(props: AppProps): React.JSX.Element {
         const surface = uiTarget.s;
         const at = uiTargets.indexOf(uiTarget);
         if (key.escape) {
+          // Inside an open modal, Esc closes it and goes back to what opened it.
+          if (focused.modal !== undefined && modalOpen(surface, edits, focused.modal)) {
+            const m = focused.modal;
+            setEdits(setModal(edits, surface, m, false));
+            const opener = uiTargets.find((t) => t.s === surface && (t.f.key === m || t.f.opens === m));
+            setUiFocus(opener ? opener.key : null);
+            return;
+          }
           setUiFocus(null);
           return;
         }
@@ -1114,7 +1127,33 @@ export function App(props: AppProps): React.JSX.Element {
           if (next) setUiFocus(next.key);
           return;
         }
+        // Open (or close) a modal, and put the keys on its first input.
+        const toggleModal = (m: string, from: Edits) => {
+          const open = !modalOpen(surface, from, m);
+          const next = setModal(from, surface, m, open);
+          setEdits(next);
+          if (open) {
+            const first = focusables(surface, next).find((f) => f.modal === m);
+            if (first) setUiFocus(uiKey(surface, first.key));
+          }
+        };
         switch (focused.kind) {
+          case 'Modal':
+            if (key.return || ch === ' ') toggleModal(focused.key, edits);
+            return;
+          case 'Tabs':
+            if (key.leftArrow || key.rightArrow) setEdits(switchTab(edits, surface, focused, key.leftArrow ? -1 : 1));
+            return;
+          case 'Slider':
+            if (key.leftArrow || key.rightArrow) setEdits(slide(edits, surface, focused, key.leftArrow ? -1 : 1));
+            return;
+          case 'DateTimeInput': {
+            const was = textOf(surface, edits, focused);
+            if (key.backspace || key.delete) setEdits(typeDate(edits, surface, focused, was.slice(0, -1)));
+            else if (key.return) setUiFocus(at + 1 < uiTargets.length ? uiTargets[at + 1].key : null);
+            else if (ch && !key.ctrl && !key.meta) setEdits(typeDate(edits, surface, focused, was + ch));
+            return;
+          }
           case 'Button':
             if (key.return || ch === ' ') {
               const p = press(surface, edits, focused);
@@ -1122,6 +1161,8 @@ export function App(props: AppProps): React.JSX.Element {
                 mirror.note(`not sent: ${p.errors.join(' · ')}`, 'error');
                 return;
               }
+              // A button in a modal's trigger opens it, as a click on the trigger does.
+              if (focused.opens !== undefined) toggleModal(focused.opens, edits);
               if (p.kind === 'openUrl') {
                 // A terminal opens nothing on an agent's say-so: the URL is shown.
                 mirror.note(`open in your browser: ${p.url}`);
@@ -1134,7 +1175,7 @@ export function App(props: AppProps): React.JSX.Element {
               if (!client) return;
               const action = p.action;
               const to = actionTarget(surface, s.tasks);
-              setUiFocus(null);
+              if (focused.opens === undefined) setUiFocus(null);
               void client
                 .act(action, to)
                 .then((sent) => landed(sent, actionText(action), 'taskId' in to ? to.taskId : undefined))
@@ -1407,7 +1448,7 @@ export function App(props: AppProps): React.JSX.Element {
           active={x === activeSurface}
           hint={
             x === activeSurface
-              ? surfaceHint(focused !== undefined, focused?.kind, gateSurfaceShown && gate?.inputRequest !== undefined, uiTargets.some((t) => t.s !== x))
+              ? surfaceHint(focused !== undefined, focused?.kind, gateSurfaceShown && gate?.inputRequest !== undefined, uiTargets.some((t) => t.s !== x), focused?.modal !== undefined)
               : undefined
           }
           max={surfaceWindows[i]}

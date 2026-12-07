@@ -4,7 +4,9 @@
  * no framework in it (RFC 0059 §5.4): the TUI evaluates every value it draws
  * here. The web UI does not use this module; the official renderer
  * (`@a2ui/web_core`) evaluates them there, and this follows its behaviour
- * (messages, defaults, the `en-US` locale) so both clients show the same.
+ * (messages, defaults) so both clients show the same. Numbers, currencies,
+ * dates and plurals are formatted in the locale set with {@link setLocale}
+ * (the TUI sets its terminal's, {@link localeFromEnv}), `en-US` until then.
  *
  * - validation: `required`, `regex`, `length`, `numeric`, `email` — each a
  *   validation result `{valid, message?}`;
@@ -258,8 +260,44 @@ function call(name: string, args: Obj, catalogId: string | undefined, sc: Scope,
 
 // ---- formatting --------------------------------------------------------------
 
-/** The locale both clients format in (the official renderer's default). */
-const LOCALE = 'en-US';
+/** The locale formatting falls back to (the official renderer's default). */
+export const DEFAULT_LOCALE = 'en-US';
+let LOCALE = DEFAULT_LOCALE;
+
+/** `tag` when `Intl` formats in it, else undefined. */
+function supported(tag: string): string | undefined {
+  try {
+    const [canonical] = Intl.getCanonicalLocales(tag);
+    return canonical !== undefined && Intl.NumberFormat.supportedLocalesOf(canonical).length > 0 ? canonical : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Format in `locale` from now on (`en-US` when `Intl` does not know it); the locale in force. */
+export function setLocale(locale: string | undefined): string {
+  LOCALE = (locale !== undefined ? supported(locale) : undefined) ?? DEFAULT_LOCALE;
+  return LOCALE;
+}
+
+/** The locale formatting is done in. */
+export function currentLocale(): string {
+  return LOCALE;
+}
+
+/**
+ * A terminal's locale, from the POSIX variables in the order they take
+ * effect for messages — `LC_ALL`, `LC_MESSAGES`, `LANG` — as a BCP 47 tag:
+ * `de_DE.UTF-8` is `de-DE`, `sr_RS@latin` is `sr-RS`. `C`, `POSIX`, unset or
+ * a locale `Intl` does not know is `en-US`.
+ */
+export function localeFromEnv(env: Record<string, string | undefined>): string {
+  const raw = [env.LC_ALL, env.LC_MESSAGES, env.LANG].find((v) => v !== undefined && v !== '');
+  if (raw === undefined) return DEFAULT_LOCALE;
+  const base = raw.split('.')[0].split('@')[0];
+  if (base === '' || base === 'C' || base === 'POSIX') return DEFAULT_LOCALE;
+  return supported(base.replace(/_/g, '-')) ?? DEFAULT_LOCALE;
+}
 
 function numberFormat(decimals: Value, grouping: Value, currency?: string): Intl.NumberFormat {
   const d = num(decimals);
@@ -328,7 +366,7 @@ function names(opts: Intl.DateTimeFormatOptions, dates: Date[]): string[] {
   const f = new Intl.DateTimeFormat(LOCALE, { ...opts, timeZone: 'UTC' });
   return dates.map((d) => f.format(d));
 }
-let dateNames: { ml: string[]; ms: string[]; wl: string[]; ws: string[] } | undefined;
+const dateNames = new Map<string, { ml: string[]; ms: string[]; wl: string[]; ws: string[] }>();
 
 function formatDate(value: Value, pattern: string): string {
   if (!value || value instanceof Unevaluated) return '';
@@ -338,13 +376,16 @@ function formatDate(value: Value, pattern: string): string {
   if (p === 'ISO') return parsed.instant.toISOString();
   const months = Array.from({ length: 12 }, (_, i) => new Date(Date.UTC(2021, i, 15)));
   const days = Array.from({ length: 7 }, (_, i) => new Date(Date.UTC(2021, 2, 1 + i)));
-  dateNames ??= {
-    ml: names({ month: 'long' }, months),
-    ms: names({ month: 'short' }, months),
-    wl: names({ weekday: 'long' }, days),
-    ws: names({ weekday: 'short' }, days),
-  };
-  const n = dateNames;
+  let n = dateNames.get(LOCALE);
+  if (!n) {
+    n = {
+      ml: names({ month: 'long' }, months),
+      ms: names({ month: 'short' }, months),
+      wl: names({ weekday: 'long' }, days),
+      ws: names({ weekday: 'short' }, days),
+    };
+    dateNames.set(LOCALE, n);
+  }
   const d = parsed.shifted;
   const wd = (d.getUTCDay() + 6) % 7;
   const h = d.getUTCHours();

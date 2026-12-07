@@ -46,8 +46,10 @@ import {
   idpLoginOf,
   inert,
   launchExchange,
+  localeFromEnv,
   openSession,
   originOf,
+  setA2uiLocale,
 } from '../client/index.js';
 import type { Credential, IdpLoginFlow } from '../client/index.js';
 
@@ -189,6 +191,8 @@ async function main(): Promise<void> {
   // the alternate screen behind an interactive TTY, so a pipe/CI run degrades
   // to inline automatically.
   const inline = args.inline || process.env.AGENTD_TUI_INLINE === '1';
+  // A2UI surfaces format numbers, dates and plurals in the terminal's locale.
+  setA2uiLocale(localeFromEnv(process.env));
   render(
     <App
       configured={endpoint}

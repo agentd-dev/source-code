@@ -155,12 +155,12 @@ test('bindings resolve literals, paths, relative paths in templates, and edits f
   assert.equal(resolve({ '@call': 'shout', args: {} }, s), undefined, 'an unknown function gives no value');
 });
 
-test('the basic catalog as text: each component, and a placeholder for the rest', () => {
+test('the basic catalog as text: each component, and a placeholder for another catalog\'s', () => {
   const s = surface([
     create(
       'all',
       [
-        { id: 'root', component: 'Column', children: ['t', 'cap', 'card', 'list', 'tl', 'img', 'r'] },
+        { id: 'root', component: 'Column', children: ['t', 'cap', 'card', 'list', 'tl', 'img', 'r', 'other'] },
         { id: 't', component: 'Text', text: 'Hello\nworld' },
         { id: 'cap', component: 'Text', text: 'small print', variant: 'caption' },
         { id: 'card', component: 'Card', child: 'ct' },
@@ -172,14 +172,15 @@ test('the basic catalog as text: each component, and a placeholder for the rest'
         { id: 'item', component: 'Text', text: { '@path': 'n' } },
         { id: 'img', component: 'Image', url: 'https://example.com/a.png' },
         { id: 'r', component: 'Row', children: ['x', 'missing'] },
-        { id: 'x', component: 'Divider' },
+        { id: 'x', component: 'Divider', axis: 'vertical' },
+        { id: 'other', component: 'Chart', '@catalogId': 'https://example.com/other.json' },
       ],
       { items: [{ n: 'one' }, { n: 'two' }] },
     ),
   ]).get('all');
   assert.deepEqual(
     renderSurface(s).map((l) => l.text),
-    ['Hello', 'world', 'small print', '┌', '│ in a card', '└', '• first', '• second', '• one', '• two', '[Image]', '[Divider]  [missing missing]'],
+    ['Hello', 'world', 'small print', '┌', '│ in a card', '└', '• first', '• second', '• one', '• two', '▣ Image: https://example.com/a.png', '│  [missing missing]', '[Chart]'],
   );
   assert.equal(renderSurface(s)[2].dim, true, 'a caption is secondary text');
 });

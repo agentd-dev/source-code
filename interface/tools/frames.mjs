@@ -387,4 +387,52 @@ await capture('a2ui-stack', async (m, ui) => {
   for (const ch of 'ada@exa') { ui.stdin.write(ch); await tick(5); }
 }, 92, 34);
 
+// The rest of the basic catalog: media as a line naming its URL, an icon, a
+// rule, tabs with a slider in them, a date, and a modal opened inline.
+await capture('a2ui-catalog', async (m, ui) => {
+  populate(m);
+  await settle(m);
+  await type(ui, 'Book a table for Friday');
+  feed(m, 'task', { task: {
+    id: 't-book', contextId: 'c1',
+    status: {
+      state: 'TASK_STATE_INPUT_REQUIRED',
+      timestamp: new Date(Date.now() + 1000).toISOString(),
+      message: { role: 'ROLE_AGENT', messageId: 'paint-book', parts: [
+        { data: [{ version: '1.0', createSurface: {
+          surfaceId: 'booking', catalogId: BASIC_CATALOG_ID,
+          components: [
+            { id: 'root', component: 'Column', children: ['pic', 'head', 'rule', 'tabs', 'more', 'book'] },
+            { id: 'pic', component: 'Image', url: 'https://example.com/room.png', description: 'The garden room' },
+            { id: 'head', component: 'Row', children: ['ic', 'title'] },
+            { id: 'ic', component: 'Icon', name: 'event' },
+            { id: 'title', component: 'Text', text: 'Friday, 7:30 PM' },
+            { id: 'rule', component: 'Divider' },
+            { id: 'tabs', component: 'Tabs', tabs: [{ title: 'Guests', child: 'guests' }, { title: 'When', child: 'day' }] },
+            { id: 'guests', component: 'Slider', label: 'Guests', min: 1, max: 8, value: { '@path': '/guests' } },
+            { id: 'day', component: 'DateTimeInput', label: 'Day', value: { '@path': '/day' } },
+            { id: 'more', component: 'Modal', trigger: 'more_t', content: 'note' },
+            { id: 'more_t', component: 'Text', text: 'Add a note' },
+            { id: 'note', component: 'TextField', label: 'Note', value: { '@path': '/note' } },
+            { id: 'book', component: 'Button', variant: 'primary', child: 'book_t', action: { event: { name: 'book' } } },
+            { id: 'book_t', component: 'Text', text: 'Book' },
+          ],
+          dataModel: { guests: 2, day: '2026-01-16', note: '' },
+        } }], mediaType: 'application/a2ui+json', metadata: { mimeType: 'application/a2ui+json' } },
+      ] },
+    },
+    history: [{ role: 'ROLE_USER', messageId: 'typed', parts: [{ text: 'Book a table for Friday' }] }],
+  } });
+  await tick(80);
+  // Open the note, type in it, then up to the slider and add two guests.
+  ui.stdin.write('\u001B[A'); await tick();
+  ui.stdin.write('\u001B[A'); await tick();
+  ui.stdin.write('\r'); await tick();
+  for (const ch of 'by the window') { ui.stdin.write(ch); await tick(5); }
+  ui.stdin.write('\u001B[A'); await tick();
+  ui.stdin.write('\u001B[A'); await tick();
+  ui.stdin.write('\u001B[C'); await tick();
+  ui.stdin.write('\u001B[C'); await tick();
+}, 92, 36);
+
 process.stdout.write(JSON.stringify(frames, null, 2));

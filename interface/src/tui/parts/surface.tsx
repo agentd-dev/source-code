@@ -2,9 +2,9 @@
 /**
  * A conversation's A2UI surfaces, drawn as text (RFC 0059 §5.4).
  *
- * The rows come from the client core's text rendering of the basic catalog
- * (`renderSurface`): Text, Card, Row/Column, List, Button, TextField,
- * CheckBox and ChoicePicker, with every other component a `[Name]` line,
+ * The rows come from the client core's text rendering of the whole basic
+ * catalog (`renderSurface`) — a component of another catalog is a `[Name]`
+ * line —
  * the catalog's functions evaluated and each failed check's message under
  * the component it checks. This view only frames them: every live surface
  * stacked oldest first, each with a title; the one with the keys (else the
@@ -62,10 +62,10 @@ export function stackRows(windows: readonly number[]): number {
 
 /** The forms' keys, as `/help` lists them. */
 export const FORM_KEYS =
-  'forms: ↑ (empty composer) enter the newest · ↑/↓/tab move · pgup/pgdn previous/next form · enter press · space tick or pick · ←/→ option · type to edit · ctrl+f a question\'s choices · esc back to the composer';
+  'forms: ↑ (empty composer) enter the newest · ↑/↓/tab move · pgup/pgdn previous/next form · enter press or open · space tick or pick · ←/→ option, slider, tab · type to edit · ctrl+f a question\'s choices · esc close a modal, else back to the composer';
 
 /** The keys a surface takes, as its hint line says them. */
-export function surfaceHint(focused: boolean, kind: string | undefined, form: boolean, many = false): string {
+export function surfaceHint(focused: boolean, kind: string | undefined, form: boolean, many = false, inModal = false): string {
   const alt = form ? ' · ctrl+f answer as a form' : '';
   if (!focused) return `↑ to act on ${many ? 'the forms' : 'it'}${alt}`;
   const what =
@@ -77,8 +77,16 @@ export function surfaceHint(focused: boolean, kind: string | undefined, form: bo
           ? '←/→ option · space pick'
           : kind === 'TextField'
             ? 'type to edit'
-            : '';
-  return `↑/↓ move · ${what}${many ? ' · pgup/pgdn other form' : ''} · esc back to the composer${alt}`;
+            : kind === 'DateTimeInput'
+              ? 'type the date'
+              : kind === 'Slider'
+                ? '←/→ adjust'
+                : kind === 'Tabs'
+                  ? '←/→ tab'
+                  : kind === 'Modal'
+                    ? 'enter open/close'
+                    : '';
+  return `↑/↓ move · ${what}${many ? ' · pgup/pgdn other form' : ''} · esc ${inModal ? 'close' : 'back to the composer'}${alt}`;
 }
 
 export function SurfaceView({

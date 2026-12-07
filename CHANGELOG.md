@@ -199,6 +199,34 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   origins only, added to the page's `img-src` and `media-src`. A wildcard,
   path, `http:`, `data:`, `blob:` or `javascript:` entry is refused at
   start. Unset, media loads from the page's own origin only, as before.
+- **A2UI surfaces outlive a restart (RFC 0059 P5).** The surfaces agentd
+  painted are kept in its store per conversation (a new store kind,
+  `surface`), at most 64 and 1 MiB per conversation, so an update after a
+  restart is checked against the tree it lands on and the AG-UI door repaints
+  them as they stood. A surface goes with its `deleteSurface`, and a
+  conversation's surfaces go when the conversation does.
+- **A2UI data model sync.** `send_data_model: true` on a `ui` node,
+  `human.ui` or `ask_human`'s `ui` (and `sendDataModel` in a model's own
+  `createSurface`) asks the renderer for the surface's values with every
+  message. `metadata.a2uiRendererDataModel` is checked against A2UI's
+  `renderer_data_model.json` (now vendored) and 64 KiB, or the message is
+  refused; the models of surfaces the conversation asked for are taken as
+  the person's input: told to the turn as user-supplied data, and a `ui`
+  step's `await: action` output carries its surface's as `dataModel`.
+- **A2UI inline catalogs**, behind `a2ui.inline_catalogs` (default off; the
+  card's `acceptsInlineCatalogs` follows it): checked whole, at most 4 per
+  message and 64 KiB each, no id agentd holds, no `$ref` into themselves,
+  held for the declaring task alone. Their text never reaches the tool
+  description; the model reads a definition as data with
+  `ui.render {catalog}`.
+- **A2UI agent functions.** `a2ui.functions: [{name, workflow, catalog?,
+  timeout?}]` answers a renderer's `callAgentFunction` with a run of a
+  workflow: declared schema-only in an `a2ui.catalogs` file, the call's
+  `args` checked against that declaration (`INVALID_FUNCTION_CALL`), the
+  caller held to the workflow's grants as for `workflow.run`
+  (`PERMISSION_DENIED`), the run's output the answer's `value`, a timeout
+  (default 30s, at most 10m) answered `TIMEOUT` with the run cancelled.
+  Unknown names stay `UNKNOWN_FUNCTION`.
 - Docs: the workflow language's form example was a literal template
   placeholder; it is the order form again.
 

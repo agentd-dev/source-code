@@ -767,7 +767,7 @@ answer.
   needs `agent.ask_human_unowned: gate`; otherwise
   `agent.ask_human_fallback` (default `fail`) decides.
 - `reply_uri` is refused at load: nothing implements it.
-- `ui: {surface, components, data?, catalog?}` also shows the question as
+- `ui: {surface, components, data?, catalog?, send_data_model?}` also shows the question as
   an [A2UI](a2ui.md) form to a caller whose renderer takes its catalog; the
   action's `context` is the answer, held to `schema`. Other clients are
   asked as before. A `ui` with no template in it is checked at load.
@@ -789,10 +789,14 @@ Paints an [A2UI](a2ui.md) 1.0 surface for the person whose message the run
 answers; with `await: action`, waits for them to act on it.
 
 - **Fields:** **`surface`**, **`components`**, `data`, `catalog`, `text`,
-  `await`, `to`, `timeout`.
+  `await`, `send_data_model`, `to`, `timeout`.
 - **Output:** `{surface, painted}` (and `task` when painted); with
   `await: action`, the action: `{name, surfaceId, sourceComponentId,
-  timestamp, context}`.
+  timestamp, context}`, with `dataModel` when `send_data_model: true` and
+  the renderer sent the surface's values.
+- `send_data_model: true` asks the renderer for the surface's data model
+  with every message ([data model sync](a2ui.md#data-model-sync)): the
+  person's input, never instructions.
 - `surface` is the surface's id, `components` its A2UI components (one with
   id `root`), `data` its data model, `catalog` a catalog agentd holds (the
   basic catalog by default), `text` the words said with it. Values take

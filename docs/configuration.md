@@ -1555,12 +1555,15 @@ events: {enabled: true}
 
 ## a2ui
 
-The A2UI catalogs agentd paints surfaces with ([A2UI surfaces](a2ui.md)).
-The basic catalog is always held.
+The A2UI catalogs agentd paints surfaces with, the renderers' inline
+catalogs, and the agent functions ([A2UI surfaces](a2ui.md)). The basic
+catalog is always held.
 
 | Path | Type | Default | Class | What it does |
 |---|---|---|---|---|
-| `a2ui.catalogs` | list of paths | `[]` | live · op | A2UI 1.0 catalog definition files beside the basic catalog: each a `catalogId`, `protocolVersion: "1.0"` and its `components`. Relative paths are read from the first configuration file's directory. A file that is not a 1.0 catalog, or a `catalogId` already held, refuses the load. Never fetched over the network. |
+| `a2ui.catalogs` | list of paths | `[]` | live · op | A2UI 1.0 catalog definition files beside the basic catalog: each a `catalogId`, `protocolVersion: "1.0"` and its `components`. Relative paths are read from the first configuration file's directory. Read and checked by every load and reload: a file that is not a 1.0 catalog, or a `catalogId` already held, refuses it with the file's path and the schema's error. Never fetched over the network. |
+| `a2ui.inline_catalogs` | bool | `false` | live · op | Accept the catalogs a renderer declares inline (`inlineCatalogs`): at most 4 per message, 64 KiB each, checked whole, held for that caller's task alone, their text never given to the model as instructions. The card's `acceptsInlineCatalogs` says it. |
+| `a2ui.functions` | list | `[]` | live · op | Agent functions: `{name, workflow, catalog?, timeout?}`. Each is declared schema-only in an `a2ui.catalogs` file (`catalog` names which, when more than one could) and answered by a run of `workflow`, inputs the call's `args` checked against the declaration, output the answer's `value`, for a caller allowed to run the workflow. `timeout` defaults to `30s`, at most `10m`. A function no catalog declares, or a workflow that is not loaded, refuses the load. |
 
 ## Asking a person
 

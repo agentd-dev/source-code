@@ -726,8 +726,79 @@ With the decisions the section left open:
   relative paths are read from the first configuration file's directory. A
   catalog without `protocolVersion` (A2UI reads it as 0.9) is refused.
 - Not built here: inline catalogs, agent functions, data model sync,
-  surfaces that outlive a restart. (agentd's own UIs render A2UI since P4,
-  §5.4.)
+  surfaces that outlive a restart — all built in P5 (§5.6). (agentd's own
+  UIs render A2UI since P4, §5.4.)
+
+### 5.6 As built (P5)
+
+The four things P3 left out, with the decisions they needed:
+
+- **Surfaces survive a restart.** A conversation's surfaces (and when each
+  was last painted, for the AG-UI repaint) are one store record,
+  `state::Kind::Surface`, keyed by the conversation, written with every
+  paint the way a task is written with every transition, indexed and
+  reconciled like the other entity kinds, and restored after the tasks. The
+  bound is 64 surfaces and 1 MiB (encoded) per conversation: a paint that
+  would pass either is refused in A2UI's error shape until one is deleted.
+  A `deleteSurface` takes a surface out, and the record goes when it is
+  empty; a conversation that is gone — no context holds it, no task names
+  it — takes its record with it, checked whenever terminal tasks are
+  evicted and after the restore.
+- **Operator catalogs at load.** `a2ui.catalogs` was already read by the
+  loader P3 wired in (so by `--validate-config`, startup and every reload),
+  not when used; P5 proves it — a unit test of the refusal's wording (the
+  file's path and the schema's error) and an e2e reload that a catalog that
+  stopped loading refuses (`config.reload.invalid`) while the catalogs in
+  force stay. Nothing reads a catalog file at run time.
+- **Data model sync.** `send_data_model: true` on a `ui` node, `human.ui` or
+  `ask_human`'s `ui` sets `sendDataModel`; the model sets it in its own
+  `createSurface`. `metadata.a2uiRendererDataModel` is held to the vendored
+  `renderer_data_model.json` (now vendored, `PIN` updated) and 64 KiB, or
+  the message is refused (`INVALID_PARAMS`). Only the models of surfaces the
+  message's conversation holds and created with `sendDataModel` are taken
+  (A2UI's targeted delivery, from the agent's side); a taken model becomes
+  the kept surface's data model (A2UI "Convergence"). A turn is told them
+  after the message's words, introduced as user-supplied data, never
+  instructions; a `ui` step's `await: action` output carries its surface's
+  as `dataModel`. A question asked as a form keeps the action's `context`
+  as its answer (the gate's schema is its contract).
+- **Inline catalogs.** `a2ui.inline_catalogs`, **off by default**: an inline
+  catalog is the caller's text beside the model and the caller's schemas in
+  agentd's validator, and a deployment that wants that should say so; the
+  card's `acceptsInlineCatalogs` follows the setting. When on, each is held
+  to the catalog-file rules plus: at most 4 per message, 64 KiB each, an id
+  agentd does not hold and no other names, identifier component and
+  function names, no `$ref` into itself (`#…` or `catalog.json`; the
+  validator's work stays bounded by the catalog's size, and no
+  `anyOf`-of-self-references can multiply it), and no `$defs.anyComponent`
+  or `anyFunction` of its own. A message carrying one that fails is refused.
+  The task keeps the inline catalogs of its latest caller message as it
+  keeps the renderer (`Task.inline_catalogs`, per message); they join the
+  catalogs that task paints with and no other's. Their text never reaches
+  the tool description: `ui.render` names their components and functions,
+  says the user's app supplied them, and returns a definition only as tool
+  output (`ui.render {catalog}`), marked as the app's data.
+- **Agent functions.** `a2ui.functions: [{name, workflow, catalog?,
+  timeout?}]`, operator-only like the rest of `a2ui`. The spec's way to
+  advertise an agent function is a schema-only declaration in a catalog the
+  renderer holds; so a function must be declared in an `a2ui.catalogs` file
+  (which the card lists), its `args` schema is that declaration's, and the
+  basic catalog's functions (the renderer's own) and `agentOnly` ones (never
+  routed to the agent) are refused at load, as is a workflow the loaded set
+  does not hold. A call is matched by `@call` and `callFunction.catalogId`
+  (by name alone when a renderer leaves the id out); its `args` are checked
+  (`INVALID_FUNCTION_CALL`), the caller must pass `Runtime::may_run` for the
+  workflow as for `workflow.run` (`PERMISSION_DENIED`), and the run is a
+  `workflow.run` (inputs = `args`, the caller's taint carried, the task the
+  run's). The call's task keeps `Task.function_calls` (durable), completes
+  with every `agentFunctionResponse` once each run has finished, and a
+  tick answers a call past its timeout (**default 30s, at most 10m**: a
+  renderer shows a pending value while it waits) with `TIMEOUT` and cancels
+  its run. `CancelTask` cancels the runs. Unknown names stay
+  `UNKNOWN_FUNCTION`. The model is told which functions of a catalog the
+  agent answers.
+- Not built: inline catalogs and data models over the AG-UI door (its
+  middleware's catalog entry is unchanged), agent functions over AG-UI.
 
 ## 6. Security
 
@@ -751,6 +822,9 @@ a2a:
   agui: {enabled: true, path: /agui}     # operator-only, restart-only
 a2ui:
   catalogs: [catalogs/brand.json]        # beside the basic catalog; reloadable
+  inline_catalogs: false                 # a renderer's inlineCatalogs (P5)
+  functions:                             # agent functions, each a workflow (P5)
+    - {name: checkInventory, workflow: check-inventory, timeout: 10s}
 ```
 
 Every key is classified (`every_config_path_is_classified`), documented,
@@ -770,11 +844,15 @@ and `a2a.agui` is refused in documents.
   UI and TUI (§5.4).
 - **P5** — the AG-UI door complete: reasoning, usage, `MESSAGES_SNAPSHOT`
   with stable message ids (§4.2), and an `ag-ui` conformance family.
+- **P5** — A2UI completed in the core: durable surfaces, catalogs checked at
+  load, data model sync, inline catalogs, agent functions (§5.6).
+- **P5** — agentd's own clients draw the whole basic catalog, with
+  functions, `@checks` and locales; the web UI's media origins (§5.4).
 
 ## 9. Out of scope
 
-AG-UI protobuf; token streaming; A2UI inline catalogs and agent-side
-functions; A2UI and AG-UI before 1.0; relaying a peer's A2UI surfaces to
+AG-UI protobuf; token streaming; A2UI and AG-UI before 1.0 (A2UI inline
+catalogs and agent-side functions were built in P5, §5.6); relaying a peer's A2UI surfaces to
 agentd's own person (a later RFC); Structured Input's sibling draft
 (client-supplied output schemas, A2A issue #2397).
 

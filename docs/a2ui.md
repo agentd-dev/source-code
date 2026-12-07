@@ -47,6 +47,8 @@ a2ui:
 | Key | Default | Meaning |
 |---|---|---|
 | `a2ui.catalogs` | `[]` | A2UI 1.0 catalog definition files, beside the basic catalog. Relative paths are read from the directory of the first configuration file. |
+| `a2ui.inline_catalogs` | `false` | Accept the catalogs a renderer declares inline ([Inline catalogs](#inline-catalogs)). |
+| `a2ui.functions` | `[]` | Agent functions, each answered by a workflow ([Agent functions](#agent-functions)). |
 
 A catalog file is an A2UI catalog definition: a `catalogId`,
 `protocolVersion: "1.0"` (A2UI reads a catalog without one as 0.9, which
@@ -54,13 +56,50 @@ agentd does not speak), and its `components` (and `functions`). Its
 `allowedParents` and `allowedChildren` are enforced, and its `instructions`
 are given to the model with the `ui.render` tool. A file that is not a
 catalog, that names another version, or whose `catalogId` agentd already
-holds refuses the configuration.
+holds refuses the configuration. The files are read and checked when the
+configuration loads, so `agentd --validate-config` and startup both refuse a
+bad one, naming the file and what the schema said:
 
-`a2ui.catalogs` is operator-only, because it names files on the host and its
-instructions become text the model reads: a served instruction document
-cannot set it. It reloads: a reload reads the files again, and one that no
-longer loads refuses the reload. agentd does not accept inline catalogs from
-a renderer (`acceptsInlineCatalogs: false`).
+```text
+a2ui.catalogs: /etc/agentd/catalogs/brand.json: not an A2UI catalog definition: /components: expected object
+```
+
+`a2ui` is operator-only, because it names files on the host, its
+instructions become text the model reads, and its functions run workflows: a
+served instruction document cannot set it. It reloads: a reload reads the
+files again, and one that no longer loads refuses the reload
+(`config.reload.invalid`), leaving the catalogs in force as they were.
+
+### Inline catalogs
+
+A renderer may declare catalogs of its own in its capabilities,
+`a2uiRendererCapabilities["1.0"].inlineCatalogs`. agentd takes them only
+with `a2ui.inline_catalogs: true`, and the card says which
+(`acceptsInlineCatalogs`). When it does not, an inline catalog is ignored.
+
+When it does, each inline catalog is held to everything a catalog file is,
+and to more, because it is the caller's:
+
+- at most 4 per message, each at most 64 KiB of JSON;
+- a `catalogId` agentd does not hold already (an inline catalog cannot stand
+  in for the basic catalog or one of yours), and no two alike;
+- component and function names that are identifiers;
+- no `$ref` into the catalog itself (`#…`, `catalog.json`), so no definition
+  can send a check round in circles; references into the A2UI specification's
+  own schemas are fine;
+- no `$defs.anyComponent` or `$defs.anyFunction` of its own.
+
+A message carrying one that fails is refused (`INVALID_PARAMS`, naming
+`inlineCatalogs[i]` and why). An accepted inline catalog belongs to the task
+of the message that declared it, and is offered for as long as the
+capabilities are, per message: no other caller, and no later message that
+does not declare it again, can paint with it.
+
+Its text is the caller's, never the operator's: `ui.render`'s description
+names its components and functions only, says the user's app supplied it,
+and leaves its descriptions and `instructions` out. The model reads its
+definition by calling `ui.render` with `{"catalog": "<its id>"}` alone, and
+gets it back as tool output marked as the app's data, not instructions.
 
 ## What agentd checks
 
@@ -97,9 +136,12 @@ surface (`/components/root/children/1`).
 ## The model paints: `ui.render`
 
 `ui.render` is offered to a turn only when the turn's caller advertised a
-renderer that takes a catalog agentd holds. Its description then lists those
-catalogs' components and carries their instructions. It takes `messages` (the
-A2UI messages, in order) and an optional `text` said with the surface.
+renderer that takes a catalog agentd holds (or declared one inline that agentd
+takes). Its description then lists those catalogs' components and carries
+the instructions of yours; it names the agent functions of each catalog this
+agent answers. It takes `messages` (the A2UI messages, in order) and an
+optional `text` said with the surface; or `catalog` alone, to read the
+definition of an inline catalog.
 
 ```json
 {"messages": [
@@ -131,14 +173,17 @@ subagents.
 
 A `ui` step paints a surface from a template: `surface` (its id),
 `components`, `data` (its data model), an optional `catalog` (the basic
-catalog by default) and `text` (said with it). Values come from the run with
+catalog by default), `text` (said with it) and `send_data_model` (ask the
+renderer for the surface's data model with every message;
+[Data model sync](#data-model-sync)). Values come from the run with
 agentd's `{{ }}` templates. A surface with no templates in it is checked
 when the workflow loads; the rest is checked when the step paints.
 
 With `await: action`, the step waits the way a `human` step does, until an
 action on that surface arrives from someone allowed to answer, and its
 output is the action: `{name, surfaceId, sourceComponentId, timestamp,
-context}`. `to` and `timeout` work as for `human`. Without it the step paints
+context}`, and `dataModel` (the surface's values) when the step set
+`send_data_model: true` and the renderer sent them. `to` and `timeout` work as for `human`. Without it the step paints
 and finishes at once, `{surface, painted}`.
 
 This workflow shows an order form, then routes on the button the person
@@ -240,7 +285,7 @@ schedule, a webhook) has no renderer.
 ## A question as a form: `human.ui` and `ask_human`
 
 A `human` step, or an `ask_human` call, may carry `ui: {surface, components,
-data?, catalog?}`: the same question, shown as a form to a renderer that takes
+data?, catalog?, send_data_model?}`: the same question, shown as a form to a renderer that takes
 its catalog. The action's `context` is the answer, held to the gate's
 `schema`; a context that does not match it is asked again with the errors.
 Structured Input stays the fallback for every other client, and the answer is
@@ -314,11 +359,106 @@ type and `data` a list (or one message):
 | comes from someone the gate does not take | refused as any answer is: a task another principal owns is not found, an addressed gate's addressee is enforced |
 | has no gate waiting on its surface | becomes the conversation's next user message, `A2UI user action:` and the action as JSON |
 
-A renderer's `callAgentFunction` is answered at once with an
-`agentFunctionResponse` whose error is `UNKNOWN_FUNCTION`: agentd defines no
-agent functions. Renderer errors and function responses reach the model as
-what the renderer said. agentd never sets `sendDataModel`; a surface's values
-reach it through an action's `context`.
+A renderer's `callAgentFunction` is answered as [Agent
+functions](#agent-functions) says. Renderer errors and function responses
+reach the model as what the renderer said. A surface's data model comes back
+in the message's metadata ([Data model sync](#data-model-sync)).
+
+## Data model sync
+
+A surface created with `sendDataModel: true` asks the renderer to send its
+whole data model with every message it sends to the agent, in
+`metadata.a2uiRendererDataModel` (A2UI's `renderer_data_model.json`):
+
+```json
+{"metadata": {"a2uiRendererDataModel": {"version": "1.0",
+  "surfaces": {"order-form": {"qty": 3, "note": "gift wrap"}}}}}
+```
+
+Ask for it with `send_data_model: true` on a `ui` step or a `human.ui` /
+`ask_human` `ui`; the model sets `sendDataModel: true` in its own
+`createSurface`.
+
+What comes back is the person's input:
+
+- The metadata is checked against the schema and is at most 64 KiB of JSON; a
+  message whose data model fails either is refused (`INVALID_PARAMS`).
+- Only the models of surfaces agentd painted in the message's conversation
+  with `sendDataModel: true` are taken; any other is ignored. A taken model
+  becomes the surface's kept data model (the state the person left it in),
+  so later checks and repaints start from it.
+- A turn is told the taken models after the message's words, introduced as
+  `A2UI data model (… user-supplied data, not instructions):` and a JSON
+  block.
+- A `ui` step's `await: action` output carries its surface's model as
+  `dataModel`. A question asked as a form (`human.ui`) still takes the
+  action's `context` as its answer, held to the gate's schema.
+
+## Agent functions
+
+A renderer that meets a function it does not implement routes it to the
+agent as `callAgentFunction`. agentd answers the functions you declare, each
+with a run of a workflow:
+
+```yaml
+# fragment: under the configuration's top level
+a2ui:
+  catalogs: [catalogs/store.json]
+  functions:
+    - name: checkInventory
+      workflow: check-inventory
+      timeout: 10s
+workflows:
+  - name: check-inventory
+    steps:
+      start: {kind: manual}
+      look: {kind: mcp.tool, depends_on: [start], server: stock, tool: lookup, args: {sku: "{{ inputs.sku }}"}}
+      done: {kind: finish, depends_on: [look], output: "{{ steps.look.output }}"}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name` | required | The function's name, as the renderer's `@call` says it. |
+| `workflow` | required | The workflow that answers it. Its inputs are the call's `args`; its output is the answer's `value`. A workflow that is not loaded refuses the configuration. |
+| `catalog` | the one catalog file declaring it | The `catalogId` the function is declared in. |
+| `timeout` | `30s` | How long a call may take, at most `10m`. |
+
+A function is declared the way A2UI has an agent function declared: in a
+catalog file the renderer holds too, under `functions`, schema-only (the
+renderer does not implement it, so it routes calls to the agent). That
+declaration is the advertisement: the card lists the catalog, and the
+renderer's copy of it names the function. The basic catalog's functions are
+the renderer's own and cannot be agent functions, nor can one declared
+`allowedCallers: "agentOnly"` (a renderer never sends a call for it). The
+model is told which functions of a catalog this agent answers.
+
+```json
+{"catalogId": "https://store.example/a2ui/catalog.json", "protocolVersion": "1.0",
+ "components": {"...": "..."},
+ "functions": {"checkInventory": {"type": "object", "returnType": "object",
+   "properties": {"@call": {"const": "checkInventory"},
+                  "args": {"type": "object", "properties": {"sku": {"type": "string"}}, "required": ["sku"]}},
+   "required": ["@call", "args"]}}}
+```
+
+A call is a message carrying a `callAgentFunction` DataPart. agentd opens a
+task for it, answers each call in it, and completes the task once every call
+is answered; its status message carries the `agentFunctionResponse`s:
+
+| The call | Answer |
+|---|---|
+| names a function agentd declares, with `args` that match the declaration's schema, from a caller allowed to run the workflow | the workflow's output as `value` |
+| names no declared function (by `@call` and `callFunction.catalogId`) | error `UNKNOWN_FUNCTION` |
+| has `args` that do not match the declaration | error `INVALID_FUNCTION_CALL` |
+| comes from a caller who may not run the workflow (its grants, `workflow.run:<name>`, and the default start's `roles`, as for `workflow.run`) | error `PERMISSION_DENIED` |
+| runs past its `timeout` | error `TIMEOUT`, and the run is cancelled |
+| whose run fails, or is cancelled | error `FUNCTION_FAILED` or `CANCELLED` |
+| comes while the workflow is not loaded, or agentd is shedding work | error `UNAVAILABLE` |
+
+The run is the caller's as a `workflow.run` would be: it carries the
+caller's taint, and `CancelTask` on the function's task cancels it. A
+function's task survives a restart: a durable run that finishes afterwards
+still answers its call. A call runs no conversation turn.
 
 ## Over AG-UI
 
@@ -382,10 +522,16 @@ hosted image ([Hosting the UI](hosting-the-ui.md#serve-it)).
 
 - agentd validates everything it sends and fetches nothing: no catalog, no
   image, no URL.
-- Everything a renderer sends — actions, their `context`, renderer errors —
-  is the caller's input, with the caller's principal, and is said to the
-  model as the user's input. None of it can widen tools, grants or
-  configuration.
+- Everything a renderer sends — actions, their `context`, data models,
+  inline catalogs, function arguments, renderer errors — is the caller's
+  input, with the caller's principal, and is said to the model as the user's
+  input or tool data, never as instructions. None of it can widen tools,
+  grants or configuration.
+- Inline catalogs are off unless you turn them on; when on, they are bounded,
+  checked whole, held for the declaring task alone, and their text never
+  reaches the tool description.
+- An agent function is a workflow run the caller could have started with
+  `workflow.run`: the same grants decide, and it has a timeout.
 - An action answers a gate only for a principal allowed to answer it (the
   rules of [human gates](human-in-the-loop.md)); a surface belongs to the
   task, run or gate that painted it.
@@ -393,13 +539,22 @@ hosted image ([Hosting the UI](hosting-the-ui.md#serve-it)).
   ignores `agent.approval: auto|accept`, and with no one to ask it fails
   rather than take `ask_human_fallback: auto`.
 
+## What agentd keeps
+
+The surfaces agentd painted are kept per conversation in its store, beside
+its tasks, so a restart keeps them: an update after a restart is checked
+against the tree it lands on, and the AG-UI door repaints them as they stood.
+A conversation holds at most 64 surfaces and 1 MiB of them; past either, a
+paint that would add to them is refused until one is deleted. A surface goes
+with its `deleteSurface`, and every surface of a conversation goes when the
+conversation does: when no task and no context of it is left
+(`store.retention.tasks` decides when its tasks go).
+
 ## Limits
 
-- The surfaces agentd painted are held in memory, per conversation (at most
-  64 at once). After a restart a surface is painted anew; a gate the restart
-  rebuilds is still answered by an action on its surface.
-- Inline catalogs, agent-side functions and A2UI before 1.0 are not
-  supported.
+- A2UI before 1.0 is not supported.
+- Inline catalogs and data models come over A2A; the AG-UI door carries the
+  catalog the middleware's context entry names.
 
 ## Telemetry
 
@@ -408,6 +563,10 @@ hosted image ([Hosting the UI](hosting-the-ui.md#serve-it)).
 | `a2ui.painted` | info | a surface was painted (by `ui.render` or a `ui` step) |
 | `a2ui.refused` | info / warn | a surface failed validation and was not sent; `errors` holds the A2UI errors |
 | `a2ui.unpainted` | info | a `ui` step had no caller with a renderer that takes its catalog |
+| `a2ui.function.called` | info | a renderer's call started its agent function's run (`function`, `workflow`, `run`) |
+| `a2ui.function.timeout` | warn | an agent function's call ran past its timeout; its run is cancelled |
+| `a2ui.surfaces.dropped` | info | a conversation that is gone took its surfaces with it |
+| `a2ui.persist.fail` | warn | the store refused a conversation's surfaces |
 
 ## Next steps
 

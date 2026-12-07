@@ -454,7 +454,8 @@ id, data}}` ([Delegate to subagents](delegate-subagents.md)).
 agentd's: its specification is A2UI's. The card declares it, never required,
 with `params` the `1.0` object of A2UI's `agent_capabilities.json`: the
 catalogs agentd holds (the basic catalog and `a2ui.catalogs`) and
-`acceptsInlineCatalogs: false`.
+`acceptsInlineCatalogs`, which is `a2ui.inline_catalogs` (false unless you
+turn it on).
 
 Activation changes nothing. What decides is the message: agentd paints a
 surface only in reply to a message whose `metadata.a2uiRendererCapabilities`
@@ -465,7 +466,9 @@ messages, with `mediaType` and `metadata.mimeType` both
 `application/a2ui+json`. The renderer's actions come back as a DataPart of
 the same type: an action on the surface a gate waits on answers it, another
 is the conversation's next user message, and a `callAgentFunction` is
-answered `UNKNOWN_FUNCTION`. [A2UI surfaces](a2ui.md#over-a2a) has the
+answered by the [agent function](a2ui.md#agent-functions) it names, or
+`UNKNOWN_FUNCTION`. A surface's data model comes back in
+`metadata.a2uiRendererDataModel`. [A2UI surfaces](a2ui.md#over-a2a) has the
 shapes and the routing.
 
 ## The unix socket binding

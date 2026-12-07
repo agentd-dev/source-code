@@ -495,7 +495,8 @@ workflow saying anything.
 ### 5.3 Transports
 
 - **A2A:** the card declares `https://a2ui.org/a2a-extension/a2ui/v1.0`
-  with `params: {supportedCatalogIds, acceptsInlineCatalogs: false}`.
+  with `params: {supportedCatalogIds, acceptsInlineCatalogs: false}`
+  (P5: `acceptsInlineCatalogs` follows `a2ui.inline_catalogs`, §5.6).
   agentd sends A2UI only to a message whose
   `metadata.a2uiRendererCapabilities` has a `"1.0"` entry naming a
   catalog it knows (capabilities are per turn, spec). Parts are DataParts
@@ -513,7 +514,8 @@ workflow saying anything.
   or gate that owns the surface; with no owner it becomes the next user
   message of the conversation, tagged as a user action. `sendDataModel`
   data models are user input, not instructions. `callAgentFunction` is
-  answered `UNKNOWN_FUNCTION` (agent functions are out of scope).
+  answered `UNKNOWN_FUNCTION` (agent functions are out of scope; P5 built
+  them, §5.6–§5.7).
 - **Ownership:** a surface belongs to the run, gate or step that created
   it; an action is accepted only from a principal allowed to answer that
   owner (the `HumanChannel` rules of `human.rs`).
@@ -650,8 +652,10 @@ As built (P5):
   `createBasicCatalogFunctions({locale})`, both `@a2ui/web_core` 0.17.0
   exports). A test runs `de-DE`, `fr-FR` and `en-GB` through both and
   requires the same text.
-- Not built: nothing of §5.4 is left. Out of it still: inline catalogs and
-  other catalogs' components in the TUI (a `[Name]` line).
+- Not built: nothing of §5.4 is left. Both clients hold the basic catalog
+  and no other, so they declare no inline catalog and draw another
+  catalog's component as a `[Name]` line: a renderer draws what it
+  implements. Data model sync and agent functions in both clients: §5.7.
 
 ### 5.5 As built (P3)
 
@@ -797,8 +801,57 @@ The four things P3 left out, with the decisions they needed:
   its run. `CancelTask` cancels the runs. Unknown names stay
   `UNKNOWN_FUNCTION`. The model is told which functions of a catalog the
   agent answers.
-- Not built: inline catalogs and data models over the AG-UI door (its
-  middleware's catalog entry is unchanged), agent functions over AG-UI.
+- Over the AG-UI door and in agentd's own clients: §5.7.
+
+### 5.7 As built (P5: the AG-UI door, the basic catalog's agent functions, agentd's clients)
+
+- **The AG-UI door.** The A2UI middleware defines only its catalog
+  `context[]` entry and `forwardedProps.a2uiAction`; the rest rides
+  `forwardedProps` under the names the A2A metadata uses, so one renderer
+  speaks both doors alike:
+  - `forwardedProps.a2uiRendererCapabilities` — A2UI's own object, inline
+    catalogs included — is the run's messages' capabilities, with the
+    middleware entry's catalog added to its `supportedCatalogIds`;
+  - `forwardedProps.a2uiRendererDataModel` rides every message the run
+    sends, checked where an A2A message's is (a bad one is the run's `400`);
+  - `forwardedProps.a2uiCallAgentFunction` — a `callAgentFunction` body, or
+    a list — is one message of its own, as over A2A. Its answers are told as
+    the middleware's own kind of activity, so a client's message processor
+    takes them where it takes surfaces: an `ACTIVITY_SNAPSHOT`,
+    `activityType: "a2ui-surface"`, `messageId: "a2ui-function-<functionCallId>"`,
+    `content.a2ui_operations` the one `agentFunctionResponse`, told once per
+    call. The `ag-ui/a2ui-activity-and-action` conformance check holds the
+    `UNKNOWN_FUNCTION` answer to this shape.
+- **Agent functions of the basic catalog.** A2UI's fallback routing sends
+  the agent a function the surface's catalog does not declare, naming that
+  catalog. So `a2ui.functions` takes a function no catalog file declares as
+  the basic catalog's: `args` (config, default `{type: object}`) is its
+  schema; a basic catalog function's name is refused (the renderer runs
+  those), as is `args` beside a file's declaration. agentd declares it in
+  its own copy of the basic catalog (args any object: what a surface paints
+  are bindings, resolved by the renderer), so its surfaces may call it; a
+  `ui` node whose static surface calls a function the basic catalog does not
+  define is checked when it paints, against that copy. This is how agentd's
+  clients, which hold the basic catalog alone, call agent functions.
+- **agentd's clients.** A surface's `sendDataModel` is kept
+  (`UiSurface.sendDataModel`, and in a repaint's `createSurface`); every
+  message a client sends — text, answer, action, call — carries
+  `a2uiRendererDataModel` for the surfaces that asked:
+  - the TUI: each surface's data model with the person's bound edits
+    written at their pointers (`rendererDataModel`);
+  - the web UI: `@a2ui/web_core`'s `getRendererDataModel('1.0')`.
+  A press of a `functionCall` the renderer does not implement is a call:
+  - the TUI: `press` gives `{kind: 'call'}` with the `callAgentFunction`
+    (the call's catalog or the surface's, args resolved), and the answer
+    or the error is shown as a note;
+  - the web UI: the official renderer routes it itself (`MessageProcessor`
+    `outboundListener`), the client sends it, and the answer goes back
+    through `processMessages`, which settles the renderer's call; it is
+    also shown under the surfaces.
+  `AgentdClient.callFunction` sends the call in the surface's conversation
+  and waits for its task's `agentFunctionResponse` (30s, the renderer's own
+  default). A live test runs a daemon with an `a2ui.functions` workflow
+  through both clients' paths and a data model into a `ui` step.
 
 ## 6. Security
 
@@ -852,7 +905,7 @@ and `a2a.agui` is refused in documents.
 ## 9. Out of scope
 
 AG-UI protobuf; token streaming; A2UI and AG-UI before 1.0 (A2UI inline
-catalogs and agent-side functions were built in P5, §5.6); relaying a peer's A2UI surfaces to
+catalogs and agent-side functions were built in P5, §5.6–§5.7); relaying a peer's A2UI surfaces to
 agentd's own person (a later RFC); Structured Input's sibling draft
 (client-supplied output schemas, A2A issue #2397).
 

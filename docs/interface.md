@@ -563,12 +563,23 @@ to `en-US`.
   A
   failed check is a `✗` line under its component, and a disabled button is
   drawn dim; pressing it says why instead of sending. A function the TUI
-  does not know shows as a marker such as `⟨shout: unknown function⟩`, and a
-  check that holds one fails. `openUrl` prints the URL, for an `http` or
+  does not know shows as a marker such as `⟨shout: unknown function⟩` in a
+  binding, and a check that holds one fails; a button that calls one calls
+  it on the agent (below). `openUrl` prints the URL, for an `http` or
   `https` one only, and opens nothing. A `regex` pattern that could
   backtrack catastrophically (a repeated group holding a repeat or an
   alternative, such as `(a+)+`) is not run: its check fails as not
   evaluated.
+- **The agent's functions.** A button whose function the basic catalog
+  does not define calls it on the agent, as A2UI routes it: the call goes
+  to the agent in the surface's conversation, and its answer — the value,
+  or the error's code and message — is shown as a note in the TUI and under
+  the surfaces in the web UI, where the renderer also takes it as the
+  call's result. An agent answers the functions its operator declared
+  ([Agent functions](a2ui.md#agent-functions)).
+- **Values the agent asked for.** A surface the agent painted with
+  `sendDataModel: true` is sent back with every message you send — text,
+  answers, presses — as its data model with your edits in it.
 - **More than one surface in the TUI.** The surfaces are stacked, newest at
   the bottom. The one you are in (else the newest) is marked `◆` and gets
   the rows it needs first; the others are marked `◇` and get what is left,

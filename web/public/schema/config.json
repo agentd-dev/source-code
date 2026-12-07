@@ -3538,8 +3538,12 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "args": {
+                "description": "the JSON Schema of the args, for a function no a2ui.catalogs file declares (default {type: object}); a file's declaration is its own",
+                "type": "object"
+              },
               "catalog": {
-                "description": "the catalogId that declares it; default: the one a2ui.catalogs file that does",
+                "description": "the catalogId that declares it; default: the one a2ui.catalogs file that does, else the basic catalog (whose renderers route a name it does not declare to the agent)",
                 "type": "string"
               },
               "name": {

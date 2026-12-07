@@ -503,6 +503,16 @@ is the run's new message, said to the model as `A2UI user action:` and the
 action as JSON. The run's caller must be one the gate takes, as for any
 answer.
 
+Where the middleware defines nothing, `forwardedProps` carries A2UI's own
+objects under the names A2A metadata uses: `a2uiRendererCapabilities` (inline
+catalogs included, beside the context entry's catalog),
+`a2uiRendererDataModel` (sent with every message of the run; a malformed one
+is a `400`), and `a2uiCallAgentFunction` (a `callAgentFunction` body or a
+list). An agent function's answer streams as an `ACTIVITY_SNAPSHOT` of type
+`a2ui-surface` whose `messageId` is `a2ui-function-<functionCallId>` and
+whose `a2ui_operations` is the `agentFunctionResponse`
+([A2UI over AG-UI](a2ui.md#over-ag-ui)).
+
 ## Refusals
 
 A request the door refuses gets an HTTP error and a JSON body, never a

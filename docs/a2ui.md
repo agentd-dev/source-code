@@ -420,17 +420,49 @@ workflows:
 |---|---|---|
 | `name` | required | The function's name, as the renderer's `@call` says it. |
 | `workflow` | required | The workflow that answers it. Its inputs are the call's `args`; its output is the answer's `value`. A workflow that is not loaded refuses the configuration. |
-| `catalog` | the one catalog file declaring it | The `catalogId` the function is declared in. |
+| `catalog` | the one catalog file declaring it, else the basic catalog | The `catalogId` the function is declared in. |
+| `args` | `{type: object}` | The JSON Schema of the call's `args`, for a function no catalog file declares. |
 | `timeout` | `30s` | How long a call may take, at most `10m`. |
 
-A function is declared the way A2UI has an agent function declared: in a
-catalog file the renderer holds too, under `functions`, schema-only (the
-renderer does not implement it, so it routes calls to the agent). That
-declaration is the advertisement: the card lists the catalog, and the
-renderer's copy of it names the function. The basic catalog's functions are
-the renderer's own and cannot be agent functions, nor can one declared
-`allowedCallers: "agentOnly"` (a renderer never sends a call for it). The
-model is told which functions of a catalog this agent answers.
+A renderer sends the agent two kinds of function: one its catalog declares
+without implementing it, and one its catalog does not declare at all (A2UI's
+fallback routing; the call names the surface's catalog). agentd answers
+both:
+
+- **Declared in a catalog file.** In a file of `a2ui.catalogs` the renderer
+  holds too, under `functions`, schema-only. That declaration is the
+  advertisement: the card lists the catalog, and the renderer's copy of it
+  names the function. Its `args` schema is the declaration's, so `args` is
+  refused beside it, as is one declared `allowedCallers: "agentOnly"` (a
+  renderer never sends a call for it).
+- **The basic catalog's.** A function no catalog file declares belongs to
+  the basic catalog: a renderer of it routes the undeclared name to the
+  agent. Give its `args` schema in the configuration. A name the basic
+  catalog defines (`email`, `openUrl`…) is refused: the renderer runs those
+  itself. agentd declares the function in its own copy of the basic catalog,
+  so the surfaces it paints may call it; agentd's own clients, which hold
+  the basic catalog alone, call agent functions this way.
+
+The model is told which functions of a catalog this agent answers.
+
+```yaml
+# fragment: under the configuration's top level
+a2ui:
+  functions:
+    - name: lookupStock
+      workflow: stock-lookup
+      args: {type: object, properties: {sku: {type: string}}, required: [sku]}
+```
+
+A surface calls it like any function, from a button or a binding:
+
+```yaml
+# fragment: under workflows[].steps.<id>.components
+- id: check
+  component: Button
+  child: check_t
+  action: {functionCall: {"@call": lookupStock, args: {sku: {"@path": /sku}}}}
+```
 
 ```json
 {"catalogId": "https://store.example/a2ui/catalog.json", "protocolVersion": "1.0",
@@ -490,6 +522,26 @@ gate asked as a form ends the run with an interrupt, as every gate does
 ([interrupts](ag-ui.md#human-gates-are-interrupts)); resuming it with a
 `payload` still works.
 
+The middleware's convention stops there. The rest rides `forwardedProps`
+under the names A2A metadata uses, so a renderer speaks both doors alike:
+
+| `forwardedProps` key | What agentd does |
+|---|---|
+| `a2uiRendererCapabilities` | A2UI's own capabilities object, inline catalogs included: the run's renderer, with the context entry's catalog added to its `supportedCatalogIds` |
+| `a2uiRendererDataModel` | The surfaces' data models ([Data model sync](#data-model-sync)), sent with every message the run makes; one that is not A2UI's refuses the run (`400`) |
+| `a2uiCallAgentFunction` | A `callAgentFunction` body, or a list of them ([Agent functions](#agent-functions)) |
+
+A call's answer streams as an activity of the middleware's own kind, so a
+client's message processor takes it where it takes surfaces:
+
+```json
+{"type": "ACTIVITY_SNAPSHOT", "messageId": "a2ui-function-call-1", "activityType": "a2ui-surface",
+ "content": {"a2ui_operations": [{"version": "1.0", "agentFunctionResponse": {"functionCallId": "call-1", "value": {"inStock": true}}}]},
+ "replace": true}
+```
+
+The `messageId` is `a2ui-function-<functionCallId>`, told once per call.
+
 ## agentd's own clients
 
 agentd's [web UI and TUI](interface.md#forms-the-agent-draws-a2ui) are A2UI
@@ -504,11 +556,15 @@ show every surface the conversation holds (the TUI stacks them, and
 `PgUp`/`PgDn` move between them), evaluate every function of the basic
 catalog in the person's locale (the terminal's, or the browser's), and
 evaluate `@checks`: a failed check's message shows under its
-component, and a button whose checks fail sends nothing. The TUI shows an
-unknown function as a marker and fails a check that holds one, and prints
-an `openUrl` URL (http or https only) instead of opening it. Both send a
-button's action back on the task that painted the surface, or in the
-conversation once that task has ended. A question asked with `ui:` shows its
+component, and a button whose checks fail sends nothing. The TUI prints an `openUrl` URL (http or https only) instead of opening it.
+Both send a button's action back on the task that painted the surface, or in
+the conversation once that task has ended. Both send the data models of the
+surfaces that asked for them (`sendDataModel`) with every message, as the
+person left them. A button whose function the basic catalog does not define
+calls it on the agent ([Agent functions](#agent-functions)): the TUI shows
+the answer, or the error, as a note; the web UI hands it back to the
+renderer, which settles the call, and shows it under the surfaces. A binding
+or check that calls an unknown function stays a marker in the TUI. A question asked with `ui:` shows its
 form; the TUI's `Ctrl-F` switches to its Structured Input choices, and a
 question without a form keeps them.
 
@@ -553,8 +609,6 @@ conversation does: when no task and no context of it is left
 ## Limits
 
 - A2UI before 1.0 is not supported.
-- Inline catalogs and data models come over A2A; the AG-UI door carries the
-  catalog the middleware's context entry names.
 
 ## Telemetry
 

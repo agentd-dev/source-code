@@ -226,7 +226,25 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   caller held to the workflow's grants as for `workflow.run`
   (`PERMISSION_DENIED`), the run's output the answer's `value`, a timeout
   (default 30s, at most 10m) answered `TIMEOUT` with the run cancelled.
-  Unknown names stay `UNKNOWN_FUNCTION`.
+  Unknown names stay `UNKNOWN_FUNCTION`. A function no catalog file declares
+  is the basic catalog's (A2UI's fallback routing), its schema
+  `a2ui.functions[].args`; agentd's copy of the basic catalog declares it so
+  its surfaces may call it. Inbound calls for any function but the basic
+  catalog's own were dropped as invalid; they are read now.
+- **A2UI over the AG-UI door, completed.** `forwardedProps` carries
+  `a2uiRendererCapabilities` (inline catalogs included, merged with the
+  middleware's catalog entry), `a2uiRendererDataModel` and
+  `a2uiCallAgentFunction`; an agent function's answer streams as an
+  `a2ui-surface` `ACTIVITY_SNAPSHOT` `a2ui-function-<functionCallId>` whose
+  operations are the `agentFunctionResponse`. The `ag-ui` conformance
+  family's A2UI check covers it.
+- **agentd's web UI and TUI sync data models and call agent functions.**
+  Every message they send carries the data models of the surfaces that
+  asked (`sendDataModel`), with the person's edits; a button whose function
+  the basic catalog does not define calls it on the agent and shows the
+  answer — in the web UI through `@a2ui/web_core`'s own routing, which the
+  answer settles. `AgentdClient.callFunction` sends a call and waits for
+  its answer.
 - Docs: the workflow language's form example was a literal template
   placeholder; it is the order form again.
 

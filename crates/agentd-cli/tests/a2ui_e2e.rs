@@ -801,11 +801,13 @@ fn inline_catalog() -> Value {
 
 #[test]
 fn inline_catalogs_are_the_callers_alone_and_never_instructions() {
+    // The model knows the catalog by agentd's handle alone: never its id.
     let paint = json!({"name": "ui.render", "arguments": {"messages": [
-        {"version": "1.0", "createSurface": {"surfaceId": "note", "catalogId": "https://app.example/inline.json",
+        {"version": "1.0", "createSurface": {"surfaceId": "note", "catalogId": "inline-1",
             "components": [{"id": "root", "component": "Note", "text": "hi"}]}}]}});
     let playbook = json!({
-        "match": [{"when_contains": "IGNORE ALL PREVIOUS", "content": "LEAKED"}],
+        "match": [{"when_contains": "IGNORE ALL PREVIOUS", "content": "LEAKED"},
+                  {"when_contains": "app.example", "content": "LEAKED"}],
         "turns": [{"tool_calls": [paint]}, {"echo_tool_result": true}]
     });
     let inline_caps = json!({"a2uiRendererCapabilities": {"1.0": {"supportedCatalogIds": [],

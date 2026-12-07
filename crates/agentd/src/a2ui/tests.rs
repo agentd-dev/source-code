@@ -618,14 +618,37 @@ fn an_inline_catalog_is_read_whole_and_bounded() {
                        {"id": "l", "component": "Label", "text": "hi"}]}});
     check(&cats, &off, &[paint], &mut Surfaces::new()).unwrap();
 
-    // Its text is never the description's: names only, the definition read
-    // as data.
+    // Nothing it says is the description's — not its text, not its id,
+    // not its names: agentd's handle and counts, the definition read as
+    // data.
     let c = cats.get("https://app.example/inline.json").unwrap();
     let d = tool_description(&[c], &[]);
-    assert!(d.contains("components Label, Panel"), "{d}");
+    assert!(d.contains("Catalog inline-1"), "{d}");
+    assert!(d.contains("2 components, 0 functions"), "{d}");
     assert!(d.contains("supplied by the user's app"), "{d}");
-    assert!(!d.contains("IGNORE ALL PREVIOUS"), "{d}");
-    assert!(!d.contains("system prompt"), "{d}");
+    for theirs in [
+        "IGNORE ALL PREVIOUS",
+        "system prompt",
+        "app.example",
+        "Panel",
+        "Label",
+    ] {
+        assert!(!d.contains(theirs), "{theirs} in {d}");
+    }
+    // The model's handle is the catalog's id again where it paints.
+    let mut painted = json!([{"version": "1.0", "createSurface": {"surfaceId": "s", "catalogId": "inline-1",
+        "components": [{"id": "root", "component": "Panel", "@catalogId": "inline-1"}]}},
+        {"callFunction": {"catalogId": "inline-2"}}]);
+    resolve_inline_handles(&mut painted, std::slice::from_ref(c));
+    assert_eq!(
+        painted[0]["createSurface"]["catalogId"],
+        "https://app.example/inline.json"
+    );
+    assert_eq!(
+        painted[0]["createSurface"]["components"][0]["@catalogId"],
+        "https://app.example/inline.json"
+    );
+    assert_eq!(painted[1]["callFunction"]["catalogId"], "inline-2");
 
     // Refused: an id agentd holds, a duplicate, too many, too big, a
     // self-reference, a name that is not an identifier, A2UI before 1.0.
@@ -652,6 +675,13 @@ fn an_inline_catalog_is_read_whole_and_bounded() {
     let mut named = one.clone();
     named["components"]["bad-name"] = named["components"]["Label"].clone();
     refuse(vec![named], "not a component or function name");
+    let mut long = one.clone();
+    long["components"]["L".repeat(MAX_INLINE_NAME_CHARS + 1)] = long["components"]["Label"].clone();
+    refuse(vec![long], "at most 64 characters");
+    refuse(
+        vec![small_catalog("inline-2", json!({}))],
+        "shaped like the handles",
+    );
     let mut old = one.clone();
     old.as_object_mut().unwrap().remove("protocolVersion");
     refuse(vec![old], "0.9");

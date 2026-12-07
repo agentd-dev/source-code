@@ -569,6 +569,21 @@ impl Emitter {
         vec![json!({"type": "STEP_FINISHED", "stepName": name})]
     }
 
+    /// An activity as it stands now (`replace`): what the renderer shows in
+    /// place of whatever the same `message_id` showed before.
+    pub fn activity_snapshot(
+        &mut self,
+        message_id: &str,
+        activity_type: &str,
+        content: Value,
+    ) -> Vec<Value> {
+        if !self.live() {
+            return Vec::new();
+        }
+        vec![json!({"type": "ACTIVITY_SNAPSHOT", "messageId": message_id,
+                    "activityType": activity_type, "content": content, "replace": true})]
+    }
+
     /// Announce a subagent invocation, once per run.
     pub fn subagent_started(&mut self, id: &str, name: &str) -> Vec<Value> {
         if !self.live() || self.announced.iter().any(|a| a == id) {

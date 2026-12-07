@@ -331,16 +331,71 @@ async fn start(
             }
         }
     }
+    // The renderer's action (`forwardedProps.a2uiAction.userAction`, RFC
+    // 0059 §5.3): the answer to the gate waiting on its surface, sent on
+    // that gate's task as the caller — whose principal the gate's rules
+    // judge, as for any answer.
+    let action = crate::a2ui::agui_action(
+        input.forwarded_props.as_ref(),
+        &crate::obs::log::rfc3339_millis(std::time::SystemTime::now()),
+    );
+    let mut action_taken = false;
+    if let Some(a) = &action
+        && let Some(gate) = gates
+            .iter()
+            .find(|g| g["surface"].as_str().is_some() && g["surface"] == a["action"]["surfaceId"])
+        && let Some(task) = gate["task"].as_str().map(str::to_string)
+        && !covered.contains(&task)
+    {
+        covered.insert(task.clone());
+        if !watched.contains(&task) {
+            watched.push(task.clone());
+        }
+        if gate["created"].as_u64().is_some_and(|c| c < since_ms) {
+            since_ms = gate["created"].as_u64().unwrap_or(since_ms);
+        }
+        let message = action_message(&input, a, &[], Some(&task), None);
+        let params = json!({"message": message, "taskId": task, "newTask": false,
+                            "_transport": TRANSPORT_AGUI});
+        let out = call(app, "SendMessage", params, principal.clone(), trace.clone()).await;
+        if let Some(e) = out.get("_error") {
+            return Err(runtime_refused(e));
+        }
+        action_taken = true;
+    }
     let uncovered: Vec<&Value> = gates
         .iter()
         .filter(|g| g["task"].as_str().is_some_and(|t| !covered.contains(t)))
         .collect();
+    // An action no gate waits on is the conversation's next user message,
+    // tagged as one (RFC 0059 §5.3) — while nothing the thread asked stands.
+    if let Some(a) = action.as_ref().filter(|_| !action_taken)
+        && uncovered.is_empty()
+    {
+        let new = input.new_user_messages(|id| held.contains(id));
+        let texts: Vec<&str> = new
+            .iter()
+            .map(|m| m.text.as_str())
+            .filter(|t| !t.trim().is_empty())
+            .collect();
+        let id = new.last().map(|m| m.id.clone());
+        let task = a2a_types::new_task_id();
+        let message = action_message(&input, a, &texts, None, id.as_deref());
+        let params = json!({"message": message, "taskId": task, "newTask": true,
+                            "_transport": TRANSPORT_AGUI});
+        let out = call(app, "SendMessage", params, principal.clone(), trace.clone()).await;
+        if let Some(e) = out.get("_error") {
+            return Err(runtime_refused(e));
+        }
+        watched.push(out["task"]["id"].as_str().unwrap_or(&task).to_string());
+        action_taken = true;
+    }
 
     // The new message — only while nothing the thread asked stands
     // unanswered: an open gate is raised again first, and the message,
     // which agentd does not hold yet, comes back with the next run.
     let new = input.new_user_messages(|id| held.contains(id));
-    if !new.is_empty() && uncovered.is_empty() {
+    if !new.is_empty() && uncovered.is_empty() && !action_taken {
         let texts: Vec<&str> = new
             .iter()
             .map(|m| m.text.as_str())
@@ -430,10 +485,19 @@ fn payload_text(payload: Option<&Value>) -> String {
 /// the application's `context[]` beside it as caller-supplied grounding,
 /// and the run's identity in its metadata for a routed workflow to read.
 fn user_message(input: &RunInput, texts: &[&str], task: Option<&str>, id: Option<&str>) -> Value {
-    let mut parts = vec![a2a_types::Part::text(texts.join("\n\n"))];
-    if task.is_none() && !input.context.is_empty() {
-        let lines: Vec<String> = input
-            .context
+    let mut parts = Vec::new();
+    if !texts.iter().all(|t| t.trim().is_empty()) {
+        parts.push(a2a_types::Part::text(texts.join("\n\n")));
+    }
+    // The A2UI middleware's catalog entry is the renderer's capabilities,
+    // not grounding: it rides as `a2uiRendererCapabilities` (RFC 0059 §5.3).
+    let grounding: Vec<&crate::a2a::agui::ContextEntry> = input
+        .context
+        .iter()
+        .filter(|c| c.description != crate::a2ui::AGUI_SCHEMA_CONTEXT)
+        .collect();
+    if task.is_none() && !grounding.is_empty() {
+        let lines: Vec<String> = grounding
             .iter()
             .map(|c| format!("- {}: {}", c.description, c.value))
             .collect();
@@ -457,8 +521,44 @@ fn user_message(input: &RunInput, texts: &[&str], task: Option<&str>, id: Option
     if let Some(f) = &input.forwarded_props {
         agui.insert("forwardedProps".into(), f.clone());
     }
-    m.metadata = Some(HashMap::from([("agui".to_string(), Value::Object(agui))]));
+    let mut meta = HashMap::from([("agui".to_string(), Value::Object(agui))]);
+    if let Some(id) = renderer_catalog(input) {
+        meta.insert(
+            crate::a2ui::CAPABILITIES.to_string(),
+            crate::a2ui::capabilities_metadata(&[id]),
+        );
+    }
+    m.metadata = Some(meta);
     crate::a2a::wire::message_to_wire(&m)
+}
+
+/// The A2UI catalog the run's renderer registered, from the middleware's
+/// `context[]` entry: A2UI 1.0 only.
+fn renderer_catalog(input: &RunInput) -> Option<String> {
+    input
+        .context
+        .iter()
+        .find(|c| c.description == crate::a2ui::AGUI_SCHEMA_CONTEXT)
+        .and_then(|c| crate::a2ui::agui_catalog_id(&c.value))
+}
+
+/// A message carrying the renderer's action `action` (an A2UI renderer →
+/// agent message), with `texts` beside it when the run has any.
+fn action_message(
+    input: &RunInput,
+    action: &Value,
+    texts: &[&str],
+    task: Option<&str>,
+    id: Option<&str>,
+) -> Value {
+    let mut m = user_message(input, texts, task, id);
+    let part = crate::a2ui::part_json(std::slice::from_ref(action));
+    // ProtoJSON leaves an empty `parts` out.
+    match m["parts"].as_array_mut() {
+        Some(parts) => parts.push(part),
+        None => m["parts"] = json!([part]),
+    }
+    m
 }
 
 /// The run's stream: `200 text/event-stream`, its events written as the
@@ -548,6 +648,8 @@ async fn tell(app: &Arc<App>, s: Started, tx: &mpsc::Sender<Bytes>) {
     }
     let mut told = Told::default();
     let mut subagents_ended: HashSet<String> = HashSet::new();
+    // Each A2UI surface as last told, by when it was painted.
+    let mut surfaces_told: HashMap<String, u64> = HashMap::new();
     let ending = loop {
         if let Some(alive) = &s.alive
             && !alive()
@@ -585,6 +687,22 @@ async fn tell(app: &Arc<App>, s: Started, tx: &mpsc::Sender<Bytes>) {
             &mut events,
         );
         steps(&mut em, &mut told, &view["runs"], s.begun_ms, &mut events);
+        // A surface the work painted, whole each time it changes: the AG-UI
+        // A2UI middleware's `a2ui-surface` activity (RFC 0059 §5.3).
+        for sf in view["surfaces"].as_array().into_iter().flatten() {
+            let (Some(id), Some(at)) = (sf["id"].as_str(), sf["at"].as_u64()) else {
+                continue;
+            };
+            if surfaces_told.get(id) == Some(&at) {
+                continue;
+            }
+            surfaces_told.insert(id.to_string(), at);
+            events.extend(em.activity_snapshot(
+                &format!("a2ui-surface-{id}"),
+                crate::a2ui::AGUI_ACTIVITY_TYPE,
+                json!({crate::a2ui::AGUI_OPERATIONS: sf["operations"].clone()}),
+            ));
+        }
         for sa in view["subagents"].as_array().into_iter().flatten() {
             let Some(h) = sa["handle"].as_str() else {
                 continue;

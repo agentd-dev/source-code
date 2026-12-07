@@ -160,6 +160,11 @@ impl Runtime {
         if let Some(id) = &t.ask_id {
             g["ask_id"] = json!(id);
         }
+        // The A2UI surface the gate is answered on (RFC 0059 §5.3): an
+        // action on it, from `forwardedProps.a2uiAction`, answers it.
+        if let Some(s) = &t.ask_surface {
+            g["surface"] = json!(s.id);
+        }
         if let Some(d) = deadline_ms.filter(|d| *d > 0) {
             g["deadline_ms"] = json!(d);
         }
@@ -264,6 +269,12 @@ impl Runtime {
                        "name": s.template.clone().unwrap_or_else(|| "subagent".to_string())})
             })
             .collect();
-        json!({"tasks": tasks, "runs": runs, "transcript": transcript, "subagents": subagents})
+        // The A2UI surfaces the thread's work painted since then, each whole.
+        let surfaces = conversation
+            .as_deref()
+            .map(|c| self.a2ui_view(c, since_ms))
+            .unwrap_or_default();
+        json!({"tasks": tasks, "runs": runs, "transcript": transcript, "subagents": subagents,
+               "surfaces": surfaces})
     }
 }

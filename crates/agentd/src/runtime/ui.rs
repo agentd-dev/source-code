@@ -47,6 +47,12 @@ const MAX_SURFACES: usize = 64;
 #[cfg(feature = "a2a")]
 const MAX_SURFACES_BYTES: usize = 1024 * 1024;
 
+/// What surfaces weigh, as the store keeps them.
+#[cfg(feature = "a2a")]
+fn surfaces_weight(s: &a2ui::Surfaces) -> usize {
+    serde_json::to_vec(s).map(|v| v.len()).unwrap_or(0)
+}
+
 /// One conversation's surfaces as the store keeps them
 /// (`state::Kind::Surface`, keyed by the conversation).
 #[cfg(feature = "a2a")]
@@ -292,8 +298,7 @@ impl Runtime {
                 "this conversation holds {MAX_SURFACES} surfaces: deleteSurface one first"
             ));
         }
-        let weight = |s: &a2ui::Surfaces| serde_json::to_vec(s).map(|v| v.len()).unwrap_or(0);
-        let (was, now) = (weight(known), weight(&next));
+        let (was, now) = (surfaces_weight(known), surfaces_weight(&next));
         if now > MAX_SURFACES_BYTES && now > was {
             return bound(format!(
                 "this conversation's surfaces would weigh {now} bytes, past the {MAX_SURFACES_BYTES} agentd keeps: deleteSurface one, or paint less"
@@ -415,12 +420,46 @@ impl Runtime {
         tid: &str,
         message: &Value,
     ) -> Option<serde_json::Map<String, Value>> {
-        let models = a2ui::data_model(message).ok().flatten()?;
         let conv = self.tasks.get(tid)?.conversation.clone();
-        let held = self.a2ui_surfaces.get_mut(&conv)?;
+        let (next, taken) = match self.a2ui_synced(&conv, message)? {
+            Ok(synced) => synced,
+            // Refused on arrival (`a2ui_data_model_refusal`); a surface
+            // painted since changes nothing kept.
+            Err(why) => {
+                self.log
+                    .warn("a2ui.data_model.refused", json!({"task": tid, "why": why}));
+                return None;
+            }
+        };
+        self.a2ui_surfaces.insert(conv.clone(), next);
+        self.a2ui_persist(&conv);
+        Some(taken)
+    }
+
+    /// Why the data models `message` carries for conversation `conv`'s
+    /// surfaces may not be kept: they would take its surfaces past the
+    /// weight agentd keeps (as a paint would). `None` when they may, or
+    /// it carries none agentd would take.
+    pub(crate) fn a2ui_data_model_refusal(&self, conv: &str, message: &Value) -> Option<String> {
+        self.a2ui_synced(conv, message)?.err()
+    }
+
+    /// Conversation `conv`'s surfaces with the data models `message`
+    /// carries for those that asked for them, and the models taken; `Err`
+    /// when the surfaces would then weigh more than agentd keeps.
+    /// `None` when it takes none.
+    #[allow(clippy::type_complexity)]
+    fn a2ui_synced(
+        &self,
+        conv: &str,
+        message: &Value,
+    ) -> Option<Result<(a2ui::Surfaces, serde_json::Map<String, Value>), String>> {
+        let models = a2ui::data_model(message).ok().flatten()?;
+        let held = self.a2ui_surfaces.get(conv)?;
+        let mut next = held.clone();
         let mut taken = serde_json::Map::new();
         for (sid, model) in models {
-            if let Some(s) = held.get_mut(&sid)
+            if let Some(s) = next.get_mut(&sid)
                 && s.create["sendDataModel"] == json!(true)
             {
                 s.data = model.clone();
@@ -430,8 +469,14 @@ impl Runtime {
         if taken.is_empty() {
             return None;
         }
-        self.a2ui_persist(&conv);
-        Some(taken)
+        let (was, now) = (surfaces_weight(held), surfaces_weight(&next));
+        if now > MAX_SURFACES_BYTES && now > was {
+            return Some(Err(format!(
+                "metadata.{}: this conversation's surfaces would weigh {now} bytes with these data models, past the {MAX_SURFACES_BYTES} agentd keeps",
+                a2ui::DATA_MODEL
+            )));
+        }
+        Some(Ok((next, taken)))
     }
 
     /// Paint `messages` on task `tid`: checked and kept, then said as a new

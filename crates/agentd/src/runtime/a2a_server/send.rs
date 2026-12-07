@@ -316,6 +316,19 @@ impl Runtime {
                 _ => return err_obj(TASK_NOT_FOUND, "task not found"),
             }
         }
+        // The data models a message carries are kept with its
+        // conversation's surfaces, which weigh no more than a paint may
+        // make them.
+        let conv = match named {
+            Some(tid) => self.tasks.get(tid).map(|t| t.conversation.clone()),
+            None => message["contextId"]
+                .as_str()
+                .filter(|c| !c.trim().is_empty())
+                .and_then(|c| self.conversation_named(principal, c)),
+        };
+        if let Some(why) = conv.and_then(|c| self.a2ui_data_model_refusal(&c, message)) {
+            return err_obj(errors::INVALID_PARAMS, &why);
+        }
         let push = match params.get("push").filter(|p| !p.is_null()) {
             None => None,
             Some(config) => match self.push_enabled().and_then(|()| self.push_target(config)) {

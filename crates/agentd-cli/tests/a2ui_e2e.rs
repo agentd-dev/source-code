@@ -1172,6 +1172,56 @@ workflows:\n\
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn a_data_model_cannot_take_the_surfaces_past_their_weight() {
+    // A surface near the weight agentd keeps, and a small one that asks for
+    // its data model.
+    let big = "x".repeat(1_000_000);
+    let paint = json!({"name": "ui.render", "arguments": {"messages": [
+        {"version": "1.0", "createSurface": {"surfaceId": "big", "catalogId": BASIC,
+            "components": [{"id": "root", "component": "Text", "text": "big"}], "dataModel": {"blob": big}}},
+        {"version": "1.0", "createSurface": {"surfaceId": "form", "catalogId": BASIC, "sendDataModel": true,
+            "components": [{"id": "root", "component": "Text", "text": "form"}]}}]}});
+    let (_d, addr) = spawn(
+        &json!({"turns": [{"tool_calls": [paint]}, {"echo_tool_result": true}, {"content": "noted"}]}),
+        "",
+    );
+    let t = task_in(
+        &SendMessage::text("paint")
+            .bearer(ALICE)
+            .context("heavy")
+            .metadata(caps())
+            .result(&addr),
+    );
+    let said = t["artifacts"].to_string();
+    assert!(said.contains("\\\"painted\\\":true"), "{said}");
+    let model = |v: &str| {
+        let mut m = caps();
+        m["a2uiRendererDataModel"] = json!({"version": "1.0", "surfaces": {"form": {"note": v}}});
+        m
+    };
+    // Within the weight: taken.
+    let ok = SendMessage::text("small")
+        .bearer(ALICE)
+        .context("heavy")
+        .metadata(model("hi"))
+        .post(&addr);
+    assert!(ok.get("error").is_none(), "{ok}");
+    // Past it: refused, as a paint that adds to them is.
+    let over = SendMessage::text("heavy")
+        .bearer(ALICE)
+        .context("heavy")
+        .metadata(model(&"y".repeat(60_000)))
+        .post(&addr);
+    assert_eq!(over["error"]["code"], -32602, "{over}");
+    assert!(
+        over["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("would weigh")),
+        "{over}"
+    );
+}
+
 /// An authorization server on loopback: its metadata and its key set.
 #[cfg(feature = "oauth")]
 fn serve_issuer(jwks: Value) -> String {

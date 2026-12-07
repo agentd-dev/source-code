@@ -13,10 +13,14 @@
  * - the surfaces a conversation holds, rebuilt from its tasks' messages
  *   ({@link surfacesOf});
  * - the basic catalog as text ({@link renderSurface}) with its data bindings
- *   resolved, the components a person can act on ({@link focusables}), and
- *   edits held beside the agent's data model ({@link Edits});
- * - the `action` a pressed button sends back ({@link buttonAction},
- *   {@link actionOf}), held to A2UI's `renderer_to_agent.json`.
+ *   resolved and its functions evaluated (`a2ui-functions.ts`), each
+ *   component's failed `@checks` under it, the components a person can act on
+ *   ({@link focusables}), and edits held beside the agent's data model
+ *   ({@link Edits});
+ * - what a pressed button does ({@link press}): nothing while its checks
+ *   fail, else the `action` it sends back ({@link buttonAction},
+ *   {@link actionOf}, held to A2UI's `renderer_to_agent.json`) or the URL its
+ *   `openUrl` names.
  *
  * The web UI draws the surfaces with the official A2UI renderer and uses only
  * the wire and the surface state from here; the TUI uses all of it.
@@ -24,6 +28,9 @@
  * Everything a surface says is the agent's text: the TUI shows it inert.
  */
 import { inert, TERMINAL_STATES, type Json, type TaskView } from './types.js';
+import { absolutePath, checksOf, coerceToString, evaluate, openUrlTarget, Unevaluated, type CheckState, type Scope, type Value } from './a2ui-functions.js';
+
+export { absolutePath, BASIC_FUNCTIONS, Unevaluated, type CheckState } from './a2ui-functions.js';
 
 type Obj = { [k: string]: Json };
 
@@ -125,12 +132,6 @@ export function pointerSet(doc: Json | undefined, pointer: string, value: Json):
   return put(doc, 0);
 }
 
-/** `path` read from scope `base`: absolute when it starts with `/`, else relative to the template item. */
-export function absolutePath(path: string, base = ''): string {
-  if (path.startsWith('/')) return path;
-  if (path === '' || path === '.') return base || '/';
-  return `${base.replace(/\/$/, '')}/${path}`;
-}
 
 // ---- surfaces ------------------------------------------------------------------
 
@@ -280,32 +281,48 @@ export function edit(edits: Edits, s: UiSurface, f: Focusable, value: Json): Edi
   return next;
 }
 
+/** The scope a surface's values are evaluated in: the person's edits over its data model. */
+function scopeOf(s: UiSurface, edits: Edits, basePath: string): Scope {
+  return {
+    basePath,
+    read: (p) => {
+      const k = editKey(s, p);
+      return edits.has(k) ? edits.get(k) : pointerGet(s.dataModel, p);
+    },
+  };
+}
+
+/** A dynamic value evaluated, with a marker where a function gave no value. */
+function evaluated(value: Json | undefined, s: UiSurface, edits: Edits, basePath: string): Value {
+  return evaluate(value, scopeOf(s, edits, basePath));
+}
+
 /**
  * A dynamic value resolved: a literal as it is, `{"@path"}` from the edits
  * or the data model (relative to the template item at `basePath`), a
- * function call as undefined — the TUI evaluates no catalog functions.
+ * function call to what the basic catalog's function gives — undefined when
+ * it gives nothing (an unknown function, `openUrl`).
  */
 export function resolve(value: Json | undefined, s: UiSurface, edits: Edits = new Map(), basePath = ''): Json | undefined {
-  const v = obj(value);
-  if (v && typeof v['@path'] === 'string') {
-    const p = absolutePath(v['@path'], basePath);
-    const k = editKey(s, p);
-    return edits.has(k) ? edits.get(k) : pointerGet(s.dataModel, p);
-  }
-  if (v && typeof v['@call'] === 'string') return undefined;
-  return value;
+  const v = evaluated(value, s, edits, basePath);
+  return v instanceof Unevaluated ? undefined : v;
+}
+
+/** A component's `@checks`, evaluated against the person's edits. */
+export function checksState(s: UiSurface, edits: Edits, f: { component: Obj; basePath: string }): CheckState {
+  return checksOf(f.component, scopeOf(s, edits, f.basePath));
 }
 
 /** An input's current value: what the person set, else what it resolves to. */
-function inputValue(s: UiSurface, edits: Edits, c: Obj, key: string, basePath: string): Json | undefined {
+function inputValue(s: UiSurface, edits: Edits, c: Obj, key: string, basePath: string): Value {
   const local = editKey(s, `#${key}`);
   if (edits.has(local)) return edits.get(local);
-  return resolve(c.value, s, edits, basePath);
+  return evaluated(c.value, s, edits, basePath);
 }
 
-function text(v: Json | undefined): string {
-  if (v === undefined || v === null) return '';
-  return typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : JSON.stringify(v);
+/** A value as the TUI shows it: an unevaluated call as its marker. */
+function text(v: Value): string {
+  return coerceToString(v);
 }
 
 // ---- the basic catalog as text ----------------------------------------------
@@ -327,8 +344,10 @@ export interface SurfaceLine {
   focus?: string;
   /** A button's row, `primary` when the agent marked it the main call to action. */
   button?: 'default' | 'primary';
-  /** Secondary text (a caption, a placeholder). */
+  /** Secondary text (a caption, a placeholder, a disabled button). */
   dim?: boolean;
+  /** A failed check's message, under the component it checks. */
+  error?: boolean;
 }
 
 interface Walk {
@@ -384,7 +403,12 @@ function draw(w: Walk, id: string, basePath: string): SurfaceLine[] {
 
 function drawComponent(w: Walk, c: Obj, id: string, key: string, basePath: string): SurfaceLine[] {
   const kind = typeof c.component === 'string' ? c.component : '?';
-  const r = (v: Json | undefined) => resolve(v, w.s, w.edits, basePath);
+  const r = (v: Json | undefined) => evaluated(v, w.s, w.edits, basePath);
+  // A Checkable's failed checks, as lines under it.
+  const checked = (ls: SurfaceLine[]): SurfaceLine[] => {
+    const st = checksOf(c, scopeOf(w.s, w.edits, basePath));
+    return st.valid ? ls : [...ls, ...st.errors.map((m) => ({ text: `    ✗ ${inert(m)}`, error: true }))];
+  };
   const focused = w.focus === key;
   const mark = (on: boolean) => (on ? '› ' : '  ');
   switch (kind) {
@@ -418,7 +442,11 @@ function drawComponent(w: Walk, c: Obj, id: string, key: string, basePath: strin
     case 'Button': {
       w.focusables.push({ key, id, basePath, kind: 'Button', component: c });
       const label = typeof c.child === 'string' ? draw(w, c.child, basePath).map((l) => l.text.trim()).join(' ') : inert(id);
-      return [{ text: `${mark(focused)}[ ${label} ]`, focus: key, button: c.variant === 'primary' ? 'primary' : 'default' }];
+      // A button whose checks fail is disabled: drawn dim, and pressing it sends nothing.
+      const off = !checksOf(c, scopeOf(w.s, w.edits, basePath)).valid;
+      const line: SurfaceLine = { text: `${mark(focused)}[ ${label} ]`, focus: key, button: c.variant === 'primary' ? 'primary' : 'default' };
+      if (off) line.dim = true;
+      return checked([line]);
     }
     case 'TextField': {
       w.focusables.push({ key, id, basePath, kind: 'TextField', component: c });
@@ -427,12 +455,12 @@ function drawComponent(w: Walk, c: Obj, id: string, key: string, basePath: strin
       const shown = c.variant === 'obscured' ? '•'.repeat(value.length) : value;
       const placeholder = value === '' ? text(r(c.placeholder)) : '';
       const body = placeholder ? placeholder : shown.replace(/\n/g, ' ⏎ ');
-      return [{ text: `${mark(focused)}${inert(label)}: ${inert(body)}${focused ? '▌' : ''}`, focus: key, ...(placeholder ? { dim: true } : {}) }];
+      return checked([{ text: `${mark(focused)}${inert(label)}: ${inert(body)}${focused ? '▌' : ''}`, focus: key, ...(placeholder ? { dim: true } : {}) }]);
     }
     case 'CheckBox': {
       w.focusables.push({ key, id, basePath, kind: 'CheckBox', component: c });
       const on = inputValue(w.s, w.edits, c, key, basePath) === true;
-      return [{ text: `${mark(focused)}[${on ? 'x' : ' '}] ${inert(text(r(c.label)))}`, focus: key }];
+      return checked([{ text: `${mark(focused)}[${on ? 'x' : ' '}] ${inert(text(r(c.label)))}`, focus: key }]);
     }
     case 'ChoicePicker': {
       w.focusables.push({ key, id, basePath, kind: 'ChoicePicker', component: c });
@@ -446,7 +474,7 @@ function drawComponent(w: Walk, c: Obj, id: string, key: string, basePath: strin
         const l = `${box} ${inert(text(r(o.label)))}`;
         return focused && i === at ? `‹${l}›` : l;
       });
-      return [{ text: `${mark(focused)}${label ? `${inert(label)}: ` : ''}${opts.join('  ')}`, focus: key }];
+      return checked([{ text: `${mark(focused)}${label ? `${inert(label)}: ` : ''}${opts.join('  ')}`, focus: key }]);
     }
     default:
       return [{ text: `[${inert(kind)}]`, dim: true }];
@@ -462,7 +490,7 @@ function optionsOf(c: Obj): { label: Json; value: string }[] {
   return out;
 }
 
-function pickedOf(v: Json | undefined): string[] {
+function pickedOf(v: Value): string[] {
   if (Array.isArray(v)) return v.filter((x): x is string => typeof x === 'string');
   return typeof v === 'string' ? [v] : [];
 }
@@ -547,6 +575,39 @@ export function buttonAction(s: UiSurface, edits: Edits, f: Focusable, now: Date
   const um = resolve(event.userMessage, s, edits, f.basePath);
   if (typeof um === 'string') action.userMessage = um;
   return { version: A2UI_VERSION, action };
+}
+
+/** What pressing a button does. */
+export type Press =
+  /** Send this A2UI `action` to the agent. */
+  | { kind: 'action'; action: Obj }
+  /** Nothing: the button's checks fail (their messages). */
+  | { kind: 'blocked'; errors: string[] }
+  /** `openUrl`: show this http(s) URL; a terminal opens nothing itself. */
+  | { kind: 'openUrl'; url: string }
+  /** A renderer-side call that did nothing, and why. */
+  | { kind: 'local'; note: string };
+
+/**
+ * What a press of the button `f` does, as the A2UI basic catalog says: a
+ * button whose `@checks` fail is disabled; an `event` becomes the `action`
+ * sent to the agent; a `functionCall` runs in the renderer, and of the basic
+ * catalog's only `openUrl` does anything there — it gives the URL back, only
+ * when it is http(s).
+ */
+export function press(s: UiSurface, edits: Edits, f: Focusable, now: Date = new Date()): Press {
+  const st = checksState(s, edits, f);
+  if (!st.valid) return { kind: 'blocked', errors: st.errors };
+  const action = buttonAction(s, edits, f, now);
+  if (action !== null) return { kind: 'action', action };
+  const fn = obj(obj(f.component.action)?.functionCall);
+  if (!fn || typeof fn['@call'] !== 'string') return { kind: 'local', note: 'this button has no action' };
+  if (fn['@call'] === 'openUrl' && (fn.catalogId === undefined || fn.catalogId === BASIC_CATALOG_ID)) {
+    const t = openUrlTarget(fn, scopeOf(s, edits, f.basePath));
+    return 'url' in t ? { kind: 'openUrl', url: t.url } : { kind: 'local', note: `openUrl refused: ${t.refused}` };
+  }
+  const v = evaluated(fn, s, edits, f.basePath);
+  return { kind: 'local', note: v instanceof Unevaluated ? `nothing done: ${v.toString()}` : `${fn['@call']} ran in the renderer; nothing is sent to the agent` };
 }
 
 /**

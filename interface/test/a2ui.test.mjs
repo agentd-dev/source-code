@@ -151,7 +151,8 @@ test('bindings resolve literals, paths, relative paths in templates, and edits f
   assert.equal(resolve({ '@path': '/user/name' }, s), 'Ada');
   assert.equal(resolve({ '@path': 'n' }, s, new Map(), '/items/1'), 'two');
   assert.equal(resolve({ '@path': '/missing' }, s), undefined);
-  assert.equal(resolve({ '@call': 'formatString', args: {} }, s), undefined, 'no catalog function runs in the TUI');
+  assert.equal(resolve({ '@call': 'formatString', args: { value: 'Hi ${/user/name}' } }, s), 'Hi Ada', 'catalog functions run');
+  assert.equal(resolve({ '@call': 'shout', args: {} }, s), undefined, 'an unknown function gives no value');
 });
 
 test('the basic catalog as text: each component, and a placeholder for the rest', () => {

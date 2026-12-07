@@ -135,6 +135,7 @@ or `2`, and calls no model.
 | Integrator embedding agentd | the Rust API and the extension points | [Embed agentd in Rust](embedding.md), [Build features and crates](features.md) |
 | Client developer | the A2A wire, the extensions, sign-in | [Build a client](build-a-client.md), [A2A API reference](a2a-reference.md), [A2A extensions](a2a-extensions.md) |
 | Frontend developer: an AG-UI app drives your agent | the run input, the event stream, interrupts and resume | [Drive agentd from an AG-UI frontend](ag-ui.md) |
+| Frontend developer: your agent shows forms and cards | A2UI surfaces, catalogs, the actions that come back | [Show the user a form: A2UI surfaces](a2ui.md) |
 | Platform integrator: a work platform calls your agent | signed per-request assertions, the tenant as the caller, the platform's timeouts | [Accept calls from a work platform](platform-callers.md), [A2A API reference](a2a-reference.md#listener-settings) |
 
 [Interoperability](interoperability.md) lists every protocol, provider and

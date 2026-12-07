@@ -1550,6 +1550,15 @@ device_grant: {enabled: true}
 events: {enabled: true}
 ```
 
+## a2ui
+
+The A2UI catalogs agentd paints surfaces with ([A2UI surfaces](a2ui.md)).
+The basic catalog is always held.
+
+| Path | Type | Default | Class | What it does |
+|---|---|---|---|---|
+| `a2ui.catalogs` | list of paths | `[]` | live · op | A2UI 1.0 catalog definition files beside the basic catalog: each a `catalogId`, `protocolVersion: "1.0"` and its `components`. Relative paths are read from the first configuration file's directory. A file that is not a 1.0 catalog, or a `catalogId` already held, refuses the load. Never fetched over the network. |
+
 ## Asking a person
 
 Who answers an ask is spread over three keys, gathered here.

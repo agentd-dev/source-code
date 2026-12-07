@@ -1,8 +1,8 @@
 # Workflow node reference
 
 This page lists every workflow node kind agentd implements: the fields it
-takes, what it outputs, and a short sample. There are 74 kinds: 11 start
-nodes and 63 steps. It is for builders looking up a field;
+takes, what it outputs, and a short sample. There are 75 kinds: 11 start
+nodes and 64 steps. It is for builders looking up a field;
 [Author workflows](author-workflows.md) shows how the kinds fit together.
 
 ## How to read this page
@@ -25,7 +25,7 @@ agentd --workflow-schema | jq '.["$defs"].kinds | keys | length'
 ```
 
 ```
-74
+75
 ```
 
 ## Fields every step accepts
@@ -751,7 +751,7 @@ Asks a person a question and suspends until they answer, across restarts.
 [Human in the loop](human-in-the-loop.md) covers who is asked and how they
 answer.
 
-- **Fields:** **`question`**, `schema`, `to`, `timeout`.
+- **Fields:** **`question`**, `schema`, `to`, `timeout`, `ui`.
 - **Output:** the answer: in the `schema`'s shape when the step declares
   one (an object whose fields `steps.<gate>.output.<field>` reads, or a
   boolean or number), else the text the person sent.
@@ -767,6 +767,10 @@ answer.
   needs `agent.ask_human_unowned: gate`; otherwise
   `agent.ask_human_fallback` (default `fail`) decides.
 - `reply_uri` is refused at load: nothing implements it.
+- `ui: {surface, components, data?, catalog?}` also shows the question as
+  an [A2UI](a2ui.md) form to a caller whose renderer takes its catalog; the
+  action's `context` is the answer, held to `schema`. Other clients are
+  asked as before. A `ui` with no template in it is checked at load.
 
 ```yaml
 # fragment: under workflows[].steps
@@ -777,6 +781,55 @@ approve:
   schema: {type: string, enum: [publish, drop]}
   to: {role: operator, labels: {team: release}}
   timeout: 4h
+```
+
+### `ui`
+
+Paints an [A2UI](a2ui.md) 1.0 surface for the person whose message the run
+answers; with `await: action`, waits for them to act on it.
+
+- **Fields:** **`surface`**, **`components`**, `data`, `catalog`, `text`,
+  `await`, `to`, `timeout`.
+- **Output:** `{surface, painted}` (and `task` when painted); with
+  `await: action`, the action: `{name, surfaceId, sourceComponentId,
+  timestamp, context}`.
+- `surface` is the surface's id, `components` its A2UI components (one with
+  id `root`), `data` its data model, `catalog` a catalog agentd holds (the
+  basic catalog by default), `text` the words said with it. Values take
+  `{{ }}` templates. A surface with no template is checked against its
+  catalog at load; the rest is checked when the step paints, and a surface
+  that does not pass fails the step with the A2UI errors.
+- The surface is painted on the run's task, only when the message that
+  started the run advertised a renderer that takes its catalog
+  (`a2uiRendererCapabilities`); otherwise the step finishes with
+  `painted: false`. A surface the conversation already holds is deleted and
+  painted anew.
+- `await: action` makes the step a gate, with `human`'s rules: `to`,
+  `timeout` (24 hours), who may answer, `agent.ask_human_unowned`. An
+  action on the surface answers it; a client without a renderer is asked
+  `text` with the action's shape as a Structured Input request. No judge
+  answers it: `agent.approval` does not apply, and `ask_human_fallback:
+  auto` fails the step. Like `human`, it is refused inside a fan-out.
+
+```yaml
+# fragment: under workflows[].steps
+form:
+  kind: ui
+  depends_on: [start]
+  surface: order-form
+  text: Place your order
+  await: action
+  components:
+    - {id: root, component: Column, children: [qty, send]}
+    - {id: qty, component: TextField, label: Quantity, value: {"@path": /qty}}
+    - {id: send, component: Button, child: send_t, action: {event: {name: submit, context: {qty: {"@path": /qty}}}}}
+    - {id: send_t, component: Text, text: Order}
+  data: {qty: 1}
+route:
+  kind: switch
+  depends_on: [form]
+  on: "{{ steps.form.output.name }}"
+  cases: {submit: placed, cancel: dropped}
 ```
 
 ### `message`

@@ -330,6 +330,25 @@ the `match` starts in declaration order, and the first that holds starts its
 workflow, tracked by the message's task
 ([node reference](node-registry.md#a2a)).
 
+## Showing a form
+
+A `ui` step paints an [A2UI](a2ui.md) surface for the person whose message
+started the run, and with `await: action` waits for them to act on it, the
+way a `human` step waits for an answer. Its output is the action, so a
+`switch` can route on the button pressed. This workflow shows an order form
+and routes on it:
+
+''' + FORM_WF + '''
+
+`order.start` sent by an A2UI client — one whose message carries
+`a2uiRendererCapabilities` naming the basic catalog — gets a task that stops
+at `TASK_STATE_INPUT_REQUIRED` with the question `Place your order`, the
+action's shape as a Structured Input request, and the form as an
+`application/a2ui+json` DataPart. Pressing **Order** sends the action; the
+run finishes `Ordered 3.` for a quantity of 3, or `Cancelled.` for
+**Cancel**. A client without a renderer gets the question and the shape,
+and answers with a document of that shape.
+
 ## Next steps
 
 - [Workflow node reference](node-registry.md): every kind's fields and

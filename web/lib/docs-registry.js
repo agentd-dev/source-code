@@ -416,6 +416,14 @@ export const DOCS = [
     "blurb": "AG-UI (the Agent-User Interaction Protocol) is how a web frontend talks to an agent: one request in, one stream of typed events out."
   },
   {
+    "slug": "a2ui",
+    "file": "docs/a2ui.md",
+    "title": "Show the user a form: A2UI surfaces",
+    "group": "guides",
+    "section": "integrate",
+    "blurb": "A2UI is a declarative UI format for agents: instead of describing a form in prose, the agent sends a list of components (a column, a text field, a button) and the user's app renders them with its own widgets."
+  },
+  {
     "slug": "embedding",
     "file": "docs/embedding.md",
     "title": "Embed agentd in Rust",

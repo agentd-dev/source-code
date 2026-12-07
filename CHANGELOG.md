@@ -62,7 +62,48 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   `transport` (`agui` or `a2a`). The AG-UI 1.0 schema and conformance
   streams are vendored (MIT) for the tests, which validate every event and
   hold every stream to the specification's order. Not yet: frontend tools,
-  shared state, A2UI (P3, P4).
+  shared state (P4).
+- **A2UI surfaces (RFC 0059 P3).** agentd paints A2UI 1.0 surfaces — forms,
+  cards, lists — for a renderer, over A2A and over the AG-UI door. The card
+  declares A2UI's A2A extension (`https://a2ui.org/a2a-extension/a2ui/v1.0`,
+  `supportedCatalogIds` the catalogs agentd holds, `acceptsInlineCatalogs:
+  false`). A surface is painted only in reply to a message whose
+  `a2uiRendererCapabilities["1.0"]` names one of them (per message, as A2UI
+  says), as an `application/a2ui+json` DataPart on a status message (both
+  `mediaType` and `metadata.mimeType`); over AG-UI it is an
+  `ACTIVITY_SNAPSHOT` (`a2ui-surface`, `a2ui_operations`), the catalog read
+  from the A2UI middleware's `context[]` entry.
+- **Every A2UI message is validated before it leaves**: against A2UI's own
+  `agent_to_renderer.json` with the surface's catalog, then for one `root`,
+  unique ids, resolving child references, no cycle and the catalog's
+  `allowedParents`/`allowedChildren`; an `openUrl` that is not `http(s)` and a
+  scheme-relative media URL are refused. Errors are A2UI's `{code,
+  surfaceId, path, message}`. The A2UI 1.0 schemas and basic catalog are
+  vendored (Apache-2.0, `NOTICE`) and compiled in as data; the
+  specification's 178 schema test cases pass. Catalogs are never fetched.
+- **`ui.render`**, offered to a turn only when its caller's renderer takes a
+  catalog agentd holds, with the catalogs' components and instructions in
+  its description; a refused surface returns the errors for the model to
+  fix.
+- **The `ui` workflow node** paints a surface from a template (`surface`,
+  `components`, `data`, `catalog`, `text`), checked at load when it has no
+  template; `await: action` makes it a gate answered by an action on the
+  surface (`to`, `timeout` and the `human` rules apply; no judge answers
+  it), whose output is the action. A `human` step or `ask_human` may carry
+  `ui:` to ask its question as a form; the action's `context` is the answer,
+  held to the schema, and Structured Input stays the fallback.
+- **Actions come back**: an action on the surface a gate waits on answers
+  it — sent on its task, or naming no task in the caller's conversation —
+  only from a principal the gate takes; another surface's is asked again;
+  one no gate waits on is the conversation's next user message (`A2UI user
+  action:`). Over AG-UI, `forwardedProps.a2uiAction.userAction`. A
+  renderer's `callAgentFunction` is answered `UNKNOWN_FUNCTION`.
+- **`a2ui.catalogs: [path]`** adds operator catalogs (A2UI 1.0 catalog
+  definitions) beside the basic catalog: operator-only, reloadable.
+- The JSON Schema validator learns `unevaluatedProperties`, `propertyNames`,
+  regex `patternProperties` and `format` through its resolver, and settles a
+  discriminated or `const`-ruled-out `oneOf`/`anyOf` branch without walking
+  it.
 
 ## v1.31.0 — a work platform calls agentd as its remote agent
 

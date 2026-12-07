@@ -135,6 +135,16 @@ fails the step. With `on_error: continue` it is marked done with an error
 instead; its output then matches no case, so the `switch` takes its
 `default`, and a lapsed gate reads as "no" rather than a failed run.
 
+## Ask with a form
+
+A `human` step, or an `ask_human` call, may also carry `ui: {surface,
+components, data?, catalog?}`: the question as an [A2UI](a2ui.md) form, for
+a person whose app renders A2UI. The action they take on it is the answer —
+its `context`, held to the `schema` like any answer — and everyone else is
+asked as before, with the schema as a Structured Input request. A `ui` step
+with `await: action` waits for the action itself, so a workflow can route on
+the button a person pressed ([node reference](node-registry.md#ui)).
+
 ## Decide who may answer
 
 By default, whoever may see the gate's task may answer it: the task's owner

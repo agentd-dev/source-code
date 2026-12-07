@@ -75,6 +75,7 @@ these names, and anything else is refused at load.
 | Family | Covers |
 |---|---|
 | `a2a` | The A2A listener, peers, push notifications and tasks |
+| `a2ui` | A2UI surfaces painted, refused, or left unpainted |
 | `admin` | `admin.set` |
 | `agent` | An instance-wide pause |
 | `audit` | Audit records written to the log, and audit write failures |
@@ -178,6 +179,14 @@ case.
 | `a2a.task.persist.fail` | warn | `err`, `task` |  |
 | `a2a.tls` | debug | `err` |  |
 | `a2a.unix.denied` | warn | `err`, `reason`, `uid` | A unix-socket peer was refused. |
+
+### a2ui
+
+| Event | Level | Fields | Notes |
+|---|---|---|---|
+| `a2ui.painted` | info | `by?`, `run?`, `step?`, `surface?`, `surfaces?`, `task` | A surface was painted on a task: by `ui.render`, or by a `ui` step ([A2UI surfaces](a2ui.md)). |
+| `a2ui.refused` | info, warn | `by?`, `errors`, `surface?`, `task` | A surface failed validation and was not sent; `errors` are A2UI's `{code, surfaceId, path, message}`. |
+| `a2ui.unpainted` | info | `run`, `step`, `surface`, `why` | A `ui` step had no caller whose renderer takes its catalog. |
 
 ### admin
 

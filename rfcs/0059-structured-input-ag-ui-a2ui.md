@@ -1,6 +1,6 @@
 # RFC 0059: Agent ↔ user — A2A Structured Input, an AG-UI door, A2UI surfaces
 
-**Status:** Accepted 2026-12-06. The user took the recommendation on D1–D4 (§10): build Structured Input now, agentd owns AG-UI threads, agentd's own UIs render A2UI (P4), and frontend tools and shared state are in scope (P4). P1 built 2026-12-06 (§3, docs, e2e, conformance). P2 built 2026-12-06 (§4.1–4.3, §4.5; `docs/ag-ui.md`).
+**Status:** Accepted 2026-12-06. The user took the recommendation on D1–D4 (§10): build Structured Input now, agentd owns AG-UI threads, agentd's own UIs render A2UI (P4), and frontend tools and shared state are in scope (P4). P1 built 2026-12-06 (§3, docs, e2e, conformance). P2 built 2026-12-06 (§4.1–4.3, §4.5; `docs/ag-ui.md`). P3 built 2026-12-07 (§5.1–5.3; `docs/a2ui.md`).
 **Author:** Andrii Tsok (drafted with Claude)
 **Date:** 2026-12-06
 **Builds on:** RFC 0032/0043 (interface, principals, sessions), RFC 0054
@@ -366,6 +366,81 @@ The web UI renders A2UI with the official A2UI web renderer
 rendering of the basic catalog (Text, Card, Row/Column, List, Button,
 TextField, CheckBox, ChoicePicker) and falls back to the Structured Input
 form for the rest.
+
+### 5.5 As built (P3)
+
+With the decisions the section left open:
+
+- **Where it lives.** `a2ui` (the crate's module) holds the vendored A2UI
+  1.0 schemas and basic catalog (`src/a2ui/vendor/`, Apache-2.0, `PIN`,
+  `NOTICE`; compiled in with `include_str!`), the catalogs, the validation
+  and the wire. `runtime::ui` paints. The specification's own schema test
+  cases (`tests/a2ui/vendor/cases`, 178 of them) run as a unit test.
+- **Validation.** A message is held to its kind's definition
+  (`agent_to_renderer.json#/$defs/<Kind>Message`), so a miss is that kind's;
+  `jsonschema` learned `unevaluatedProperties` (annotations collected in the
+  same walk), `propertyNames`, regex `patternProperties` and `format` through
+  the `Resolver`, and walks a discriminated `oneOf` (the catalogs'
+  `discriminator`) or a branch a `const` already rules out without the
+  others — the difference between one walk and one per catalog member at
+  every level of nested functions. UAX #31 identifiers are checked with the
+  standard library's Unicode tables (exact over ASCII). `createSurface`
+  without `catalogId` is refused (agentd names every surface's catalog), and
+  a component `@catalogId` naming another catalog is refused (one catalog
+  per surface). Errors' `path` points into the message list
+  (`/0/createSurface/components/2`), or into the surface for a structural
+  miss (`/components/root/children/1`).
+- **What agentd remembers.** The surfaces it painted, per conversation, in
+  memory (at most 64 at once): a later message is checked against the tree
+  it lands on, and a transport that repaints a surface whole sends it as one
+  `createSurface`. A restart forgets them; a gate it rebuilds still knows
+  its surface (`Task.ask_surface`, durable).
+- **`ui.render` is an internal tool, not a code-registered one.** A code
+  tool is the embedder's, runs without the runtime and is empty in every
+  stock binary; painting needs the caller's task and renderer, which only
+  the runtime holds. Its contract (family `ui`, root and workflows) is in
+  the registry; `fit_ui_render` takes it out of a turn's plan unless the
+  turn's task has a renderer, and writes the catalogs' components and
+  instructions into its description.
+- **Capabilities** are the latest caller message's
+  (`Task.renderer`, set by `record_inbound`), so a gate answered by a
+  message without them paints nothing more. The AG-UI door turns the
+  middleware's catalog entry into the same metadata on the message it sends
+  (and leaves that entry out of the grounding text).
+- **On the wire.** A paint is a new status message
+  (`Task::transition_with_a2ui`), so it is a status update on a stream and
+  stays in `history` for a blocking caller; a gate's paint is its
+  `input-required` status, beside the Structured Input request. A
+  `TaskMessage::Status` carries its A2UI messages.
+- **The `ui` node** finishes `{surface, painted: false}` when no caller's
+  renderer takes its catalog, rather than failing. A surface the
+  conversation already holds is deleted and painted anew (A2UI forbids a
+  second `createSurface`). `await: action` is a `human` gate whose schema is
+  the action's (`a2ui::action_schema`, the Structured Input fallback), with
+  `ui` riding `ask_human`'s arguments; no judge answers it (`approval` is
+  skipped, `ask_human_fallback: auto` fails). `human.ui`/`ask_human`'s `ui`
+  take the action's `context` as the answer.
+- **An action that names no task** answers the gate waiting on its surface
+  among the tasks the caller can see (in the message's conversation when it
+  names one), and the send is still a new task, completed at once, saying
+  whether the action answered — A2A gives a message without a `taskId` a
+  task of its own. An action on another surface is asked again.
+- **AG-UI.** The activity is `a2ui-surface-<surfaceId>`, its operations the
+  surface as it stands (empty once deleted), told again only when it changes.
+  `userAction`'s fields the middleware leaves optional are filled
+  (`timestamp` now, empty `context` and `sourceComponentId`) so it is an
+  A2UI `action`. The catalog entry is served when it names a catalog agentd
+  holds and declares 1.0 or no version (every catalog agentd holds is 1.0).
+- **`callAgentFunction`** is answered on a completed task of its own whose
+  status message carries the `agentFunctionResponse`. agentd never sets
+  `sendDataModel` and does not read `a2uiRendererDataModel`: a surface's
+  values reach it through an action's `context`.
+- **`a2ui.catalogs`** is operator-only (host paths, and their
+  `instructions` become model text) and reloadable (read by every load);
+  relative paths are read from the first configuration file's directory. A
+  catalog without `protocolVersion` (A2UI reads it as 0.9) is refused.
+- Not built here: P4 (agentd's own UIs rendering A2UI), inline catalogs,
+  agent functions, data model sync, surfaces that outlive a restart.
 
 ## 6. Security
 

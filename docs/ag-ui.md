@@ -238,6 +238,33 @@ rest: `approve` and `done`, then the text `ship: ship v2.3`. A message that
 matches no `match` start is a conversation turn, as over A2A. The same
 message sent over A2A does not start `ship`: its `transport` is `a2a`.
 
+## A2UI surfaces
+
+The door follows the AG-UI A2UI middleware's convention for
+[A2UI](a2ui.md) 1.0. The renderer's catalog is the `context[]` entry the
+middleware sends (description `A2UI Component Schema — available components
+for generating UI surfaces. Use these component names and properties when
+creating A2UI operations.`, value `{catalogId, components}` as JSON): when it
+names a catalog agentd holds and declares A2UI 1.0 or no version, the run's
+message carries it as the renderer's capabilities, and the entry is not added
+to the model's grounding. Without it, the run has no renderer: the model is
+not offered `ui.render` and nothing is painted.
+
+A surface the run's work paints — `ui.render`, a `ui` step, a gate asked as
+a form — streams as an `ACTIVITY_SNAPSHOT` whose `messageId` is
+`a2ui-surface-<surfaceId>`, `activityType` `a2ui-surface`, `replace: true`,
+and `content: {a2ui_operations: [...]}`: the whole surface as it stands, in
+one `createSurface`, so a later snapshot replaces it in place.
+
+The user's action arrives on the next run as
+`forwardedProps.a2uiAction.userAction`. When a gate open on the thread waits
+on its surface, the action answers it — the whole action for a `ui` step's
+`await: action`, its `context` for a question asked as a form, held to the
+gate's schema — and the run tells the work that follows. Otherwise the action
+is the run's new message, said to the model as `A2UI user action:` and the
+action as JSON. The run's caller must be one the gate takes, as for any
+answer.
+
 ## Refusals
 
 A request the door refuses gets an HTTP error and a JSON body, never a
@@ -262,3 +289,5 @@ refused.
   schema.
 - [The A2A channel](a2a.md): principals, tokens, CORS.
 - [Node registry: `a2a`](node-registry.md#a2a): `match` and its inputs.
+- [A2UI surfaces](a2ui.md): forms and cards the agent shows, and the actions
+  that come back.

@@ -4,7 +4,7 @@ A2A 1.0 defines eleven JSON-RPC methods and a message model. Anything an agent
 speaks beyond them goes through the protocol's own mechanism,
 [extensions](https://github.com/a2aproject/A2A/blob/main/docs/topics/extensions.md):
 a URI, declared on the Agent Card, that a client activates per request. This
-page lists the five extensions and one protocol binding agentd declares, the
+page lists the six extensions and one protocol binding agentd declares, the
 activation rules, what the extended card adds, and the errors the extensions
 introduce. It is for integrators building a client or a peer; each URI is
 also the address of its normative specification.
@@ -18,6 +18,7 @@ also the address of its normative specification.
 | [`https://agentd.dev/a2a/ext/events`](https://agentd.dev/a2a/ext/events) | method | while `a2a.events.enabled` is on | `agentd.events/SubscribeToEvents` | the instance-wide observation feed |
 | [`https://agentd.dev/a2a/ext/task-annotations`](https://agentd.dev/a2a/ext/task-annotations) | profile | always | every answer that carries a Task | agentd's facts about a task, in `Task.metadata` |
 | [`https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1`](https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1) | profile | always | every answer that carries a Task | A2A Structured Input: a gate's answer schema and its answer as tagged DataParts ([below](#structured-input)) |
+| [`https://a2ui.org/a2a-extension/a2ui/v1.0`](https://a2ui.org/a2a-extension/a2ui/v1.0) | profile | always | every answer that carries a Task | A2UI 1.0 surfaces on status messages, and the renderer's actions back ([below](#a2ui)) |
 
 One custom protocol binding is named by an interface on the card rather than
 activated:
@@ -442,6 +443,27 @@ As a client, agentd reads a peer's request the same way. An
 `input_request: {task, context, id, schema, text, errors?}`, and
 `a2a.send {reply: {task, id, data}}` answers it; see
 [Relay a peer's question](human-in-the-loop.md#relay-a-peers-question).
+
+## A2UI
+
+[A2UI](a2ui.md) 1.0 surfaces speak A2UI's own A2A extension,
+`https://a2ui.org/a2a-extension/a2ui/v1.0`. Like Structured Input it is not
+agentd's: its specification is A2UI's. The card declares it, never required,
+with `params` the `1.0` object of A2UI's `agent_capabilities.json`: the
+catalogs agentd holds (the basic catalog and `a2ui.catalogs`) and
+`acceptsInlineCatalogs: false`.
+
+Activation changes nothing. What decides is the message: agentd paints a
+surface only in reply to a message whose `metadata.a2uiRendererCapabilities`
+has a `"1.0"` entry naming a catalog it holds (read from the message's
+metadata, then each DataPart's), and never for a turn whose message carries
+none. A surface is one DataPart on a status message, `data` the list of A2UI
+messages, with `mediaType` and `metadata.mimeType` both
+`application/a2ui+json`. The renderer's actions come back as a DataPart of
+the same type: an action on the surface a gate waits on answers it, another
+is the conversation's next user message, and a `callAgentFunction` is
+answered `UNKNOWN_FUNCTION`. [A2UI surfaces](a2ui.md#over-a2a) has the
+shapes and the routing.
 
 ## The unix socket binding
 

@@ -125,7 +125,21 @@ same listener and behind the same caller check, when `a2a.agui.enabled`:
 | Events | text messages, tool calls with their results, steps, subagents, `RUN_FINISHED` with the success, interrupt and cancelled outcomes, `RUN_ERROR`. |
 | Human in the loop | every agentd gate is an interrupt; `resume[]` answers or abandons it. |
 | Capabilities | `AgentCapabilities` at `GET` on the door's path. |
-| Not yet | frontend tools, shared state and A2UI surfaces (RFC 0059 P3, P4), `MESSAGES_SNAPSHOT`, token usage. |
+| A2UI | surfaces as `ACTIVITY_SNAPSHOT` (`a2ui-surface`), actions from `forwardedProps.a2uiAction` ([A2UI](a2ui.md#over-ag-ui)). |
+| Not yet | frontend tools and shared state (RFC 0059 P4), `MESSAGES_SNAPSHOT`, token usage. |
+
+## A2UI
+
+agentd paints A2UI surfaces for a renderer and takes its actions back:
+[Show the user a form: A2UI surfaces](a2ui.md).
+
+| | Support |
+|---|---|
+| Version | **A2UI 1.0**; the basic catalog and operator catalogs (`a2ui.catalogs`), which declare `protocolVersion: "1.0"`. |
+| Transports | A2A, with A2UI's A2A extension (`https://a2ui.org/a2a-extension/a2ui/v1.0`); the AG-UI door, with the AG-UI A2UI middleware's convention. |
+| Validation | every message against A2UI's own JSON Schemas (vendored) and its structural rules, before it leaves. |
+| Producers | the model's `ui.render`, the `ui` workflow node, a gate's `ui:`. |
+| Not supported | inline catalogs, agent-side functions (`UNKNOWN_FUNCTION`), A2UI before 1.0; rendering in agentd's own web UI and TUI (RFC 0059 P4). |
 
 ## Personal Agent Protocol
 

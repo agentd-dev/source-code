@@ -66,6 +66,11 @@ fn extensions_conformance() {
 }
 
 #[test]
+fn ag_ui_conformance() {
+    run_family(Category::AgUi);
+}
+
+#[test]
 fn auth_conformance() {
     run_family(Category::Auth);
 }

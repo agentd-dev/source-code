@@ -14,6 +14,18 @@ pub mod checks;
 pub mod harness;
 pub mod report;
 
+// The dependency-free JSON Schema validator and JSON Patch the AG-UI stream
+// checker reads (`checks::agui`), compiled from agentd's sources rather than
+// linked from its library: the checker the `ag-ui` family holds every stream
+// to is the one agentd's own tests prove against AG-UI 1.0's conformance
+// streams.
+#[path = "../../agentd/src/jsonpatch.rs"]
+#[allow(dead_code)]
+mod jsonpatch;
+#[path = "../../agentd/src/jsonschema.rs"]
+#[allow(dead_code)]
+mod jsonschema;
+
 pub use harness::Harness;
 pub use report::Report;
 
@@ -47,6 +59,12 @@ pub enum Category {
     /// the only way in, a result is a Task or a Message, and agentd's facts
     /// travel only under a declared extension URI.
     Extensions,
+    /// The AG-UI 1.0 door (RFC 0059 §4): a run's lifecycle and text, the
+    /// thread's messages declared when that drops nothing, human gates as
+    /// interrupts, frontend tools, shared state, A2UI surfaces as
+    /// activities, reasoning and usage — every stream held to the
+    /// protocol's schema and order.
+    AgUi,
     /// Authentication honesty: the card declares exactly what the listener
     /// enforces, the extended card needs a declared credential, and a browser
     /// reaches the agent only from a listed origin.
@@ -82,7 +100,7 @@ pub enum Category {
 
 impl Category {
     /// Every family, in report order: the one list the docs are held to.
-    pub const ALL: [Category; 15] = [
+    pub const ALL: [Category; 16] = [
         Category::Supervisor,
         Category::Security,
         Category::Store,
@@ -91,6 +109,7 @@ impl Category {
         Category::A2aConversation,
         Category::Events,
         Category::Extensions,
+        Category::AgUi,
         Category::Auth,
         Category::McpAuthCore,
         Category::McpTasks,
@@ -110,6 +129,7 @@ impl Category {
             Category::A2aConversation => "a2a-conversation",
             Category::Events => "events",
             Category::Extensions => "extensions",
+            Category::AgUi => "ag-ui",
             Category::Auth => "auth",
             Category::McpAuthCore => "mcp-auth-core",
             Category::McpTasks => "mcp-tasks",
@@ -205,6 +225,7 @@ pub fn family(category: Category) -> Vec<Check> {
         Category::A2aConversation => checks::a2a_conversation::checks(),
         Category::Events => checks::events::checks(),
         Category::Extensions => checks::extensions::checks(),
+        Category::AgUi => checks::agui::checks(),
         Category::Auth => checks::auth::checks(),
         Category::McpAuthCore => checks::mcp_auth_core::checks(),
         Category::McpTasks => checks::mcp_tasks::checks(),

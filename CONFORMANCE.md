@@ -17,7 +17,8 @@ Each check drives the real binary and asserts one contract. The checks are
 grouped into families — the process's exit-code table, the security gates, the
 durable store, crash-and-restore durability, the internal tool registry, the
 core A2A surface, the observation feed of the events extension, the extension
-contract itself, the authentication the card declares, agentd as an OAuth
+contract itself, the AG-UI 1.0 door (every stream held to AG-UI's schema and
+order), the authentication the card declares, agentd as an OAuth
 client, agentd as a client of the MCP Tasks and Skills extensions, the
 fake Company agentd is tested against under the Personal Agent Protocol
 draft, agentd acting for an enrolled person through their IdP
@@ -102,6 +103,19 @@ skip.
 | `extensions/no-bare-agentd-metadata` | every metadata key in every reply is the URI of an extension the card declares; task annotations appear under theirs exactly when that extension is activated |
 | `extensions/structured-input-validation-loop` | the card declares A2A Structured Input (jsonschema_draft 2020-12, not required); a human gate's input-required status carries one input_schema part with an id; a structured_input answer tagged with another id is asked again without a validation_error, data that does not validate is asked again under the same id with a validation_error in the Basic output format, and a valid answer resumes the run with its data |
 | `extensions/a2ui-surface-and-action` | the card declares A2UI 1.0 (its A2A extension: the basic catalog among supportedCatalogIds, acceptsInlineCatalogs false, not required); a ui gate started by a message whose a2uiRendererCapabilities name the basic catalog carries its surface on the input-required status as one DataPart with data a list of A2UI messages and both mediaType and metadata.mimeType application/a2ui+json; an action on another surface is asked again, and an action on its surface resumes the run with the action |
+
+### `ag-ui`
+
+| Check | What it proves |
+|---|---|
+| `ag-ui/lifecycle-and-text` | GET on the door is AgentCapabilities; a run answers 200 text/event-stream, one data line per event, LF only, every event AG-UI 1.0's and in its order: RUN_STARTED declaring protocolVersion 1.0, the answer as a text message, RUN_FINISHED; the same input again starts nothing; a malformed input is a 400 with no stream |
+| `ag-ui/messages-snapshot` | a client re-opening a thread with no messages is given MESSAGES_SNAPSHOT first — each message under the id it was streamed by — one holding the whole thread is given none, and one holding a message agentd never kept is given none, since it would drop that message |
+| `ag-ui/interrupt-and-resume` | a turn's human gate ends the run RUN_FINISHED with the interrupt outcome (its id, reason input_required, the gate's question and responseSchema); a resume entry whose payload the schema refuses raises the same interrupt again, and a valid one resumes the turn to a success |
+| `ag-ui/frontend-tool-round-trip` | a call of a tool the run's input declares streams with its arguments and no result, and the run ends a success whose pendingToolCallIds are exactly those calls; a run continuing the thread without a tool message for each is a 400, and one carrying them resumes the turn with the results |
+| `ag-ui/shared-state` | a workflow's ui.state patches are told as STATE_DELTA against the input's state and a set as STATE_SNAPSHOT, the replayed state equalling the thread's; a run that brings no state is given STATE_SNAPSHOT first, and one bringing the thread's own is told nothing |
+| `ag-ui/a2ui-activity-and-action` | a run whose context carries the A2UI middleware's catalog entry is told a gate's form as ACTIVITY_SNAPSHOT (activityType a2ui-surface, replace, the A2UI operations) before its interrupt, and forwardedProps.a2uiAction on that surface answers the gate |
+| `ag-ui/reasoning` | the capabilities declare reasoning; a reasoning model's readable summary is told as REASONING_START, a reasoning message, REASONING_END before the call or the text it led to, and its encrypted reasoning is never sent — no REASONING_ENCRYPTED_VALUE, no encrypted bytes in the stream or a later snapshot |
+| `ag-ui/usage` | RUN_FINISHED.usage is one TokenUsage per model with the calls' input and output tokens and their total; a run that resumes an interrupted one reports only the calls it made itself, and a run that made no call carries no usage |
 
 ### `auth`
 

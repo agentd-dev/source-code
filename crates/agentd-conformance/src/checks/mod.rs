@@ -6,7 +6,8 @@
 //! (the durable-store contract), [`durability`] (the crash/restore contract),
 //! [`tools`] (the internal tool registry), [`a2a_conversation`] (the core A2A
 //! surface), [`events`] (the observation feed), [`extensions`] (activation and
-//! what an extension may add to a reply), [`auth`] (the card's security
+//! what an extension may add to a reply), [`agui`] (the AG-UI 1.0 door, every
+//! stream held to the protocol), [`auth`] (the card's security
 //! promises held against the listener), [`mcp_auth_core`] (agentd as an
 //! OAuth client: metadata discovery, the issuer, revocation), [`mcp_tasks`]
 //! (agentd as a client of the MCP Tasks extension), [`mcp_skills`] (agentd
@@ -19,6 +20,7 @@
 //! 0003's spend policy).
 
 pub mod a2a_conversation;
+pub mod agui;
 pub mod auth;
 pub mod companies;
 pub mod companies_agent;

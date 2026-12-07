@@ -14,6 +14,7 @@
 //! Module map below. `agentloop` is named to avoid the `loop` keyword.
 
 pub mod a2a; // A2A surface: principals/roles/authorization + durable tasks
+pub mod a2ui; // A2UI 1.0: catalogs, validation of every surface agentd sends, the renderer's actions (RFC 0059 §5)
 #[cfg(feature = "aauth")]
 pub mod aauth; // agent-side AAuth signing for AAuth-protected MCP endpoints
 pub mod agentloop; // the in-child ReAct loop + terminal-status state machine

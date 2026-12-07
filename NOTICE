@@ -40,10 +40,27 @@ version signal.
    them. `the_vendored_draft_matches_upstream_when_present` checks every file
    against the pinned commit.
 
+AG-UI (https://ag-ui.com, https://github.com/ag-ui-protocol/ag-ui): the 1.0
+schema and conformance streams, test input only.
+
+2. `crates/agentd/tests/ag-ui/vendor/**`
+   Commit 5134ca206a97de2ca979fc176f33205f021d4be9, verbatim, as its `PIN`
+   maps it. Licence: **MIT** — see `crates/agentd/tests/ag-ui/vendor/LICENSE`.
+
+A2UI (https://a2ui.org, https://github.com/google/A2UI): the 1.0 schemas
+and basic catalog, compiled into agentd as data — every A2UI surface agentd
+sends is validated against them — and the specification's schema test
+cases, test input only.
+
+3. `crates/agentd/src/a2ui/vendor/**` and `crates/agentd/tests/a2ui/vendor/**`
+   Commit aaf3b14ece0688a1818bd968cf2991ed85899d8e, verbatim, as their `PIN`
+   files map them. Licence: **Apache-2.0** — see the `LICENSE` copied into
+   each, and `crates/agentd/NOTICE`.
+
 These licences are compatible with distributing this repository under the
-AGPL: CC BY 4.0 and Apache-2.0 permit redistribution with attribution, which
+AGPL: CC BY 4.0, MIT and Apache-2.0 permit redistribution with attribution, which
 this notice and the copied LICENSE files provide. No third-party artifact is
-compiled into a release binary as code — the instruction.md registries are
-data inside the SDK, the draft's pages are test input, and the draft's schemas
+compiled into a release binary as code — the instruction.md registries and
+the A2UI schemas and basic catalog are data, the draft's pages are test input, and the draft's schemas
 are read as data by the fake Company, test scaffolding that only debug builds
 and `internal-mocks` builds with `oauth` (and the default `tls`) carry.

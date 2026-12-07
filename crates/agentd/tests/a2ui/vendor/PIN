@@ -1,0 +1,11 @@
+A2UI 1.0 — the specification's schema test cases
+upstream: https://github.com/google/A2UI
+commit:   aaf3b14ece0688a1818bd968cf2991ed85899d8e (2026-12-04)
+licence:  Apache-2.0 (LICENSE, copied from the repository root)
+
+Copied verbatim, unmodified (test input only; no binary carries them):
+
+  cases/*.json                     <- specification/v1_0/test/cases/*.json
+  cases/contact_form_example.jsonl <- specification/v1_0/test/cases/contact_form_example.jsonl
+  cases/testing_catalog.json       <- specification/v1_0/test/testing_catalog.json
+  LICENSE                          <- LICENSE

@@ -7,7 +7,9 @@
 //! `items` (schema), `prefixItems`, `minItems`/`maxItems`, `uniqueItems`,
 //! `minimum`/`maximum`/`exclusiveMinimum`/`exclusiveMaximum`, `multipleOf`,
 //! `minLength`/`maxLength`, `minProperties`/`maxProperties`, `allOf`/`anyOf`/
-//! `oneOf`/`not`, `if`/`then`/`else`, `$ref` to `#/$defs/<name>` /
+//! `oneOf`/`not`, `if`/`then`/`else`, `propertyNames`,
+//! `unevaluatedProperties` (bool or schema, over the properties every
+//! in-place applicator that held evaluated), `$ref` to `#/$defs/<name>` /
 //! `#/definitions/<name>` / `#` (root), boolean schemas, `nullable` (OpenAPI
 //! sugar), `default` (ignored), `format`/`pattern`/`description`/`title`/
 //! `examples`/`$schema`/`$id`/`$comment` (accepted, not enforced — `pattern`
@@ -48,6 +50,13 @@ pub trait Resolver {
     /// Whether `s` matches the regex `pattern`; `None` when the caller has no
     /// check for that pattern.
     fn pattern(&self, pattern: &str, s: &str) -> Option<bool>;
+
+    /// Whether `s` is a valid `format` value; `None` (the default) when the
+    /// caller does not assert that format, which then passes, as the
+    /// specification's annotation-only default says.
+    fn format(&self, _format: &str, _s: &str) -> Option<bool> {
+        None
+    }
 }
 
 /// [`validate`], with `resolver` for references to other documents and for
@@ -107,6 +116,22 @@ pub fn validate_detailed(schema: &Value, value: &Value) -> Result<(), Vec<Miss>>
     let cx = Cx {
         root: schema,
         resolver: None,
+    };
+    let mut errs = Vec::new();
+    let mut depth = 0u32;
+    walk(cx, cx.root, value, "", "", &mut errs, &mut depth);
+    if errs.is_empty() { Ok(()) } else { Err(errs) }
+}
+
+/// [`validate_with`], each violation kept whole as a [`Miss`].
+pub fn validate_detailed_with(
+    schema: &Value,
+    value: &Value,
+    resolver: &dyn Resolver,
+) -> Result<(), Vec<Miss>> {
+    let cx = Cx {
+        root: schema,
+        resolver: Some(resolver),
     };
     let mut errs = Vec::new();
     let mut depth = 0u32;
@@ -181,12 +206,22 @@ pub fn check_schema(schema: &Value) -> Result<(), Vec<String>> {
     if errs.is_empty() { Ok(()) } else { Err(errs) }
 }
 
-const MAX_DEPTH: u32 = 64;
+const MAX_DEPTH: u32 = 160;
 
 fn ptr(path: &str) -> &str {
     if path.is_empty() { "/" } else { path }
 }
 
+/// The properties of an object instance a schema evaluated (2020-12
+/// §11.3): what `unevaluatedProperties` reads.
+type Seen = std::collections::HashSet<String>;
+
+/// Walk `value` against `schema`, recording every violation in `errs`, and
+/// answer the properties this schema and its in-place applicators evaluated:
+/// `properties`, `patternProperties`, `additionalProperties`, a nested
+/// `unevaluatedProperties`, through `$ref`, `allOf`, the `anyOf`/`oneOf`
+/// branches that held (the one a discriminator picked) and `if` with the
+/// branch it chose.
 fn walk(
     cx: Cx<'_>,
     schema: &Value,
@@ -195,18 +230,65 @@ fn walk(
     kp: &str,
     errs: &mut Vec<Miss>,
     depth: &mut u32,
-) {
+) -> Seen {
     if *depth > MAX_DEPTH {
         errs.push(Miss::new(
             kp.to_string(),
             path,
             format!("schema nesting exceeds {MAX_DEPTH}"),
         ));
-        return;
+        return Seen::new();
     }
     *depth += 1;
-    walk_inner(cx, schema, value, path, kp, errs, depth);
+    let seen = walk_inner(cx, schema, value, path, kp, errs, depth);
     *depth -= 1;
+    seen
+}
+
+/// Whether branch `b` cannot hold for `value` because a property `value`
+/// has differs from the `const` the branch gives it (on the branch, behind
+/// its `$ref`, or in an `allOf` member): settled without walking the
+/// branch, which for a `oneOf` over a catalog's functions or components is
+/// the difference between one walk and one per member, at every level of
+/// nesting.
+fn const_mismatch(cx: Cx<'_>, b: &Value, value: &Value, depth: u32) -> bool {
+    let (Some(o), Value::Object(v)) = (b.as_object(), value) else {
+        return false;
+    };
+    if depth > 8 {
+        return false;
+    }
+    if let Some(Value::Object(props)) = o.get("properties")
+        && props.iter().any(|(k, p)| {
+            p.get("const")
+                .is_some_and(|c| v.get(k).is_some_and(|x| x != c))
+        })
+    {
+        return true;
+    }
+    if let Some(Value::String(r)) = o.get("$ref")
+        && let Some((at, t)) = cx.resolve(r)
+        && const_mismatch(at, t, value, depth + 1)
+    {
+        return true;
+    }
+    o.get("allOf")
+        .and_then(Value::as_array)
+        .is_some_and(|a| a.iter().any(|m| const_mismatch(cx, m, value, depth + 1)))
+}
+
+/// The branches of `anyOf`/`oneOf` `subs` worth walking for `value`: all
+/// of them, less those a `const` already rules out — unless that rules out
+/// every one, when all are walked so the errors still explain the miss.
+fn candidates(cx: Cx<'_>, subs: &[Value], value: &Value) -> Vec<usize> {
+    let c: Vec<usize> = (0..subs.len())
+        .filter(|i| !const_mismatch(cx, &subs[*i], value, 0))
+        .collect();
+    if c.is_empty() {
+        (0..subs.len()).collect()
+    } else {
+        c
+    }
 }
 
 fn walk_inner(
@@ -217,16 +299,17 @@ fn walk_inner(
     kp: &str,
     errs: &mut Vec<Miss>,
     depth: &mut u32,
-) {
+) -> Seen {
+    let mut seen = Seen::new();
     let s = match schema {
-        Value::Bool(true) => return,
+        Value::Bool(true) => return seen,
         Value::Bool(false) => {
             errs.push(Miss::new(
                 kp.to_string(),
                 path,
                 "no value is allowed here".to_string(),
             ));
-            return;
+            return seen;
         }
         Value::Object(s) => s,
         _ => {
@@ -235,13 +318,21 @@ fn walk_inner(
                 path,
                 "invalid schema (not an object or boolean)".to_string(),
             ));
-            return;
+            return seen;
         }
     };
     // $ref (draft 2020-12: siblings apply too).
     if let Some(Value::String(r)) = s.get("$ref") {
         match cx.resolve(r) {
-            Some((at, target)) => walk(at, target, value, path, &format!("{kp}/$ref"), errs, depth),
+            Some((at, target)) => seen.extend(walk(
+                at,
+                target,
+                value,
+                path,
+                &format!("{kp}/$ref"),
+                errs,
+                depth,
+            )),
             None => errs.push(Miss::new(
                 format!("{kp}/$ref"),
                 path,
@@ -251,7 +342,7 @@ fn walk_inner(
     }
     // nullable sugar.
     if value.is_null() && s.get("nullable") == Some(&Value::Bool(true)) {
-        return;
+        return seen;
     }
     // type
     if let Some(t) = s.get("type") {
@@ -296,7 +387,7 @@ fn walk_inner(
     }
     // Per-type keywords.
     match value {
-        Value::Object(obj) => object_keywords(cx, s, obj, path, kp, errs, depth),
+        Value::Object(obj) => seen.extend(object_keywords(cx, s, obj, path, kp, errs, depth)),
         Value::Array(arr) => array_keywords(cx, s, arr, path, kp, errs, depth),
         Value::String(st) => string_keywords(cx, s, st, path, kp, errs),
         Value::Number(n) => number_keywords(s, n, path, kp, errs),
@@ -305,7 +396,7 @@ fn walk_inner(
     // Combinators.
     if let Some(Value::Array(all)) = s.get("allOf") {
         for (i, sub) in all.iter().enumerate() {
-            walk(
+            seen.extend(walk(
                 cx,
                 sub,
                 value,
@@ -313,17 +404,17 @@ fn walk_inner(
                 &format!("{kp}/allOf/{i}"),
                 errs,
                 depth,
-            );
+            ));
         }
     }
     if let Some(Value::Array(any)) = s.get("anyOf") {
         let mut best: Option<Vec<Miss>> = None;
         let mut matched = false;
-        for (i, sub) in any.iter().enumerate() {
+        for i in candidates(cx, any, value) {
             let mut e = Vec::new();
-            walk(
+            let got = walk(
                 cx,
-                sub,
+                &any[i],
                 value,
                 path,
                 &format!("{kp}/anyOf/{i}"),
@@ -332,9 +423,8 @@ fn walk_inner(
             );
             if e.is_empty() {
                 matched = true;
-                break;
-            }
-            if best.as_ref().is_none_or(|b| e.len() < b.len()) {
+                seen.extend(got);
+            } else if !matched && best.as_ref().is_none_or(|b| e.len() < b.len()) {
                 best = Some(e);
             }
         }
@@ -349,14 +439,68 @@ fn walk_inner(
             ));
         }
     }
-    if let Some(Value::Array(one)) = s.get("oneOf") {
+    // A discriminated `oneOf` (OpenAPI's `discriminator`, which A2UI's
+    // catalogs carry) is walked down the one branch whose `const` the
+    // value's tag names, so a miss is that branch's own errors rather than
+    // the nearest of every branch's.
+    let picked = s
+        .get("discriminator")
+        .and_then(|d| d.get("propertyName"))
+        .and_then(Value::as_str)
+        .zip(s.get("oneOf").and_then(Value::as_array))
+        .and_then(|(prop, one)| Some((prop, one, value.get(prop)?)));
+    let mut discriminated = false;
+    if let Some((prop, one, tag)) = picked {
+        let consts: Vec<(usize, Option<Value>)> = one
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (i, branch_const(cx, b, prop, 0)))
+            .collect();
+        let hits: Vec<usize> = consts
+            .iter()
+            .filter(|(_, c)| c.as_ref() == Some(tag))
+            .map(|(i, _)| *i)
+            .collect();
+        match hits.as_slice() {
+            [i] => {
+                // The branch's annotations stand even when it fails: the
+                // `oneOf` fails with it, and its own errors say why, not
+                // its properties read back as unknown.
+                seen.extend(walk(
+                    cx,
+                    &one[*i],
+                    value,
+                    path,
+                    &format!("{kp}/oneOf/{i}"),
+                    errs,
+                    depth,
+                ));
+                discriminated = true;
+            }
+            [] => {
+                let known: Vec<String> = consts
+                    .iter()
+                    .filter_map(|(_, c)| c.as_ref().map(short))
+                    .collect();
+                errs.push(Miss::new(
+                    format!("{kp}/discriminator"),
+                    path,
+                    format!("{prop} {} is not one of {}", short(tag), known.join(", ")),
+                ));
+                discriminated = true;
+            }
+            _ => {}
+        }
+    }
+    if let Some(Value::Array(one)) = s.get("oneOf").filter(|_| !discriminated) {
         let mut n = 0;
         let mut best: Option<Vec<Miss>> = None;
-        for (i, sub) in one.iter().enumerate() {
+        let mut held = Seen::new();
+        for i in candidates(cx, one, value) {
             let mut e = Vec::new();
-            walk(
+            let got = walk(
                 cx,
-                sub,
+                &one[i],
                 value,
                 path,
                 &format!("{kp}/oneOf/{i}"),
@@ -365,11 +509,14 @@ fn walk_inner(
             );
             if e.is_empty() {
                 n += 1;
+                held.extend(got);
             } else if best.as_ref().is_none_or(|b| e.len() < b.len()) {
                 best = Some(e);
             }
         }
-        if n != 1 {
+        if n == 1 {
+            seen.extend(held);
+        } else {
             errs.push(Miss::new(
                 format!("{kp}/oneOf"),
                 path,
@@ -400,10 +547,104 @@ fn walk_inner(
     }
     if let Some(cond) = s.get("if") {
         let mut e = Vec::new();
-        walk(cx, cond, value, path, &format!("{kp}/if"), &mut e, depth);
-        let key = if e.is_empty() { "then" } else { "else" };
+        let got = walk(cx, cond, value, path, &format!("{kp}/if"), &mut e, depth);
+        let key = if e.is_empty() {
+            seen.extend(got);
+            "then"
+        } else {
+            "else"
+        };
         if let Some(b) = s.get(key) {
-            walk(cx, b, value, path, &format!("{kp}/{key}"), errs, depth);
+            seen.extend(walk(
+                cx,
+                b,
+                value,
+                path,
+                &format!("{kp}/{key}"),
+                errs,
+                depth,
+            ));
+        }
+    }
+    if let (Some(un), Value::Object(obj)) = (s.get("unevaluatedProperties"), value) {
+        for (k, v) in obj.iter().filter(|(k, _)| !seen.contains(k.as_str())) {
+            match un {
+                Value::Bool(false) => errs.push(Miss::new(
+                    format!("{kp}/unevaluatedProperties"),
+                    path,
+                    format!("unknown property {k:?}"),
+                )),
+                sub @ Value::Object(_) => {
+                    walk(
+                        cx,
+                        sub,
+                        v,
+                        &format!("{path}/{}", escape(k)),
+                        &format!("{kp}/unevaluatedProperties"),
+                        errs,
+                        depth,
+                    );
+                }
+                _ => {}
+            }
+        }
+        // Everything is evaluated now, for a schema this one sits in.
+        seen.extend(obj.keys().cloned());
+    }
+    seen
+}
+
+/// The `const` a `oneOf` branch gives property `prop`: on the branch, behind
+/// its `$ref`, or in one of its `allOf` members.
+fn branch_const(cx: Cx<'_>, b: &Value, prop: &str, depth: u32) -> Option<Value> {
+    if depth > 8 {
+        return None;
+    }
+    let o = b.as_object()?;
+    if let Some(c) = o
+        .get("properties")
+        .and_then(|p| p.get(prop))
+        .and_then(|p| p.get("const"))
+    {
+        return Some(c.clone());
+    }
+    if let Some(Value::String(r)) = o.get("$ref")
+        && let Some((at, t)) = cx.resolve(r)
+        && let Some(c) = branch_const(at, t, prop, depth + 1)
+    {
+        return Some(c);
+    }
+    o.get("allOf")?
+        .as_array()?
+        .iter()
+        .find_map(|m| branch_const(cx, m, prop, depth + 1))
+}
+
+/// Whether property name `k` matches the `patternProperties` pattern
+/// `pat`: a literal shape here, any other through the resolver's check —
+/// one it has no check for is a violation, as for `pattern`. Without a
+/// resolver a regex pattern is not enforced, and matches.
+fn property_pattern_matches(
+    cx: Cx<'_>,
+    pat: &str,
+    k: &str,
+    kp: &str,
+    path: &str,
+    errs: &mut Vec<Miss>,
+) -> bool {
+    if is_literal_pattern(pat) {
+        return literal_pattern_matches(pat, k);
+    }
+    match cx.resolver.map(|r| r.pattern(pat, k)) {
+        None => true,
+        Some(Some(m)) => m,
+        Some(None) => {
+            errs.push(Miss::new(
+                kp.to_string(),
+                path,
+                format!("no check for pattern {pat:?}"),
+            ));
+            false
         }
     }
 }
@@ -416,7 +657,8 @@ fn object_keywords(
     kp: &str,
     errs: &mut Vec<Miss>,
     depth: &mut u32,
-) {
+) -> Seen {
+    let mut seen = Seen::new();
     if let Some(Value::Array(req)) = s.get("required") {
         for r in req {
             if let Some(r) = r.as_str()
@@ -438,6 +680,7 @@ fn object_keywords(
         let mut covered = false;
         if let Some(sub) = props.and_then(|p| p.get(k)) {
             covered = true;
+            seen.insert(k.clone());
             walk(
                 cx,
                 sub,
@@ -450,8 +693,16 @@ fn object_keywords(
         }
         if let Some(pp) = pattern_props {
             for (pat, sub) in pp {
-                if literal_pattern_matches(pat, k) {
+                if property_pattern_matches(
+                    cx,
+                    pat,
+                    k,
+                    &format!("{kp}/patternProperties"),
+                    path,
+                    errs,
+                ) {
                     covered = true;
+                    seen.insert(k.clone());
                     walk(
                         cx,
                         sub,
@@ -465,23 +716,41 @@ fn object_keywords(
             }
         }
         if !covered {
+            if additional.is_some() {
+                seen.insert(k.clone());
+            }
             match additional {
                 Some(Value::Bool(false)) => errs.push(Miss::new(
                     format!("{kp}/additionalProperties"),
                     path,
                     format!("unknown property {k:?}"),
                 )),
-                Some(sub @ Value::Object(_)) => walk(
-                    cx,
-                    sub,
-                    v,
-                    &child,
-                    &format!("{kp}/additionalProperties"),
-                    errs,
-                    depth,
-                ),
+                Some(sub @ Value::Object(_)) => {
+                    walk(
+                        cx,
+                        sub,
+                        v,
+                        &child,
+                        &format!("{kp}/additionalProperties"),
+                        errs,
+                        depth,
+                    );
+                }
                 _ => {}
             }
+        }
+    }
+    if let Some(names) = s.get("propertyNames") {
+        for k in obj.keys() {
+            walk(
+                cx,
+                names,
+                &Value::String(k.clone()),
+                &format!("{path}/{}", escape(k)),
+                &format!("{kp}/propertyNames"),
+                errs,
+                depth,
+            );
         }
     }
     if let Some(n) = s.get("minProperties").and_then(Value::as_u64)
@@ -519,6 +788,7 @@ fn object_keywords(
             }
         }
     }
+    seen
 }
 
 fn array_keywords(
@@ -555,7 +825,7 @@ fn array_keywords(
                 ));
             }
             Some(sub @ (Value::Object(_) | Value::Bool(_))) => {
-                walk(cx, sub, v, &child, &format!("{kp}/items"), errs, depth)
+                walk(cx, sub, v, &child, &format!("{kp}/items"), errs, depth);
             }
             _ => {}
         }
@@ -655,6 +925,15 @@ fn string_keywords(
                 format!("no check for pattern {p:?}"),
             )),
         }
+    }
+    if let Some(Value::String(f)) = s.get("format")
+        && cx.resolver.and_then(|r| r.format(f, st)) == Some(false)
+    {
+        errs.push(Miss::new(
+            format!("{kp}/format"),
+            path,
+            format!("is not a valid {f}"),
+        ));
     }
 }
 
@@ -1181,6 +1460,77 @@ mod tests {
         assert!(validate(&event, &json!({"other": "x"})).is_ok());
         let e = validate_with(&json!({"$ref": "nope.schema.json"}), &json!(1), &two).unwrap_err();
         assert!(e[0].contains("unresolvable $ref"), "{e:?}");
+    }
+
+    /// `unevaluatedProperties` sees what every in-place applicator that held
+    /// evaluated — `allOf`, the matching `oneOf` branch, `$ref` — and no more;
+    /// `propertyNames` holds each key; a regex `patternProperties` and a
+    /// `format` go through the resolver.
+    #[test]
+    fn unevaluated_properties_property_names_and_formats() {
+        let s = json!({
+            "$defs": {"common": {"properties": {"id": {"type": "string"}}, "required": ["id"]}},
+            "allOf": [
+                {"$ref": "#/$defs/common"},
+                {"oneOf": [
+                    {"properties": {"kind": {"const": "a"}, "x": {"type": "number"}}, "required": ["kind"]},
+                    {"properties": {"kind": {"const": "b"}, "y": {"type": "string"}}, "required": ["kind"]}
+                ]}
+            ],
+            "unevaluatedProperties": false
+        });
+        ok(&s, &json!({"id": "1", "kind": "a", "x": 1}));
+        ok(&s, &json!({"id": "1", "kind": "b", "y": "s"}));
+        // `y` belongs to the branch that did not match.
+        let e = bad(&s, &json!({"id": "1", "kind": "a", "y": "s"}));
+        assert_eq!(e, ["/: unknown property \"y\""]);
+        let e = bad(&s, &json!({"id": "1", "kind": "a", "z": 1}));
+        assert_eq!(e, ["/: unknown property \"z\""]);
+        // A nested unevaluatedProperties evaluates everything below it.
+        let open =
+            json!({"allOf": [{"unevaluatedProperties": true}], "unevaluatedProperties": false});
+        ok(&open, &json!({"q": 1}));
+        let names = json!({"propertyNames": {"not": {"pattern": "^@"}}});
+        ok(&names, &json!({"a": 1}));
+        let e = bad(&names, &json!({"@a": 1}));
+        assert!(e[0].starts_with("/@a: must not match"), "{e:?}");
+
+        struct Rx;
+        impl Resolver for Rx {
+            fn document(&self, _: &str) -> Option<&Value> {
+                None
+            }
+            fn pattern(&self, p: &str, s: &str) -> Option<bool> {
+                (p == "^[a-z][a-z0-9]*$").then(|| {
+                    s.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+                        && s.chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                })
+            }
+            fn format(&self, f: &str, s: &str) -> Option<bool> {
+                (f == "uri").then(|| s.contains(':'))
+            }
+        }
+        let pp = json!({
+            "patternProperties": {"^[a-z][a-z0-9]*$": {"type": "integer"}},
+            "additionalProperties": false,
+            "properties": {"Url": {"type": "string", "format": "uri"}}
+        });
+        assert!(validate_with(&pp, &json!({"a1": 1, "Url": "https://x"}), &Rx).is_ok());
+        let e = validate_with(&pp, &json!({"A": 1}), &Rx).unwrap_err();
+        assert_eq!(e, ["/: unknown property \"A\""]);
+        let e = validate_with(&pp, &json!({"a": "s", "Url": "nope"}), &Rx).unwrap_err();
+        assert_eq!(e.len(), 2, "{e:?}");
+        assert!(e.iter().any(|m| m == "/Url: is not a valid uri"), "{e:?}");
+        // No resolver: the regex pattern and the format are not enforced.
+        assert!(validate(&pp, &json!({"A": 1})).is_ok());
+        assert!(validate(&json!({"format": "uri"}), &json!("nope")).is_ok());
+        let unchecked = json!({"patternProperties": {"^x+$": {}}, "additionalProperties": false});
+        let e = validate_with(&unchecked, &json!({"xx": 1}), &Rx).unwrap_err();
+        assert!(
+            e.iter().any(|m| m.contains("no check for pattern")),
+            "{e:?}"
+        );
     }
 
     #[test]

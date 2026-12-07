@@ -51,3 +51,27 @@ repository is https://github.com/ag-ui-protocol/ag-ui.
 The schema and the streams are test input only: agentd's tests validate every
 event the door emits against the schema and replay the streams through the
 stream-order check (`src/a2a/agui/verify.rs`). No binary carries them.
+
+A2UI, the Agent-to-User Interface specification (https://a2ui.org), whose
+repository is https://github.com/google/A2UI.
+
+`src/a2ui/vendor/**`
+   The 1.0 specification's JSON Schemas and its basic catalog, copied
+   verbatim at commit aaf3b14ece0688a1818bd968cf2991ed85899d8e (2026-12-04),
+   which `src/a2ui/vendor/PIN` names with the upstream path of every file
+   (`specification/v1_0/json/*.json`, `catalogs/basic/v1/catalog.json`).
+   The files are unmodified.
+   Licence: **Apache-2.0**. The full text is at `src/a2ui/vendor/LICENSE`,
+   copied alongside the files as that licence requires. The repository
+   carries no NOTICE file of its own.
+
+`tests/a2ui/vendor/**`
+   The same commit's schema test cases (`specification/v1_0/test/cases/`
+   and `specification/v1_0/test/testing_catalog.json`), unmodified, under
+   the same licence (`tests/a2ui/vendor/LICENSE`).
+
+Unlike the material above, the schemas and the basic catalog are compiled
+into agentd as data (`include_str!` in `src/a2ui/mod.rs`): every surface
+agentd sends is validated against them, and the basic catalog is the one
+it offers. Every binary built from this crate carries them, and this
+notice with them. The test cases are test input only.

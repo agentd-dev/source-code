@@ -1,0 +1,17 @@
+A2UI 1.0
+upstream: https://github.com/google/A2UI
+commit:   aaf3b14ece0688a1818bd968cf2991ed85899d8e (2026-12-04)
+licence:  Apache-2.0 (LICENSE, copied from the repository root)
+
+Copied verbatim, unmodified, and compiled into agentd as data (include_str!):
+
+  agent_to_renderer.json        <- specification/v1_0/json/agent_to_renderer.json
+  agent_to_renderer_list.json   <- specification/v1_0/json/agent_to_renderer_list.json
+  renderer_to_agent.json        <- specification/v1_0/json/renderer_to_agent.json
+  renderer_to_agent_list.json   <- specification/v1_0/json/renderer_to_agent_list.json
+  common_types.json             <- specification/v1_0/json/common_types.json
+  catalog_definition.json       <- specification/v1_0/json/catalog_definition.json
+  agent_capabilities.json       <- specification/v1_0/json/agent_capabilities.json
+  renderer_capabilities.json    <- specification/v1_0/json/renderer_capabilities.json
+  basic_catalog.json            <- catalogs/basic/v1/catalog.json
+  LICENSE                       <- LICENSE

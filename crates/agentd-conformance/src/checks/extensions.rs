@@ -53,6 +53,12 @@ pub fn checks() -> Vec<Check> {
             desc: "the card declares A2A Structured Input (jsonschema_draft 2020-12, not required); a human gate's input-required status carries one input_schema part with an id; a structured_input answer tagged with another id is asked again without a validation_error, data that does not validate is asked again under the same id with a validation_error in the Basic output format, and a valid answer resumes the run with its data",
             run: structured_input_validation_loop,
         },
+        Check {
+            id: "extensions/a2ui-surface-and-action",
+            category: Category::Extensions,
+            desc: "the card declares A2UI 1.0 (its A2A extension: the basic catalog among supportedCatalogIds, acceptsInlineCatalogs false, not required); a ui gate started by a message whose a2uiRendererCapabilities name the basic catalog carries its surface on the input-required status as one DataPart with data a list of A2UI messages and both mediaType and metadata.mimeType application/a2ui+json; an action on another surface is asked again, and an action on its surface resumes the run with the action",
+            run: a2ui_surface_and_action,
+        },
     ]
 }
 
@@ -193,6 +199,133 @@ fn structured_input_validation_loop(h: &Harness) -> Outcome {
         }
         if std::time::Instant::now() > deadline {
             return Outcome::fail(format!("the run never completed after a valid answer: {t}"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
+}
+
+/// A2UI's A2A extension URI, and what its parts and catalogs are named.
+const A2UI: &str = "https://a2ui.org/a2a-extension/a2ui/v1.0";
+const A2UI_MIME: &str = "application/a2ui+json";
+const A2UI_BASIC: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+
+fn a2ui_surface_and_action(h: &Harness) -> Outcome {
+    let tmp = h.tempdir();
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let cfg = write_file(
+        &tmp,
+        "agentd.yaml",
+        &format!(
+            "\
+             agent:\n  name: a2ui-conf\n  instruction: test\n  preflight: never\n\
+             intelligence:\n  endpoints: http://127.0.0.1:1/v1\n  model: mock\n\
+             store:\n  kind: memory\n\
+             a2a:\n  listen: http://127.0.0.1:{port}\n\
+             lifecycle:\n  run_until: drained\n\
+             workflows:\n  - name: form\n    steps:\n      s: {{kind: manual}}\n      \
+             f: {{kind: ui, depends_on: [s], surface: f, text: \"Pick\", await: action, components: [{{id: root, component: Button, child: t, action: {{event: {{name: go}}}}}}, {{id: t, component: Text, text: Go}}]}}\n      \
+             e: {{kind: finish, depends_on: [f], output: \"action={{{{ steps.f.output.name }}}}\"}}\n"
+        ),
+    );
+    let _daemon = h.spawn(&["--config", &cfg]);
+    wait_ready(&addr);
+    let addr = addr.as_str();
+
+    let card = get_card(addr);
+    let Some(ext) = card["capabilities"]["extensions"]
+        .as_array()
+        .and_then(|a| a.iter().find(|e| e["uri"] == A2UI))
+    else {
+        return Outcome::fail(format!("the card does not declare {A2UI}: {card}"));
+    };
+    if !ext["params"]["supportedCatalogIds"]
+        .as_array()
+        .is_some_and(|c| c.contains(&json!(A2UI_BASIC)))
+        || ext["params"]["acceptsInlineCatalogs"] != false
+        || ext["required"] == true
+    {
+        return Outcome::fail(format!(
+            "the declaration lists the basic catalog, accepts no inline catalogs and is not required: {ext}"
+        ));
+    }
+
+    let uri = command_uri(&card);
+    let mut params =
+        crate::checks::util::command_send_params("workflow.run", &json!({"workflow": "form"}));
+    params["message"]["metadata"] =
+        json!({"a2uiRendererCapabilities": {"1.0": {"supportedCatalogIds": [A2UI_BASIC]}}});
+    let started: Value = serde_json::from_str(&post(
+        addr,
+        &rpc_body(1, "SendMessage", params),
+        &[("A2A-Extensions", &uri)],
+    ))
+    .unwrap_or(Value::Null);
+    let Some(task) = crate::checks::util::task_of(&started)["id"]
+        .as_str()
+        .map(str::to_string)
+    else {
+        return Outcome::fail(format!("workflow.run answered with no task: {started}"));
+    };
+    let get = |id: i64| crate::checks::util::rpc(addr, id, "GetTask", json!({"id": task}));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let gate = loop {
+        let t = get(2);
+        if t["status"]["state"] == "TASK_STATE_INPUT_REQUIRED" {
+            break t;
+        }
+        if std::time::Instant::now() > deadline {
+            return Outcome::fail(format!("the gate never opened: {t}"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    };
+    let surfaces: Vec<&Value> = gate["status"]["message"]["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["mediaType"] == A2UI_MIME)
+        .collect();
+    if surfaces.len() != 1
+        || surfaces[0]["metadata"]["mimeType"] != A2UI_MIME
+        || surfaces[0]["data"][0]["version"] != "1.0"
+        || surfaces[0]["data"][0]["createSurface"]["surfaceId"] != "f"
+    {
+        return Outcome::fail(format!(
+            "one application/a2ui+json DataPart, both spellings, data a list painting surface f: {gate}"
+        ));
+    }
+    let act = |rid: i64, surface: &str| -> Value {
+        let params = json!({
+            "message": {
+                "role": "ROLE_USER",
+                "messageId": crate::checks::util::message_id(),
+                "taskId": task,
+                "parts": [{"data": [{"version": "1.0", "action": {"name": "go", "surfaceId": surface,
+                    "sourceComponentId": "root", "timestamp": "2026-12-06T10:00:00Z", "context": {}}}],
+                    "metadata": {"mimeType": A2UI_MIME}}],
+            },
+            "configuration": {"returnImmediately": true},
+        });
+        let r = crate::checks::util::rpc(addr, rid, "SendMessage", params);
+        r.get("task").cloned().unwrap_or(r)
+    };
+    let wrong = act(3, "not-f");
+    if wrong["status"]["state"] != "TASK_STATE_INPUT_REQUIRED" {
+        return Outcome::fail(format!(
+            "an action on another surface is asked again: {wrong}"
+        ));
+    }
+    act(4, "f");
+    loop {
+        let t = get(5);
+        if t["status"]["state"] == "TASK_STATE_COMPLETED" {
+            return Outcome::require(
+                t.to_string().contains("action=go"),
+                format!("the run resumes with the action: {t}"),
+            );
+        }
+        if std::time::Instant::now() > deadline {
+            return Outcome::fail(format!("the run never completed after the action: {t}"));
         }
         std::thread::sleep(std::time::Duration::from_millis(80));
     }

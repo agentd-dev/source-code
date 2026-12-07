@@ -10789,6 +10789,7 @@ pub fn validate(loaded: &Loaded) -> Diagnostics {
             "signing_in",
             "memory",
             "agents_md",
+            "ui_state",
             "caller",
         ];
         let mut check = |what: String, src: &str, is_default_slot: bool| {

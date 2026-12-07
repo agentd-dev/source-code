@@ -563,6 +563,11 @@ pub struct TurnSpec {
     /// Tool names that ROUND-TRIP to the supervisor (internal + mapped).
     #[serde(default)]
     pub internal: Vec<String>,
+    /// Of `internal`, the user's application's own tools (RFC 0059 §4.4): the
+    /// worker names a round's calls of them before it makes the first, so
+    /// the supervisor holds them all while the first waits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_tools: Vec<String>,
     /// MCP-class tools the child calls itself: tool name → (server, wire tool).
     #[serde(default)]
     pub mcp_routes: std::collections::BTreeMap<String, (String, String)>,

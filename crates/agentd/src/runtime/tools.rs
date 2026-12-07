@@ -140,6 +140,14 @@ impl Runtime {
             self.child_tool_outcome(node, id, name, outcome);
             return;
         }
+        // A call of the application's own tool (RFC 0059 §4.4): the
+        // application runs it, never agentd — no grant, policy or schema of
+        // agentd's names it.
+        #[cfg(feature = "a2a")]
+        if let Some(outcome) = self.client_tool_call(node, id, name, &args) {
+            self.child_tool_outcome(node, id, name, outcome);
+            return;
+        }
         self.child_log(node).info("tool.request", json!({"node": node.0, "req": id, "tool": name, "caller": caller.label(), "args": if self.log.content_capture() { args.clone() } else { Value::Null }}));
         // A delegated server's tool is used where the turn's plan or the
         // subagent's spawn offered it alone — `tools:` and `servers:` held
@@ -2132,6 +2140,7 @@ impl Runtime {
             messages,
             tools: Vec::new(),
             internal: Vec::new(),
+            client_tools: Vec::new(),
             mcp_routes: Default::default(),
             output_schema,
             max_rounds: 3,
@@ -2170,6 +2179,8 @@ impl Runtime {
     /// subagents on their result, thinks on their TurnDone; `await`
     /// conditions and run waits are polled here.
     pub(crate) fn poll_pending(&mut self) {
+        #[cfg(feature = "a2a")]
+        self.prune_client_tools();
         if self.pending.is_empty() {
             return;
         }
@@ -2258,7 +2269,8 @@ impl Runtime {
                 | PendingKind::CompanySignIn { .. }
                 | PendingKind::CompanyOperation { .. }
                 | PendingKind::CompanyDirect { .. }
-                | PendingKind::Consent { .. } => {}
+                | PendingKind::Consent { .. }
+                | PendingKind::ClientTool { .. } => {}
             }
         }
         for (target, v, e) in done {

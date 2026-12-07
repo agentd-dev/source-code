@@ -1263,7 +1263,7 @@ An expression is a path first and CEL second. Bare paths (`{{instance}}`,
 feature, with two helpers CEL lacks: `take(list, n)` and `join(list, sep)`.
 The data names are `instance`, `instruction`, `agents_md`, `workflows`,
 `endpoints`, `egress_closed`, `streams`, `templates`, `skills`, `peers`,
-`signals`, `signing_in`, `memory`, `tools.internal` and `caller`. `caller` is
+`signals`, `signing_in`, `memory`, `tools.internal`, `ui_state` and `caller`. `caller` is
 the work's caller: `principal`, and — for a conversation or run an A2A
 caller started under an issuer that names `claims` — each claim by its name
 ([Call the platform back](platform-callers.md#call-the-platform-back)).
@@ -1271,6 +1271,9 @@ caller started under an issuer that names `claims` — each claim by its name
 the MCP servers a person is signing in to
 ([Sign in on use](authentication.md#sign-in-on-use)). `agents_md` is the list of
 `agent.workspace`'s AGENTS.md files, root first, each `{path, text}`.
+`ui_state.json` is the conversation's [shared state](ag-ui.md#shared-state) as
+JSON text (at most 16 KiB), empty when the thread has none: data the
+application supplied, which the built-in template introduces as such, last.
 `endpoints` is the operator's `mcp.servers`, `a2a.peers` and
 `http.endpoints`, each `{name, kind, tags, tags_text, tools, tools_text,
 rate}`, where `kind` is `mcp`, `peer` or `http`.

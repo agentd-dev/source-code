@@ -416,6 +416,7 @@ impl Runtime {
                     }
                 }
             }
+            "ui.state" => self.ui_state_step(run_id, step_id, spec),
             "mcp.resource" => self.step_mcp_resource(run_id, step_id, spec),
             #[cfg(feature = "a2a")]
             "a2a.delegate" => self.step_a2a_delegate(run_id, step_id, spec),

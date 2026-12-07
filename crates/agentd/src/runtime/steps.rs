@@ -2561,9 +2561,9 @@ impl Runtime {
                 self.nested_start(run_id, step_id, &step, &spec)
             }
             "wait" | "join" | "workflow" | "message" | "workflow.signal" | "workflow.wait"
-            | "workflow.cancel" | "subagent" | "human" | "ui" | "mcp.resource" | "a2a.delegate"
-            | "a2a.send" | "a2a.wait" | "classify" | "extract" | "summarize" | "judge"
-            | "route" | "decide" => {
+            | "workflow.cancel" | "subagent" | "human" | "ui" | "ui.state" | "mcp.resource"
+            | "a2a.delegate" | "a2a.send" | "a2a.wait" | "classify" | "extract" | "summarize"
+            | "judge" | "route" | "decide" => {
                 self.execute_orchestration_step(run_id, step_id, &step, &spec, &data, &step_caller)
             }
             "switch" => {
@@ -2805,6 +2805,9 @@ impl Runtime {
                     #[cfg(not(feature = "xaa"))]
                     PendingKind::Consent { id } => json!({"kind": "consent", "gate": id}),
                     PendingKind::Run { run, .. } => json!({"kind": "run", "run": run}),
+                    PendingKind::ClientTool { task, call } => {
+                        json!({"kind": "client_tool", "task": task, "call": call})
+                    }
                     PendingKind::Await {
                         condition,
                         deadline_ms,
@@ -3055,6 +3058,20 @@ impl Runtime {
         #[cfg(not(feature = "a2a"))]
         let run_task: Option<String> = None;
         self.fit_ui_render(run_task.as_deref(), &mut tools, &mut internal);
+        // The caller's application's own tools (RFC 0059 §4.4), for a step
+        // that takes tools and names none: a step's `tools` list is the
+        // whole of what it may call.
+        #[allow(unused_mut)]
+        let mut client_tools: Vec<String> = Vec::new();
+        #[cfg(feature = "a2a")]
+        if !is_think && spec.get("tools").is_none() {
+            self.fit_client_tools(
+                run_task.as_deref(),
+                &mut tools,
+                &mut internal,
+                &mut client_tools,
+            );
+        }
         let servers: Vec<String> = match listed {
             Some(listed) => listed,
             None => routes
@@ -3167,6 +3184,7 @@ impl Runtime {
             messages,
             tools,
             internal,
+            client_tools: client_tools.clone(),
             mcp_routes: routes,
             output_schema,
             max_rounds: if is_think { 3 } else { 0 },

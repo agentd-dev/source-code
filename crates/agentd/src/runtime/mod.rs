@@ -21,6 +21,8 @@ pub mod audit;
 mod binding_report; // the consumer-alignment report, off the loop (RFC-0028 §3.3)
 pub mod breaker;
 pub mod children;
+#[cfg(feature = "a2a")]
+pub(crate) mod client_tools; // the application's own tools: offered, parked, answered (RFC 0059 §4.4)
 pub(crate) mod companies; // who reaches a Company's tools, and only through the supervisor (RFC 0047)
 #[cfg(feature = "companies")]
 pub(crate) mod company_calls; // a Company's agent and APIs, its conversation stream (RFC 0047 §5.5.7–§5.5.8)
@@ -79,6 +81,7 @@ pub mod timers;
 pub mod tools;
 pub mod turns;
 pub(crate) mod ui; // A2UI surfaces painted on tasks: ui.render, the ui node, gates asked as forms (RFC 0059 §5)
+pub(crate) mod ui_state; // a thread's shared state: the caller's input, the ui.state node, deltas (RFC 0059 §4.4)
 pub mod waits;
 #[cfg(feature = "a2a")]
 pub mod webhooks;
@@ -986,6 +989,7 @@ pub fn run_with(loaded: &Loaded, args: &[String], env: &[(String, String)], opts
         a2ui_surfaces: Default::default(),
         #[cfg(feature = "a2a")]
         a2ui_painted: Default::default(),
+        ui_state_log: Default::default(),
         #[cfg(feature = "a2a")]
         tasks_swept: Instant::now(),
         #[cfg(feature = "a2a")]

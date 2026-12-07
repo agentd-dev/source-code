@@ -28,14 +28,27 @@ use crate::runtime::reactor::{PendingKind, Runtime};
 /// A read the AG-UI transport asks of the loop.
 #[derive(Debug)]
 pub enum AguiAsk {
-    /// The thread `thread`: which of `ids` agentd holds, and its open gates.
-    Thread { thread: String, ids: Vec<String> },
+    /// The thread `thread`: which of `ids` agentd holds, its open gates, the
+    /// calls of the application's tools it waits on — and why `tools`, the
+    /// run's frontend tools, cannot be offered, when they cannot.
+    Thread {
+        thread: String,
+        ids: Vec<String>,
+        tools: Vec<Value>,
+    },
     /// The tasks `tasks` on thread `thread`, and what their work said since
     /// `since_ms`.
     View {
         thread: String,
         tasks: Vec<String>,
         since_ms: u64,
+    },
+    /// The thread's shared state (RFC 0059 §4.4): with `state`, the caller's
+    /// value replaces it — a run's input `state` — and the answer is the
+    /// state as it then stands, `{rev, doc, log}`.
+    State {
+        thread: String,
+        state: Option<Value>,
     },
 }
 
@@ -75,14 +88,57 @@ impl Runtime {
             reply,
         } = req;
         let out = match ask {
-            AguiAsk::Thread { thread, ids } => self.agui_thread(&principal, &thread, &ids),
+            AguiAsk::Thread { thread, ids, tools } => {
+                let mut v = self.agui_thread(&principal, &thread, &ids);
+                if let Some(why) = self.client_tools_refusal(&tools) {
+                    v["tools_refused"] = json!(why);
+                }
+                v
+            }
             AguiAsk::View {
                 thread,
                 tasks,
                 since_ms,
             } => self.agui_view(&principal, &thread, &tasks, since_ms),
+            AguiAsk::State { thread, state } => self.agui_state(&principal, &thread, state),
         };
         let _ = reply.send(out);
+    }
+
+    /// The shared state of `principal`'s thread `thread`, after the caller's
+    /// `state` replaced it when there is one. Writing names the thread as
+    /// sending a message to it does — its owner's, bound in its namespace —
+    /// so a caller never writes another's state; a read of a thread the
+    /// caller never used is the empty state.
+    fn agui_state(&mut self, principal: &Principal, thread: &str, state: Option<Value>) -> Value {
+        if thread == crate::context::ROOT {
+            return json!({"_error": {"code": crate::a2a::errors::INVALID_PARAMS,
+                "message": "the root context is the agent's own, not a thread"}});
+        }
+        let Some(state) = state else {
+            return match self.conversation_named(principal, thread) {
+                Some(key) => self.ui_state_view(&key),
+                None => json!({"rev": 0, "doc": {}, "log": []}),
+            };
+        };
+        let key = match self.resolve_context(principal, thread) {
+            Ok(k) => k,
+            Err(e) => return e,
+        };
+        if !principal.is_operator()
+            && let Err(e) = self
+                .contexts
+                .conversation_for(&key, &principal.id, Some(thread))
+        {
+            return json!({"_error": {"code": crate::a2a::errors::PERMISSION_DENIED, "message": e}});
+        }
+        let who = (!principal.is_operator()).then_some(principal.id.as_str());
+        let rev = self.ui_state_set_by(&key, who, state);
+        self.log.info(
+            "a2a.agui.state",
+            json!({"thread": thread, "principal": principal.id, "rev": rev}),
+        );
+        self.ui_state_view(&key)
     }
 
     /// `{held: [ids], gates: [gate…]}` for `principal`'s thread `thread`.
@@ -96,12 +152,35 @@ impl Runtime {
             .iter()
             .filter(|id| mine.iter().any(|t| t.holds_inbound(id)))
             .collect();
+        // A task that waits for the application to answer its tools' calls
+        // is no gate: the run that told the calls ended a success, and the
+        // next one's tool messages answer them (RFC 0059 §4.4).
         let gates: Vec<Value> = mine
             .iter()
             .filter(|t| matches!(t.state, State::InputRequired | State::AuthRequired))
+            .filter(|t| !self.waits_on_client_only(t))
             .map(|t| self.agui_gate(t))
             .collect();
-        json!({"held": held, "gates": gates})
+        let calls: Vec<Value> = mine
+            .iter()
+            .filter(|t| !t.state.is_terminal())
+            .flat_map(|t| {
+                t.client_calls.iter().filter(|c| c.answer.is_none()).map(
+                    |c| json!({"task": t.id, "id": c.id, "also": c.also, "created": t.created}),
+                )
+            })
+            .collect();
+        json!({"held": held, "gates": gates, "calls": calls})
+    }
+
+    /// Whether `t` waits on nothing but the application's answers to its
+    /// tools' calls.
+    fn waits_on_client_only(&self, t: &Task) -> bool {
+        t.client_calls.iter().any(|c| c.answer.is_none())
+            && !self
+                .pending
+                .iter()
+                .any(|p| matches!(&p.kind, PendingKind::Human { task, .. } if *task == t.id))
     }
 
     /// An open gate on `t`, as an interrupt is made of it (RFC 0059 §4.3):
@@ -207,8 +286,20 @@ impl Runtime {
             if let Some(r) = &t.result {
                 v["result"] = r.clone();
             }
-            if matches!(t.state, State::InputRequired | State::AuthRequired) {
+            if matches!(t.state, State::InputRequired | State::AuthRequired)
+                && !self.waits_on_client_only(t)
+            {
                 v["gate"] = self.agui_gate(t);
+            }
+            // The calls of the application's tools the task's work made: the
+            // open ones a run tells and leaves pending, every one a run never
+            // tells again from the transcript.
+            if !t.client_calls.is_empty() {
+                v["client_calls"] =
+                    json!(t.client_calls.iter().map(|c| json!({
+                    "id": c.id, "also": c.also, "name": c.name, "arguments": c.arguments,
+                    "answered": c.answer.is_some(),
+                })).collect::<Vec<_>>());
             }
             if let Link::Run { id: run } = &t.link {
                 v["run"] = json!(run);
@@ -274,7 +365,13 @@ impl Runtime {
             .as_deref()
             .map(|c| self.a2ui_view(c, since_ms))
             .unwrap_or_default();
+        // The thread's shared state, with the revisions a transport tells as
+        // deltas.
+        let state = conversation
+            .as_deref()
+            .map(|c| self.ui_state_view(c))
+            .unwrap_or(Value::Null);
         json!({"tasks": tasks, "runs": runs, "transcript": transcript, "subagents": subagents,
-               "surfaces": surfaces})
+               "surfaces": surfaces, "state": state})
     }
 }

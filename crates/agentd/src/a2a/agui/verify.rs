@@ -51,6 +51,10 @@ struct Run {
     finished: HashSet<String>,
     attributed: HashSet<String>,
     lanes: HashMap<Owner, Lane>,
+    /// Every tool call the run started, in order, and those it answered with
+    /// `TOOL_CALL_RESULT`: what `pendingToolCallIds` must agree with.
+    calls: Vec<String>,
+    results: HashSet<String>,
 }
 
 impl Run {
@@ -192,6 +196,26 @@ fn step(e: &Value, phase: &mut Phase, run: &mut Run) -> Result<(), String> {
         if s(e, "threadId") != Some(run.thread_id.as_str()) {
             return Err("RUN_FINISHED threadId does not match its RUN_STARTED's".into());
         }
+        // A success that names the calls it left pending names exactly the
+        // calls the run started and answered no result of, in call order.
+        if let Some(pending) = e
+            .pointer("/outcome/pendingToolCallIds")
+            .and_then(Value::as_array)
+            .filter(|p| !p.is_empty())
+        {
+            let named: Vec<&str> = pending.iter().filter_map(Value::as_str).collect();
+            let left: Vec<&str> = run
+                .calls
+                .iter()
+                .filter(|c| !run.results.contains(*c))
+                .map(String::as_str)
+                .collect();
+            if named != left {
+                return Err(format!(
+                    "pendingToolCallIds {named:?} is not the run's unanswered calls {left:?}"
+                ));
+            }
+        }
         *phase = Phase::Finished;
         return Ok(());
     }
@@ -243,7 +267,20 @@ fn step(e: &Value, phase: &mut Phase, run: &mut Run) -> Result<(), String> {
         "TEXT_MESSAGE_START" => open_item(&mut run.text, e, "messageId", &owner, "text message"),
         "TEXT_MESSAGE_CONTENT" => continue_item(&run.text, e, "messageId", &owner, "text message"),
         "TEXT_MESSAGE_END" => close_item(&mut run.text, e, "messageId", &owner, "text message"),
-        "TOOL_CALL_START" => open_item(&mut run.tools, e, "toolCallId", &owner, "tool call"),
+        "TOOL_CALL_START" => {
+            if let Some(id) = s(e, "toolCallId")
+                && !run.calls.iter().any(|c| c == id)
+            {
+                run.calls.push(id.to_string());
+            }
+            open_item(&mut run.tools, e, "toolCallId", &owner, "tool call")
+        }
+        "TOOL_CALL_RESULT" => {
+            if let Some(id) = s(e, "toolCallId") {
+                run.results.insert(id.to_string());
+            }
+            Ok(())
+        }
         "TOOL_CALL_ARGS" => continue_item(&run.tools, e, "toolCallId", &owner, "tool call"),
         "TOOL_CALL_END" => close_item(&mut run.tools, e, "toolCallId", &owner, "tool call"),
         "REASONING_MESSAGE_START" => open_item(
@@ -588,4 +625,24 @@ pub fn check_def(closed: &Value, name: &str, value: &Value) -> Result<(), Vec<St
         o.insert("$ref".into(), Value::String(format!("#/$defs/{name}")));
     }
     crate::jsonschema::validate(&at, value)
+}
+
+/// The shared state a consumer holds after `events`, starting from
+/// `baseline` — the run input's `state`, or `{}` — as the snapshot–delta
+/// pattern has it: a `STATE_SNAPSHOT` replaces it, a `STATE_DELTA` is an RFC
+/// 6902 patch applied atomically to it. `Err` names the first delta that does
+/// not apply: a producer that sends one has lost its consumer's baseline.
+pub fn replay_state(baseline: &Value, events: &[Value]) -> Result<Value, String> {
+    let mut state = baseline.clone();
+    for (i, e) in events.iter().enumerate() {
+        match s(e, "type") {
+            Some("STATE_SNAPSHOT") => state = e.get("snapshot").cloned().unwrap_or(Value::Null),
+            Some("STATE_DELTA") => {
+                state = crate::jsonpatch::apply(&state, e.get("delta").unwrap_or(&Value::Null))
+                    .map_err(|why| format!("event {i}: the delta does not apply: {why}"))?;
+            }
+            _ => {}
+        }
+    }
+    Ok(state)
 }

@@ -20,7 +20,14 @@
 //!   interrupt, and its trigger names the door (`transport: agui`);
 //! - a caller the listener does not name, a malformed input, a major
 //!   version agentd does not speak: an HTTP error, no stream;
-//! - `GET` is the capabilities declaration; a door not enabled is a 404.
+//! - `GET` is the capabilities declaration; a door not enabled is a 404;
+//! - the application's own tools (frontend tools): a call streams with no
+//!   result, the run ends a success naming it pending, the next run's tool
+//!   messages answer it and the turn goes on — across a restart too; a name
+//!   that is one of agentd's own is refused;
+//! - the thread's shared state: the input's is the turn's to read, `ui.state`
+//!   steps are told as deltas against it, a run without one is given the
+//!   state whole first.
 
 #![cfg(all(unix, feature = "a2a"))]
 
@@ -59,6 +66,11 @@ impl Drop for Daemon {
 /// A daemon with the door at `/agui` (unless `door` is false), a mock model
 /// answering from `playbook`, and `extra` appended to its configuration.
 fn spawn(playbook: &Value, door: bool, extra: &str) -> (Daemon, String) {
+    spawn_in(playbook, door, "store:\n  kind: memory\n", extra)
+}
+
+/// [`spawn`] with the store `store` (a `store:` block).
+fn spawn_in(playbook: &Value, door: bool, store: &str, extra: &str) -> (Daemon, String) {
     let pb = common::unique_path("agui-playbook", "json");
     std::fs::write(&pb, playbook.to_string()).unwrap();
     let cfg = common::unique_path("agui-e2e", "yaml");
@@ -74,7 +86,7 @@ fn spawn(playbook: &Value, door: bool, extra: &str) -> (Daemon, String) {
                 "\
 agent:\n  name: agui-e2e\n  description: An agent behind the AG-UI door.\n  instruction: You are a helpful test agent.\n  preflight: never\n\
 intelligence:\n  endpoints: \"mock:file:{pb}\"\n  model: mock\n\
-store:\n  kind: memory\n\
+{store}\
 a2a:\n  listen: http://127.0.0.1:{port}\n{agui}\
 \x20 principals:\n\
 \x20   - id: alice\n\
@@ -709,5 +721,260 @@ fn a_door_not_enabled_is_not_there() {
         )
         .status,
         404
+    );
+}
+
+// ---- frontend tools (RFC 0059 §4.4) ------------------------------------------
+
+/// A model that calls the application's two tools at once, then answers
+/// with what the last of them returned.
+fn frontend_playbook() -> Value {
+    json!({"turns": [
+        {"tool_calls": [
+            {"name": "confirm_order", "arguments": {"qty": 2}},
+            {"name": "show_toast", "arguments": {"text": "Ordering"}}
+        ]},
+        {"content": "one answer is not enough"},
+        {"echo_tool_result": true}
+    ]})
+}
+
+fn frontend_tools() -> Value {
+    json!([
+        {"name": "confirm_order", "description": "Ask the user to confirm an order.",
+         "parameters": {"type": "object", "properties": {"qty": {"type": "integer"}}, "required": ["qty"]}},
+        {"name": "show_toast", "description": "Show a toast."}
+    ])
+}
+
+/// The first run of a frontend round trip: both calls told, no result, a
+/// success naming both pending, in call order.
+fn frontend_first_run(addr: &str, thread: &str) -> (Value, Vec<String>) {
+    let mut first = input(thread, "r-1", json!([user("u1", "order two")]));
+    first["tools"] = frontend_tools();
+    let ev = run(addr, &first, ALICE);
+    let starts: Vec<&Value> = ev
+        .iter()
+        .filter(|e| e["type"] == "TOOL_CALL_START")
+        .collect();
+    let names: Vec<&str> = starts
+        .iter()
+        .filter_map(|e| e["toolCallName"].as_str())
+        .collect();
+    assert_eq!(names, ["confirm_order", "show_toast"], "{ev:#?}");
+    assert!(
+        ev.iter().all(|e| e["type"] != "TOOL_CALL_RESULT"),
+        "the application answers a frontend call, never agentd: {ev:#?}"
+    );
+    let ids: Vec<String> = starts
+        .iter()
+        .map(|e| e["toolCallId"].as_str().unwrap().to_string())
+        .collect();
+    let args: String = ev
+        .iter()
+        .filter(|e| e["type"] == "TOOL_CALL_ARGS" && e["toolCallId"] == ids[0].as_str())
+        .filter_map(|e| e["delta"].as_str())
+        .collect();
+    assert_eq!(
+        serde_json::from_str::<Value>(&args).unwrap(),
+        json!({"qty": 2})
+    );
+    assert_eq!(
+        last(&ev)["outcome"],
+        json!({"type": "success", "pendingToolCallIds": ids}),
+        "a completed run, never an interrupt"
+    );
+    (first, ids)
+}
+
+/// The thread as the application sends it back: its history, the assistant
+/// message holding the calls, and a tool message answering each.
+fn frontend_answers(first: &Value, ids: &[String], run_id: &str) -> Value {
+    let mut history = first["messages"].as_array().unwrap().clone();
+    history.push(json!({"id": "a1", "role": "assistant", "toolCalls": [
+        {"id": ids[0], "type": "function", "function": {"name": "confirm_order", "arguments": "{\"qty\":2}"}},
+        {"id": ids[1], "type": "function", "function": {"name": "show_toast", "arguments": "{\"text\":\"Ordering\"}"}}
+    ]}));
+    history.push(json!({"id": "t1", "role": "tool", "toolCallId": ids[0], "content": "confirmed"}));
+    history.push(json!({"id": "t2", "role": "tool", "toolCallId": ids[1], "content": "", "error": "toast failed"}));
+    let mut next = input(
+        first["threadId"].as_str().unwrap(),
+        run_id,
+        Value::Array(history),
+    );
+    next["tools"] = frontend_tools();
+    next
+}
+
+/// The run that answers: the turn goes on with both results — the failure
+/// as the error it is — and nothing of the calls is told again.
+fn frontend_second_run(addr: &str, next: &Value) {
+    let ev = run(addr, next, ALICE);
+    assert!(
+        ev.iter().all(|e| !matches!(
+            e["type"].as_str(),
+            Some("TOOL_CALL_START" | "TOOL_CALL_RESULT")
+        )),
+        "the calls and their answers are the application's already: {ev:#?}"
+    );
+    // The failure reaches the model as the error result it is.
+    assert_eq!(
+        said(&ev),
+        "ERROR: show_toast failed: toast failed",
+        "{ev:#?}"
+    );
+    assert!(last(&ev).get("outcome").is_none(), "{ev:#?}");
+}
+
+#[test]
+fn a_frontend_tool_is_called_left_pending_and_answered_by_the_next_run() {
+    let (d, addr) = spawn(&frontend_playbook(), true, "");
+    let (first, ids) = frontend_first_run(&addr, "t-front");
+
+    // The thread does not go on without the answers.
+    let mut skipped = input(
+        "t-front",
+        "r-x",
+        json!([user("u1", "order two"), user("u2", "never mind")]),
+    );
+    skipped["tools"] = frontend_tools();
+    let r = post(&addr, &skipped, Some(ALICE));
+    assert_eq!(r.status, 400, "{}", r.body);
+    assert!(r.body.contains(&ids[0]), "{}", r.body);
+
+    frontend_second_run(&addr, &frontend_answers(&first, &ids, "r-2"));
+    let tasks = tasks_of(&addr, ALICE, "t-front");
+    assert_eq!(tasks.len(), 1, "one turn, parked and gone on: {tasks:#?}");
+    assert_eq!(tasks[0]["status"]["state"], "TASK_STATE_COMPLETED");
+    let log = d.stderr();
+    assert!(log.contains("\"event\":\"agui.tool.call\""), "{log}");
+    assert!(log.contains("\"event\":\"agui.tool.answered\""), "{log}");
+
+    // A tool named like one of agentd's own is refused, never shadowed.
+    let mut clash = input("t-clash", "r-1", json!([user("u1", "hi")]));
+    clash["tools"] = json!([{"name": "memory.set", "description": "mine"}]);
+    let r = post(&addr, &clash, Some(ALICE));
+    assert_eq!(r.status, 400, "{}", r.body);
+    assert!(
+        r.body.contains("one of this agent's own tools"),
+        "{}",
+        r.body
+    );
+    // So is one over A2A, in the message's metadata.
+    let v = common::SendMessage::text("hi")
+        .bearer(ALICE)
+        .metadata(json!({"agui": {"tools": [{"name": "ask_human", "description": "x"}]}}))
+        .post_raw(&addr)
+        .json();
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .is_some_and(|e| e.contains("one of this agent's own tools")),
+        "{v}"
+    );
+}
+
+#[test]
+fn a_frontend_call_waits_across_a_restart() {
+    let dir = common::unique_path("agui-restart-state", "d");
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = format!(
+        "store:\n  kind: file\n  file:\n    path: {dir}\n  checkpoint:\n    debounce_ms: 0\n"
+    );
+    let (life1, addr) = spawn_in(&frontend_playbook(), true, &store, "");
+    let (first, ids) = frontend_first_run(&addr, "t-restart");
+    drop(life1);
+
+    // The next life holds the task, its calls, and the turn it replays: the
+    // application's answers reach it.
+    let (_life2, addr) = spawn_in(&frontend_playbook(), true, &store, "");
+    frontend_second_run(&addr, &frontend_answers(&first, &ids, "r-2"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- shared state (RFC 0059 §4.4) -----------------------------------------------
+
+#[test]
+fn the_shared_state_is_the_turns_to_read_and_ui_state_steps_are_told_as_deltas() {
+    let (_d, addr) = spawn(
+        &json!({
+            "turns": [{"content": "no state here"}],
+            "match": [{"when_contains": "\\\"plan\\\": \\\"bake\\\"", "content": "I read the plan."}]
+        }),
+        true,
+        "workflows:\n\
+\x20 - name: plan\n\
+\x20   steps:\n\
+\x20     start: {kind: a2a, match: 'transport == \"agui\" && text == \"plan it\"'}\n\
+\x20     add: {kind: ui.state, depends_on: [start], patch: [{op: add, path: /items/-, value: flour}]}\n\
+\x20     done: {kind: ui.state, depends_on: [add], patch: [{op: replace, path: /status, value: added}]}\n\
+\x20     pause: {kind: sleep, depends_on: [done], duration: 400ms}\n\
+\x20     reset: {kind: ui.state, depends_on: [pause], set: {items: [], status: reset}}\n\
+\x20     wait: {kind: sleep, depends_on: [reset], duration: 400ms}\n\
+\x20     tail: {kind: ui.state, depends_on: [wait], patch: [{op: add, path: /items/-, value: eggs}]}\n\
+\x20     f: {kind: finish, depends_on: [tail], output: planned}\n",
+    );
+
+    // A turn reads the state the input brought, as data.
+    let mut turn = input("t-read", "r-1", json!([user("u1", "what is the plan?")]));
+    turn["state"] = json!({"plan": "bake"});
+    let ev = run(&addr, &turn, ALICE);
+    assert_eq!(said(&ev), "I read the plan.", "{ev:#?}");
+    assert!(
+        ev.iter()
+            .all(|e| !e["type"].as_str().unwrap().starts_with("STATE_")),
+        "the consumer's state is the thread's: nothing to tell {ev:#?}"
+    );
+
+    // A workflow writes it: patches told as deltas against the input's
+    // state, a whole `set` as a snapshot.
+    let baseline = json!({"items": [], "status": "new"});
+    let mut flow = input("t-state", "r-1", json!([user("u1", "plan it")]));
+    flow["state"] = baseline.clone();
+    let ev = run(&addr, &flow, ALICE);
+    assert_eq!(said(&ev), "planned", "{ev:#?}");
+    assert!(
+        ev.iter().any(|e| e["type"] == "STATE_DELTA"),
+        "a patch is a delta: {ev:#?}"
+    );
+    assert!(
+        ev.iter().any(|e| e["type"] == "STATE_SNAPSHOT"),
+        "a set is a snapshot: {ev:#?}"
+    );
+    let held = json!({"items": ["eggs"], "status": "reset"});
+    assert_eq!(
+        verify::replay_state(&baseline, &ev).unwrap(),
+        held,
+        "{ev:#?}"
+    );
+
+    // A run that brings no state starts from `{}`: it is given the thread's
+    // whole, before anything else.
+    let again = run(
+        &addr,
+        &input("t-state", "r-2", json!([user("u1", "plan it")])),
+        ALICE,
+    );
+    assert_eq!(again[1]["type"], "STATE_SNAPSHOT", "{again:#?}");
+    assert_eq!(again[1]["snapshot"], held);
+    assert_eq!(verify::replay_state(&json!({}), &again).unwrap(), held);
+    // …and a run that brings the thread's own is told nothing of it.
+    let mut same = input("t-state", "r-3", json!([user("u1", "plan it")]));
+    same["state"] = held.clone();
+    let same = run(&addr, &same, ALICE);
+    assert!(
+        same.iter()
+            .all(|e| !e["type"].as_str().unwrap().starts_with("STATE_"))
+    );
+    // The state is the thread owner's: another caller's thread of that name
+    // is its own, and empty.
+    let bob = run(
+        &addr,
+        &input("t-state", "r-1", json!([user("u1", "hello")])),
+        BOB,
+    );
+    assert!(
+        bob.iter().all(|e| e["type"] != "STATE_SNAPSHOT"),
+        "{bob:#?}"
     );
 }

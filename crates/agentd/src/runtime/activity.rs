@@ -154,6 +154,12 @@ impl Runtime {
         if event == "tool.called" {
             return;
         }
+        // The round's calls of the application's own tools (RFC 0059 §4.4).
+        if event == "turn.client_calls" {
+            #[cfg(feature = "a2a")]
+            self.client_calls_announced(node, fields);
+            return;
+        }
         let (task, ctx) = self.unit_of(node);
         let trace_id = self
             .children

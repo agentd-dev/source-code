@@ -316,6 +316,16 @@ pub struct ContextState {
     /// another Company from it asks the User first.
     #[serde(default, skip_serializing_if = "crate::engine::run::Carries::is_empty")]
     pub carries: crate::engine::run::Carries,
+    /// The thread's shared state (RFC 0059 §4.4, AG-UI `state`): one JSON
+    /// document the application and the agent keep in step. The caller's
+    /// input sets it, a `ui.state` step writes it, a turn reads it as
+    /// caller-supplied data. Durable with the conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_state: Option<Value>,
+    /// The revision of [`Self::ui_state`]: one more with every write, so a
+    /// transport tells a consumer only what changed since it last told it.
+    #[serde(default)]
+    pub ui_state_rev: u64,
     #[serde(default)]
     pub turns: u64,
     #[serde(default)]
@@ -343,6 +353,8 @@ impl ContextState {
             wire_id: None,
             task: None,
             carries: Default::default(),
+            ui_state: None,
+            ui_state_rev: 0,
             turns: 0,
             created: now_ms(),
             updated: now_ms(),

@@ -217,6 +217,13 @@ impl Runtime {
                 );
             }
         };
+        // The application's own tools a message offers (RFC 0059 §4.4): a
+        // name a model cannot call, or one of agentd's own, is refused
+        // rather than renamed or left out.
+        let offered = crate::a2a::tasks::client_tools_of(message);
+        if let Some(why) = self.client_tools_refusal(&offered) {
+            return err_obj(errors::INVALID_PARAMS, &format!("metadata.agui.{why}"));
+        }
         if let Some(tid) = named {
             match self.tasks.get(tid) {
                 Some(t) if t.is_visible_to(principal) => {
@@ -590,6 +597,14 @@ impl Runtime {
                     "task {tid} waits on consent gate {gate}, which only the person answers, with agentd --delegation-approve {gate} or agentd --delegation-deny {gate}: a message is no consent answer, and this one was not taken as one"
                 ),
             );
+        }
+        // The application's answers to its own tools' calls (RFC 0059
+        // §4.4): a task whose work called them waits for every one, and a
+        // message on it is those answers.
+        if let Some((tid, _)) = &existing
+            && !self.client_calls_open(tid).is_empty()
+        {
+            return self.client_results(tid, message);
         }
         // A LIVE human gate on the addressed task: the reply
         // resolves the suspended asker directly — the tool call returns the

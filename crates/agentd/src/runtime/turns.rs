@@ -569,6 +569,17 @@ impl Runtime {
         #[cfg(not(feature = "a2a"))]
         let turn_task: Option<String> = None;
         self.fit_ui_render(turn_task.as_deref(), &mut tools, &mut internal);
+        // The caller's application's own tools (RFC 0059 §4.4), beside
+        // agentd's.
+        #[allow(unused_mut)]
+        let mut client_tools: Vec<String> = Vec::new();
+        #[cfg(feature = "a2a")]
+        self.fit_client_tools(
+            turn_task.as_deref(),
+            &mut tools,
+            &mut internal,
+            &mut client_tools,
+        );
         let servers: Vec<String> = routes
             .values()
             .map(|(s, _)| s.clone())
@@ -582,6 +593,7 @@ impl Runtime {
             messages,
             tools,
             internal,
+            client_tools: client_tools.clone(),
             mcp_routes: routes,
             output_schema: None,
             max_rounds: 0,
@@ -797,6 +809,7 @@ Reply with ONLY one JSON object matching the schema.{route_block}\n\nWorkflows: 
                 messages: vec![Msg::user(job.text.clone(), job.principal.clone())],
                 tools: Vec::new(),
                 internal: Vec::new(),
+                client_tools: Vec::new(),
                 mcp_routes: BTreeMap::new(),
                 output_schema: Some(Self::preflight_schema(&self.settings.intelligence.routes)),
                 max_rounds: 3,
@@ -1800,6 +1813,7 @@ Reply with ONLY one JSON object matching the schema.{route_block}\n\nWorkflows: 
             messages: vec![Msg::user(req.input.clone(), None)],
             tools: Vec::new(),
             internal: Vec::new(),
+            client_tools: Vec::new(),
             mcp_routes: BTreeMap::new(),
             output_schema: Some(req.output_schema.clone()),
             max_rounds: 3,

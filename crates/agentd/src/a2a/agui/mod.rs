@@ -42,11 +42,12 @@ pub struct RunInput {
     pub run_id: String,
     pub protocol_version: Option<String>,
     pub parent_run_id: Option<String>,
-    /// The state the run starts from (RFC 0059 §4.4, a later phase): kept,
-    /// not yet read.
+    /// The state the run starts from (RFC 0059 §4.4): the thread's shared
+    /// state, as the application holds it. Absent means `{}`.
     pub state: Option<Value>,
     pub messages: Vec<InMessage>,
-    /// The application's own tools (§4.4, a later phase): kept as sent.
+    /// The application's own tools (§4.4): offered to the model beside
+    /// agentd's, executed by the application. Kept as sent.
     pub tools: Vec<Value>,
     pub context: Vec<ContextEntry>,
     /// Opaque, kept with the run as the application sent it.
@@ -70,8 +71,10 @@ pub struct InMessage {
     /// Media parts a user message carried that agentd does not take: skipped,
     /// never a refusal (AG-UI run input, `messages`).
     pub skipped_parts: usize,
-    /// A tool message's call, kept for the frontend-tools phase.
+    /// A tool message's call: the frontend call it answers (§4.4).
     pub tool_call_id: Option<String>,
+    /// A tool message's `error`: the call failed, and this says why.
+    pub error: Option<String>,
 }
 
 /// A `context[]` entry: something the application wants the model to see.
@@ -379,12 +382,17 @@ fn in_message(
             "is required on a tool message",
         ));
     }
+    let error = match role {
+        "tool" => string_at(o, "error", &path)?.map(str::to_string),
+        _ => None,
+    };
     Ok(Some(InMessage {
         id,
         role: role.to_string(),
         text,
         skipped_parts,
         tool_call_id,
+        error,
     }))
 }
 
@@ -458,6 +466,10 @@ pub struct Emitter {
     announced: Vec<String>,
     /// Tool calls started in this run: only their results are told.
     calls: Vec<String>,
+    /// Of those, the ones whose result was told. The rest are the run's
+    /// unanswered calls — frontend tools the application runs — named in
+    /// the success outcome's `pendingToolCallIds`, in call order.
+    answered: Vec<String>,
     started: bool,
     ended: bool,
 }
@@ -471,6 +483,7 @@ impl Emitter {
             open_subagents: Vec::new(),
             announced: Vec::new(),
             calls: Vec::new(),
+            answered: Vec::new(),
             started: false,
             ended: false,
         }
@@ -544,9 +557,13 @@ impl Emitter {
     /// A call's result, as the tool message it is — for a call this run
     /// started; a result of one it never told is not told either.
     pub fn tool_result(&mut self, message_id: &str, call_id: &str, content: &str) -> Vec<Value> {
-        if !self.live() || !self.calls.iter().any(|c| c == call_id) {
+        if !self.live()
+            || !self.calls.iter().any(|c| c == call_id)
+            || self.answered.iter().any(|c| c == call_id)
+        {
             return Vec::new();
         }
+        self.answered.push(call_id.to_string());
         vec![
             json!({"type": "TOOL_CALL_RESULT", "messageId": message_id, "toolCallId": call_id,
                      "content": content, "role": "tool"}),
@@ -567,6 +584,24 @@ impl Emitter {
         };
         self.open_steps.remove(i);
         vec![json!({"type": "STEP_FINISHED", "stepName": name})]
+    }
+
+    /// The shared state, whole: the consumer replaces its own with it.
+    pub fn state_snapshot(&mut self, snapshot: Value) -> Vec<Value> {
+        if !self.live() {
+            return Vec::new();
+        }
+        vec![json!({"type": "STATE_SNAPSHOT", "snapshot": snapshot})]
+    }
+
+    /// A change to the shared state, as an RFC 6902 patch against the
+    /// consumer's current state. An empty patch says nothing, so it is not
+    /// sent.
+    pub fn state_delta(&mut self, delta: Vec<Value>) -> Vec<Value> {
+        if !self.live() || delta.is_empty() {
+            return Vec::new();
+        }
+        vec![json!({"type": "STATE_DELTA", "delta": delta})]
     }
 
     /// An activity as it stands now (`replace`): what the renderer shows in
@@ -632,6 +667,17 @@ impl Emitter {
                 if let Some(r) = result.filter(|r| !r.is_null()) {
                     e["result"] = r;
                 }
+                // A run that left frontend calls for the application to
+                // answer is still a completed run; the success outcome names
+                // them, exactly the calls it started and told no result of.
+                let pending: Vec<&String> = self
+                    .calls
+                    .iter()
+                    .filter(|c| !self.answered.contains(c))
+                    .collect();
+                if !pending.is_empty() {
+                    e["outcome"] = json!({"type": "success", "pendingToolCallIds": pending});
+                }
                 e
             }
             Ending::Interrupt(interrupts) if !interrupts.is_empty() => {
@@ -682,7 +728,8 @@ pub fn capabilities(name: &str, description: Option<&str>) -> Value {
         "identity": identity,
         "transport": {"streaming": true, "websocket": false, "httpBinary": false,
                       "pushNotifications": false, "resumable": false},
-        "tools": {"supported": true, "clientProvided": false},
+        "tools": {"supported": true, "clientProvided": true},
+        "state": {"snapshots": true, "deltas": true, "persistentState": true},
         "multiAgent": {"supported": true, "delegation": true},
         "humanInTheLoop": {"supported": true, "approvals": true, "interrupts": true},
     })

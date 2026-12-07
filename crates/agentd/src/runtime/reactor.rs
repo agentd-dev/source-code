@@ -131,6 +131,11 @@ pub enum PendingKind {
     /// judged, denied when it times out.
     #[cfg_attr(not(feature = "xaa"), allow(dead_code))]
     Consent { id: String },
+    /// A call of one of the application's own tools (RFC 0059 §4.4): call
+    /// `call` of task `task`, which waits in `input-required` until the
+    /// application answers it (`runtime::client_tools`).
+    #[cfg_attr(not(feature = "a2a"), allow(dead_code))]
+    ClientTool { task: String, call: String },
 }
 
 /// The tool call a gate holds (see [`PendingKind::Human`]): a
@@ -333,6 +338,11 @@ pub struct SubagentRecord {
     /// `message_id` — so a client matches its own send.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
+    /// The request `reply` makes, when the child asks for an answer in a
+    /// shape (A2A Structured Input, RFC 0059 §3.2): `{task, id, schema,
+    /// text}`, what `subagent.send`'s `reply` answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_request: Option<Value>,
     /// The latest sends an A2A caller made, as (`message_id`, the A2A task
     /// id its answer named): what `reply_to` is said as. A few, newest last.
     #[serde(skip)]
@@ -840,6 +850,10 @@ pub struct Runtime {
     /// transport that repaints the ones a run touched.
     #[cfg(feature = "a2a")]
     pub(crate) a2ui_painted: std::collections::HashMap<String, BTreeMap<String, u64>>,
+    /// The operations of each conversation's latest shared-state revisions
+    /// (RFC 0059 §4.4, `runtime::ui_state`), for a transport's deltas.
+    pub(crate) ui_state_log:
+        std::collections::HashMap<String, std::collections::VecDeque<super::ui_state::Revision>>,
     /// When the tick last applied `store.retention.tasks` (see
     /// `Runtime::sweep_terminal_tasks`): the sweep is rate-limited, because the
     /// tick that calls it can run many scheduling passes a second.

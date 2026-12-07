@@ -525,6 +525,21 @@ pub fn run_turn(
                 reasoning: resp.reasoning.clone(),
             });
             delta.push(assistant);
+            // The round's calls of the application's own tools, named before
+            // any is made (RFC 0059 §4.4): the first parks the turn until the
+            // application answers, and it answers them all at once.
+            let client: Vec<Value> = resp
+                .tool_calls
+                .iter()
+                .filter(|tc| spec.client_tools.iter().any(|n| *n == tc.name))
+                .map(|tc| json!({"id": tc.id, "name": tc.name, "arguments": tc.arguments}))
+                .collect();
+            if !client.is_empty() {
+                bridge.progress(
+                    "turn.client_calls",
+                    json!({"turn": spec.turn_id, "calls": client}),
+                );
+            }
             let mut finish_seen = None;
             for (i, tc) in resp.tool_calls.iter().enumerate() {
                 if bridge.cancelled() {

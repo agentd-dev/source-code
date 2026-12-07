@@ -370,11 +370,116 @@ fn a_frame_is_one_data_line_and_lf_only() {
     assert_eq!(KEEP_ALIVE, ": keep-alive\n\n");
 }
 
+/// A run that leaves frontend calls for the application ends a success that
+/// names them, in call order, and only them: a call it told the result of
+/// is not pending. The order check holds the list to the stream.
+#[test]
+fn frontend_calls_left_unanswered_are_the_success_outcomes_pending_ids() {
+    let mut e = Emitter::new("th", "r1");
+    let mut out = e.run_started(None);
+    out.extend(e.tool_call("srv-1", "memory.set", "{}", None));
+    out.extend(e.tool_result("m1", "srv-1", "ok"));
+    out.extend(e.tool_call("call_2", "confirm_order", r#"{"qty":2}"#, None));
+    out.extend(e.tool_call("call_1", "show_toast", "{}", None));
+    out.extend(e.tool_result("m2", "srv-1", "twice is once"));
+    out.extend(e.end(Ending::Success { result: None }));
+    conforms(&out);
+    let end = out.last().unwrap();
+    assert_eq!(
+        end["outcome"],
+        json!({"type": "success", "pendingToolCallIds": ["call_2", "call_1"]})
+    );
+    assert_eq!(
+        out.iter()
+            .filter(|e| e["type"] == "TOOL_CALL_RESULT")
+            .count(),
+        1,
+        "a result is told once"
+    );
+    // A list that disagrees with the stream is refused.
+    let mut wrong = out.clone();
+    wrong.last_mut().unwrap()["outcome"]["pendingToolCallIds"] = json!(["call_1", "call_2"]);
+    assert!(check(&wrong).unwrap_err().contains("pendingToolCallIds"));
+    wrong.last_mut().unwrap()["outcome"]["pendingToolCallIds"] = json!(["srv-1"]);
+    assert!(check(&wrong).is_err());
+    // An interrupt carries none: the consumer derives them.
+    let mut e = Emitter::new("th", "r2");
+    let mut out = e.run_started(None);
+    out.extend(e.tool_call("c", "x", "", None));
+    out.extend(e.end(Ending::Interrupt(vec![Interrupt {
+        id: "t".into(),
+        reason: "input_required".into(),
+        message: None,
+        response_schema: None,
+        expires_at: None,
+    }])));
+    conforms(&out);
+    assert!(
+        out.last().unwrap()["outcome"]
+            .get("pendingToolCallIds")
+            .is_none()
+    );
+}
+
+/// State events are the schema's; a consumer replaying them from its
+/// baseline ends where the producer is, and a delta against a value it does
+/// not hold is caught.
+#[test]
+fn state_events_replay_from_the_baseline() {
+    let mut e = Emitter::new("th", "r1");
+    let mut out = e.run_started(None);
+    out.extend(e.state_delta(vec![
+        json!({"op": "add", "path": "/items/-", "value": "a"}),
+        json!({"op": "replace", "path": "/status", "value": "busy"}),
+    ]));
+    assert!(
+        e.state_delta(Vec::new()).is_empty(),
+        "an empty patch says nothing"
+    );
+    out.extend(e.state_snapshot(json!({"items": ["z"], "status": "done"})));
+    out.extend(e.state_delta(vec![json!({"op": "remove", "path": "/items/0"})]));
+    out.extend(e.end(Ending::Success { result: None }));
+    conforms(&out);
+    let baseline = json!({"items": [], "status": "new"});
+    assert_eq!(
+        verify::replay_state(&baseline, &out[..3]).unwrap(),
+        json!({"items": ["a"], "status": "busy"})
+    );
+    assert_eq!(
+        verify::replay_state(&baseline, &out).unwrap(),
+        json!({"items": [], "status": "done"})
+    );
+    let e = verify::replay_state(&json!({}), &out[..2]).unwrap_err();
+    assert!(e.contains("event 1"), "{e}");
+}
+
+/// A tool message carries its call and, when the tool failed, why.
+#[test]
+fn a_tool_message_reads_with_its_call_and_its_error() {
+    let i = parse(json!({"threadId": "t", "runId": "r", "messages": [
+        {"id": "m1", "role": "tool", "toolCallId": "call_1", "content": "done"},
+        {"id": "m2", "role": "tool", "toolCallId": "call_2", "content": [{"type": "text", "text": "partial"}], "error": "it broke"},
+    ], "tools": [{"name": "show_toast", "description": "Show a toast", "parameters": {"type": "object"}}]}))
+    .unwrap();
+    assert_eq!(i.messages[0].tool_call_id.as_deref(), Some("call_1"));
+    assert_eq!(i.messages[0].error, None);
+    assert_eq!(i.messages[1].text, "partial");
+    assert_eq!(i.messages[1].error.as_deref(), Some("it broke"));
+    assert_eq!(i.tools[0]["name"], "show_toast");
+    assert!(
+        parse(json!({"threadId": "t", "runId": "r", "messages": [
+        {"id": "m", "role": "tool", "toolCallId": "c", "content": "x", "error": 3}]}))
+        .is_err()
+    );
+}
+
 #[test]
 fn the_capabilities_are_the_schemas() {
     let c = capabilities("agentd-test", Some("helps"));
     check_def(&schema(), "AgentCapabilities", &c).unwrap();
     assert_eq!(c["humanInTheLoop"]["interrupts"], true);
+    assert_eq!(c["tools"]["clientProvided"], true);
+    assert_eq!(c["state"]["deltas"], true);
     assert_eq!(c["identity"]["metadata"]["description"], "helps");
     check_def(&schema(), "AgentCapabilities", &capabilities("a", None)).unwrap();
 }

@@ -913,6 +913,9 @@ pub const KINDS: &[KindInfo] = &[
         true,
         false,
     ),
+    // A thread's shared state (RFC 0059 §4.4): `set` it whole or `patch` it
+    // (RFC 6902); an AG-UI consumer is told the change.
+    k("ui.state", false, &["set", "patch"], &[], true, false),
 ];
 
 /// Cross-cutting fields every step may carry, whatever its kind. Field
@@ -3268,6 +3271,20 @@ fn parse_step(
             }
             check_static_ui(&Value::Object(spec.clone()), &at, "ui", errs);
         }
+        "ui.state" => match (spec.get("set"), spec.get("patch")) {
+            (Some(_), None) => {}
+            (None, Some(p)) => {
+                // A patch the run's values write is checked as it applies.
+                if !crate::engine::template::is_templated(p)
+                    && let Err(e) = crate::jsonpatch::check(p)
+                {
+                    errs.push(format!("{at}: ui.state.patch: {e}"));
+                }
+            }
+            _ => errs.push(format!(
+                "{at}: ui.state takes exactly one of `set` (the whole state) and `patch` (an RFC 6902 patch)"
+            )),
+        },
         "mcp.tool" | "tool" => check_task_fields(&spec, o, &at, errs),
         "finish" => {
             if let Some(st) = spec.get("status").and_then(Value::as_str)

@@ -43,6 +43,7 @@ use crate::a2a::errors;
 use crate::obs::trace::TraceContext;
 use crate::runtime::a2a_server::{AguiAsk, TRANSPORT_AGUI};
 use crate::runtime::surface::Active;
+use crate::runtime::ui_state::Tell;
 
 /// How often a run's view is read while its work goes on.
 const POLL: Duration = Duration::from_millis(100);
@@ -160,6 +161,12 @@ struct Started {
     /// run's to have told.
     begun_ms: u64,
     alive: Option<LivenessCheck>,
+    /// The revision of the thread's shared state the consumer holds once
+    /// the run starts — its input `state`, or what `snapshot` gives it.
+    state_rev: u64,
+    /// The state to give the consumer first, when its baseline (the input's
+    /// `state`, else `{}`) is not the thread's.
+    snapshot: Option<Value>,
 }
 
 /// Everything before the stream: who is calling, what the input is, and
@@ -226,12 +233,64 @@ async fn start(
         AguiAsk::Thread {
             thread: input.thread_id.clone(),
             ids: input.user_message_ids(),
+            tools: input.tools.clone(),
         },
         principal.clone(),
     )
     .await;
     if let Some(e) = thread.get("_error") {
         return Err(runtime_refused(e));
+    }
+    // The application's own tools (RFC 0059 §4.4) are offered under the
+    // names it gave them, or not at all.
+    if let Some(why) = thread["tools_refused"].as_str() {
+        return Err(refused(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            &format!("RunAgentInput/{why}"),
+        ));
+    }
+    // The calls of those tools the thread's last run left pending: a run
+    // that continues the thread answers every one with a tool message
+    // (AG-UI, Frontend tools), checked whole before anything is sent.
+    let pending_calls: Vec<Value> = thread["calls"].as_array().cloned().unwrap_or_default();
+    let mut results: Vec<(String, u64, Value)> = Vec::new();
+    let mut unanswered: Vec<String> = Vec::new();
+    for c in &pending_calls {
+        let ids: Vec<&str> = std::iter::once(c["id"].as_str().unwrap_or_default())
+            .chain(
+                c["also"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str),
+            )
+            .collect();
+        let answer = input.messages.iter().rev().find(|m| {
+            m.role == "tool" && m.tool_call_id.as_deref().is_some_and(|i| ids.contains(&i))
+        });
+        match answer {
+            Some(m) => results.push((
+                c["task"].as_str().unwrap_or_default().to_string(),
+                c["created"].as_u64().unwrap_or(started_ms),
+                crate::a2a::tasks::tool_result_part(
+                    c["id"].as_str().unwrap_or_default(),
+                    &m.text,
+                    m.error.as_deref(),
+                ),
+            )),
+            None => unanswered.push(c["id"].as_str().unwrap_or_default().to_string()),
+        }
+    }
+    if !unanswered.is_empty() {
+        return Err(refused(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            &format!(
+                "the thread's last run left the tool calls {unanswered:?} for the application to answer: \
+                 a run that continues the thread carries a tool message for each"
+            ),
+        ));
     }
     let held: HashSet<String> = thread["held"]
         .as_array()
@@ -258,6 +317,26 @@ async fn start(
             }
         }
     }
+
+    // The thread's shared state (RFC 0059 §4.4): the input's is the
+    // application's, and replaces agentd's — before any message, so the
+    // turn it starts reads it. Without one the consumer's baseline is `{}`,
+    // and a thread whose state is not is told it first.
+    let state = read(
+        app,
+        AguiAsk::State {
+            thread: input.thread_id.clone(),
+            state: input.state.clone(),
+        },
+        principal.clone(),
+    )
+    .await;
+    if let Some(e) = state.get("_error") {
+        return Err(runtime_refused(e));
+    }
+    let state_rev = state["rev"].as_u64().unwrap_or(0);
+    let baseline = input.state.clone().unwrap_or_else(|| json!({}));
+    let snapshot = (state["doc"] != baseline).then(|| state["doc"].clone());
 
     let mut watched: Vec<String> = Vec::new();
     let mut since_ms = started_ms;
@@ -363,6 +442,33 @@ async fn start(
         }
         action_taken = true;
     }
+    // The application's answers, each task's together, on that task: the
+    // turn waiting for them goes on.
+    let mut answered_calls = false;
+    let mut by_task: Vec<(String, u64, Vec<Value>)> = Vec::new();
+    for (task, created, part) in results {
+        match by_task.iter_mut().find(|(t, _, _)| *t == task) {
+            Some((_, _, parts)) => parts.push(part),
+            None => by_task.push((task, created, vec![part])),
+        }
+    }
+    for (task, created, parts) in by_task {
+        let mut message = user_message(&input, &[], Some(&task), None);
+        message["parts"] = Value::Array(parts);
+        let params = json!({"message": message, "taskId": task, "newTask": false,
+                            "_transport": TRANSPORT_AGUI});
+        let out = call(app, "SendMessage", params, principal.clone(), trace.clone()).await;
+        if let Some(e) = out.get("_error") {
+            return Err(runtime_refused(e));
+        }
+        if created < since_ms {
+            since_ms = created;
+        }
+        if !watched.contains(&task) {
+            watched.push(task);
+        }
+        answered_calls = true;
+    }
     let uncovered: Vec<&Value> = gates
         .iter()
         .filter(|g| g["task"].as_str().is_some_and(|t| !covered.contains(t)))
@@ -395,7 +501,7 @@ async fn start(
     // unanswered: an open gate is raised again first, and the message,
     // which agentd does not hold yet, comes back with the next run.
     let new = input.new_user_messages(|id| held.contains(id));
-    if !new.is_empty() && uncovered.is_empty() && !action_taken {
+    if !new.is_empty() && uncovered.is_empty() && !action_taken && !answered_calls {
         let texts: Vec<&str> = new
             .iter()
             .map(|m| m.text.as_str())
@@ -442,6 +548,8 @@ async fn start(
         since_ms,
         begun_ms: started_ms,
         alive,
+        state_rev,
+        snapshot,
     })
 }
 
@@ -520,6 +628,11 @@ fn user_message(input: &RunInput, texts: &[&str], task: Option<&str>, id: Option
     }
     if let Some(f) = &input.forwarded_props {
         agui.insert("forwardedProps".into(), f.clone());
+    }
+    // The application's own tools, offered to the turn the message starts or
+    // goes on with (RFC 0059 §4.4).
+    if !input.tools.is_empty() {
+        agui.insert("tools".into(), Value::Array(input.tools.clone()));
     }
     let mut meta = HashMap::from([("agui".to_string(), Value::Object(agui))]);
     if let Some(id) = renderer_catalog(input) {
@@ -647,6 +760,12 @@ async fn tell(app: &Arc<App>, s: Started, tx: &mpsc::Sender<Bytes>) {
         return;
     }
     let mut told = Told::default();
+    let mut state_rev = s.state_rev;
+    if let Some(doc) = s.snapshot.clone()
+        && !out.send(em.state_snapshot(doc)).await
+    {
+        return;
+    }
     let mut subagents_ended: HashSet<String> = HashSet::new();
     // Each A2UI surface as last told, by when it was painted.
     let mut surfaces_told: HashMap<String, u64> = HashMap::new();
@@ -679,14 +798,55 @@ async fn tell(app: &Arc<App>, s: Started, tx: &mpsc::Sender<Bytes>) {
             };
         }
         let mut events = Vec::new();
+        // The calls of the application's own tools (RFC 0059 §4.4): an open
+        // one is told — and left for the application to answer, so the run
+        // ends with it pending — and none is told again from the transcript,
+        // nor its answer, which the application has.
+        let mut client: HashSet<String> = HashSet::new();
+        for t in view["tasks"].as_array().into_iter().flatten() {
+            for c in t["client_calls"].as_array().into_iter().flatten() {
+                let Some(id) = c["id"].as_str() else {
+                    continue;
+                };
+                client.insert(id.to_string());
+                for a in c["also"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    client.insert(a.to_string());
+                }
+                if c["answered"] != json!(true) {
+                    events.extend(em.tool_call(
+                        id,
+                        c["name"].as_str().unwrap_or("tool"),
+                        c["arguments"].as_str().unwrap_or_default(),
+                        None,
+                    ));
+                }
+            }
+        }
         transcript(
             &mut em,
             &mut told,
             &run_id,
             &view["transcript"],
+            &client,
             &mut events,
         );
         steps(&mut em, &mut told, &view["runs"], s.begun_ms, &mut events);
+        // The thread's shared state, as the run's work changed it: a delta
+        // where every revision since the consumer's is a kept patch, else
+        // the state whole.
+        if view["state"].is_object() {
+            match crate::runtime::ui_state::tell(&view["state"], state_rev) {
+                Tell::Nothing => {}
+                Tell::Delta(ops) => events.extend(em.state_delta(ops)),
+                Tell::Snapshot(doc) => events.extend(em.state_snapshot(doc)),
+            }
+            state_rev = state_rev.max(view["state"]["rev"].as_u64().unwrap_or(0));
+        }
         // A surface the work painted, whole each time it changes: the AG-UI
         // A2UI middleware's `a2ui-surface` activity (RFC 0059 §5.3).
         for sf in view["surfaces"].as_array().into_iter().flatten() {
@@ -779,6 +939,7 @@ async fn ending_of(app: &Arc<App>, s: &Started, tasks: &[Value], result: Option<
         AguiAsk::Thread {
             thread: s.input.thread_id.clone(),
             ids: Vec::new(),
+            tools: Vec::new(),
         },
         s.principal.clone(),
     )
@@ -855,6 +1016,7 @@ fn transcript(
     told: &mut Told,
     run: &str,
     entries: &Value,
+    client: &HashSet<String>,
     events: &mut Vec<Value>,
 ) {
     let entries = entries.as_array().map(Vec::as_slice).unwrap_or(&[]);
@@ -871,6 +1033,9 @@ fn transcript(
                     parent = Some(id);
                 }
                 for c in m["tool_calls"].as_array().into_iter().flatten() {
+                    if c["id"].as_str().is_some_and(|id| client.contains(id)) {
+                        continue;
+                    }
                     let call = match c["id"].as_str().filter(|s| !s.is_empty()) {
                         Some(id) => id.to_string(),
                         None => told.id(run, "c"),
@@ -888,6 +1053,7 @@ fn transcript(
                     ));
                 }
             }
+            Some("tool") if m["id"].as_str().is_some_and(|id| client.contains(id)) => {}
             Some("tool") => {
                 let content = match &m["content"] {
                     Value::String(s) => s.clone(),
@@ -1052,7 +1218,8 @@ mod tests {
             {"role": "tool", "id": "c1", "name": "files.read", "content": {"ok": true}},
             {"role": "tool", "id": "c-unknown", "name": "x", "content": "dropped"},
         ]);
-        transcript(&mut em, &mut told, "r1", &entries, &mut events);
+        let none = HashSet::new();
+        transcript(&mut em, &mut told, "r1", &entries, &none, &mut events);
         let runs = json!([{"id": "run-1", "steps": [
             {"id": "old", "status": "done", "finished": 10},
             {"id": "s", "status": "done", "finished": 2_000},
@@ -1060,11 +1227,18 @@ mod tests {
         ]}]);
         steps(&mut em, &mut told, &runs, 1_000, &mut events);
         // Read again: nothing is told twice.
-        transcript(&mut em, &mut told, "r1", &entries, &mut events);
+        transcript(&mut em, &mut told, "r1", &entries, &none, &mut events);
         steps(&mut em, &mut told, &runs, 1_000, &mut events);
         let mut more = entries.as_array().unwrap().clone();
         more.push(json!({"role": "assistant", "text": "Done."}));
-        transcript(&mut em, &mut told, "r1", &Value::Array(more), &mut events);
+        transcript(
+            &mut em,
+            &mut told,
+            "r1",
+            &Value::Array(more),
+            &none,
+            &mut events,
+        );
         events.extend(em.end(Ending::Success { result: None }));
         verify::check(&events).unwrap();
         let types: Vec<&str> = events.iter().filter_map(|e| e["type"].as_str()).collect();

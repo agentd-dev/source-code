@@ -213,6 +213,19 @@ pub struct Task {
     /// message that carries none empties it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub renderer: Vec<String>,
+    /// The application's own tools the latest caller message offered (RFC
+    /// 0059 §4.4, AG-UI frontend tools): each `{name, description,
+    /// parameters?}`, offered to the turn the task's work runs beside
+    /// agentd's own, and run by the application. Per message, as the
+    /// renderer is: a message that carries none empties it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_tools: Vec<Value>,
+    /// The calls of those tools the task's work made, in call order, and
+    /// what the application answered. Durable with the task: an answer that
+    /// lands while no turn waits for it (a restart replays the turn) is
+    /// kept until the turn calls again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_calls: Vec<ClientCall>,
     /// The A2UI messages the current status message carries (with
     /// [`Task::message`], numbered [`Task::status_seq`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -308,6 +321,91 @@ pub struct Task {
     pub unread: bool,
 }
 
+/// The application's tools a message offers (RFC 0059 §4.4): its
+/// `metadata.agui.tools`, as the AG-UI door writes them from a run's input.
+pub fn client_tools_of(message: &Value) -> Vec<Value> {
+    message
+        .pointer("/metadata/agui/tools")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter(|t| t.is_object()).cloned().collect())
+        .unwrap_or_default()
+}
+
+/// The metadata key that marks a DataPart as the application's answer to a
+/// call of one of its tools: `data` is `{toolCallId, content, error?}`.
+pub const TOOL_RESULT: &str = "aguiToolResult";
+
+/// The answers to the application's tool calls `message` carries: `(call
+/// id, answer)`, in order.
+pub fn tool_results_of(message: &Value) -> Vec<(String, ClientAnswer)> {
+    message
+        .get("parts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|p| p.pointer(&format!("/metadata/{TOOL_RESULT}")) == Some(&Value::Bool(true)))
+        .filter_map(|p| {
+            let d = p.get("data")?;
+            let id = d.get("toolCallId")?.as_str()?.to_string();
+            let content = match d.get("content") {
+                Some(Value::String(s)) => s.clone(),
+                None | Some(Value::Null) => String::new(),
+                Some(v) => v.to_string(),
+            };
+            let error = d.get("error").and_then(Value::as_str).map(str::to_string);
+            Some((id, ClientAnswer { content, error }))
+        })
+        .collect()
+}
+
+/// The DataPart answering call `id` (wire form), as [`tool_results_of`]
+/// reads it.
+pub fn tool_result_part(id: &str, content: &str, error: Option<&str>) -> Value {
+    let mut data = json!({"toolCallId": id, "content": content});
+    if let Some(e) = error {
+        data["error"] = json!(e);
+    }
+    json!({"data": data, "mediaType": "application/json", "metadata": {TOOL_RESULT: true}})
+}
+
+/// A call of the application's own tool ([`Task::client_calls`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClientCall {
+    /// The model's id for the call: the `toolCallId` the application
+    /// answers.
+    pub id: String,
+    /// The ids the same call took again when a replayed turn made it anew
+    /// (same tool, same arguments) after a restart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
+    pub name: String,
+    /// The argument text, as the model wrote it.
+    #[serde(default)]
+    pub arguments: String,
+    /// What the application answered, once it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<ClientAnswer>,
+    /// The answer reached the turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub delivered: bool,
+}
+
+impl ClientCall {
+    /// Whether `id` names this call.
+    pub fn is(&self, id: &str) -> bool {
+        self.id == id || self.also.iter().any(|a| a == id)
+    }
+}
+
+/// An application's answer to a [`ClientCall`]: its tool message.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClientAnswer {
+    pub content: String,
+    /// Set when the tool failed (or the person declined it): why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// The A2UI surface a gate is answered on ([`Task::ask_surface`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskSurface {
@@ -386,6 +484,8 @@ impl Task {
             ask_channel: None,
             ask_surface: None,
             renderer: Vec::new(),
+            client_tools: Vec::new(),
+            client_calls: Vec::new(),
             a2ui: None,
             security_gate: false,
             consent_gate: None,
@@ -594,6 +694,7 @@ impl Task {
             return;
         };
         self.renderer = crate::a2ui::renderer_catalogs(message).unwrap_or_default();
+        self.client_tools = client_tools_of(message);
         let mut o = o.clone();
         o.insert("role".into(), json!("ROLE_USER"));
         o.insert("taskId".into(), json!(self.id));
@@ -654,6 +755,44 @@ impl Task {
 }
 #[cfg(test)]
 mod tests {
+    /// The application's answers ride a message as tagged DataParts, read
+    /// back as they were written; an untagged DataPart is no answer. Its
+    /// tools ride the message's metadata, and each inbound message replaces
+    /// the task's.
+    #[test]
+    fn tool_results_and_tools_ride_a_message() {
+        use super::*;
+        let m = json!({"parts": [
+            {"text": "words"},
+            tool_result_part("call_1", "done", None),
+            tool_result_part("call_2", "", Some("declined")),
+            {"data": {"toolCallId": "call_3", "content": "x"}},
+        ], "metadata": {"agui": {"tools": [{"name": "show_toast", "description": "d"}, 7]}}});
+        let r = tool_results_of(&m);
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].0, "call_1");
+        assert_eq!(r[0].1.content, "done");
+        assert_eq!(r[1].1.error.as_deref(), Some("declined"));
+        let mut t = Task::new("t", "c", Some("p"), Link::Turn { ctx: "c".into() });
+        t.record_inbound(&m);
+        assert_eq!(
+            t.client_tools.len(),
+            1,
+            "a tool that is no object is not one"
+        );
+        t.record_inbound(&json!({"parts": [{"text": "next"}]}));
+        assert!(t.client_tools.is_empty(), "tools are per message");
+        let call = ClientCall {
+            id: "a".into(),
+            also: vec!["b".into()],
+            name: "n".into(),
+            arguments: String::new(),
+            answer: None,
+            delivered: false,
+        };
+        assert!(call.is("a") && call.is("b") && !call.is("c"));
+    }
+
     /// A turn's task is relinked to the run its message started only when
     /// the run is its owner's; another principal's run, a task with no
     /// owner, and a task already tracking work keep their link.

@@ -3,12 +3,13 @@
 AG-UI (the Agent-User Interaction Protocol) is how a web frontend talks to an
 agent: one request in, one stream of typed events out. With `a2a.agui`
 enabled, agentd answers AG-UI 1.0 on its A2A listener, so any AG-UI client
-(CopilotKit and others) can run agentd: chat with it, watch its tool calls
-and workflow steps, answer the questions it stops to ask, offer it the
-application's own tools and share state with it. This page shows how to turn
-the door on, what a run streams, how a human gate becomes an interrupt and is
-resumed, how frontend tools and shared state work, and how a workflow takes
-an AG-UI run.
+(CopilotKit and others) can run agentd: chat with it, watch its tool calls,
+its reasoning and its workflow steps, answer the questions it stops to ask,
+offer it the application's own tools and share state with it. This page shows
+how to turn the door on, what a run streams — reasoning and token usage
+included — how a client gets a thread back, how a human gate becomes an
+interrupt and is resumed, how frontend tools and shared state work, and how a
+workflow takes an AG-UI run.
 
 The door is a second way into the same engine. An AG-UI run reaches the same
 conversations, the same principal rules, the same workflow routing and the
@@ -108,6 +109,30 @@ against it by id:
 agentd records a user message under the client's own `id`, so a client that
 sends the whole thread back each run is reconciled correctly.
 
+### The thread as agentd holds it
+
+A message agentd writes keeps one id for the conversation's life: the id a
+run streams it under (`TEXT_MESSAGE_START.messageId`, a tool call's
+`parentMessageId`, `TOOL_CALL_RESULT.messageId`, a reasoning message's id) is
+the id it has whenever agentd declares the thread again. A user message keeps
+the id its client gave it.
+
+When the client's set of messages differs from agentd's, a run starts with
+`MESSAGES_SNAPSHOT`: the thread's user, assistant, tool and reasoning
+messages, in order, each under that id — what a client re-opening a thread
+with no `messages` needs to show it. A snapshot replaces the client's set, so
+agentd sends one only when that drops nothing the client holds: every
+message id the client sent must be one agentd declares. It is not sent when
+the client holds a message agentd never kept — one of the application's own,
+a message of another role (`activity`, `system`, `developer`), a frontend
+tool's call and result (which the application keeps), several user messages
+agentd took as one, a routed workflow's answer (which no transcript holds), or
+a new message agentd deferred behind an open gate. Compaction folds the
+oldest messages into a summary: the snapshot declares only what agentd still
+holds, so a client holding a folded message is sent none, and one re-opening
+the thread is sent what is left. A user message is declared as its sender
+wrote it, without the `context[]` that rode beside it.
+
 `context[]` entries are given to the model beside the new message, marked as
 information the application supplied rather than instructions.
 `forwardedProps` travels with the run in the message's metadata
@@ -131,6 +156,8 @@ moves; a turn's tool calls are told when the turn ends.
 | a workflow's non-text output | `RUN_FINISHED.result` |
 | a call of one of the application's [frontend tools](#frontend-tools) | `TOOL_CALL_START`, `TOOL_CALL_ARGS`, `TOOL_CALL_END`, and no result |
 | a change to the [shared state](#shared-state) | `STATE_DELTA`, or `STATE_SNAPSHOT` |
+| the model's readable reasoning before a message, a tool call, or inside a workflow step | `REASONING_START`, then per text `REASONING_MESSAGE_START` (`role: reasoning`), `REASONING_MESSAGE_CONTENT`, `REASONING_MESSAGE_END`, then `REASONING_END` |
+| the thread, when the client's set differs and declaring it drops nothing | `MESSAGES_SNAPSHOT`, first ([above](#the-thread-as-agentd-holds-it)) |
 | work that completed | `RUN_FINISHED` with no outcome |
 | work that completed and left frontend calls for the application | `RUN_FINISHED` with `outcome: {type: success, pendingToolCallIds}` |
 | a human gate | `RUN_FINISHED` with the interrupt outcome (below) |
@@ -138,8 +165,38 @@ moves; a turn's tool calls are told when the turn ends.
 | work that failed or was refused | `RUN_ERROR`, `code` `failed` or `rejected` |
 
 Everything a run opens is closed before its terminal event, and an optional
-field with no value is absent, never `null`. agentd's transcript keeps no
-reasoning, so there are no `REASONING_*` events, and `usage` is not reported.
+field with no value is absent, never `null`.
+
+### Reasoning
+
+When a provider returns reasoning a person can read — Anthropic's thinking
+text, a Responses API reasoning summary (or reasoning text a model returns in
+the open), Bedrock's `reasoningText` — the run tells it before the message or
+the tool call it led to: one `REASONING_START`…`REASONING_END` span, a
+reasoning message per block. Encrypted or redacted reasoning (a redacted
+thinking block, `encrypted_content`, a signature) is never sent: there is no
+`REASONING_ENCRYPTED_VALUE`, and those blocks stay on the wire with the turn
+that made them. A model that returns no readable reasoning — an OpenAI model
+asked without a summary, a chat model — streams none. agentd keeps what it
+showed with the message (at most 32 KiB of it, cut and marked `…` past that)
+so a later snapshot carries it under the same ids; it is never sent back to a
+model. The capabilities declare `reasoning: {supported: true, streaming:
+false}`.
+
+### Usage
+
+`RUN_FINISHED` (and `RUN_ERROR`) carries `usage`, one `TokenUsage` per
+provider and model: `inputTokens`, `outputTokens` and `totalTokens` summed
+over every model call made within the run — the conversation's turns, its
+preflight and compaction, a routed workflow's `agent` and `think` steps, and
+the subagents the work spawned. `model` is the model that answered (a
+fallback's when one did); `provider` is the `intelligence.providers` name the
+model is on, else the connection's configured `dialect`, and is left out when
+neither is set. A subagent reports its tokens alone, so its entry names no
+model. A run that resumes an interrupted one reports only the calls made since
+it began. A call that reported no tokens is not counted, and a run that made
+no call has no `usage` at all — never zeros. `inputTokens` counts every prompt
+token the call was charged for, prompt-cache reads and writes included.
 
 ## Human gates are interrupts
 
@@ -304,6 +361,15 @@ came through this door, `a2a` for one that did not. A routed run's steps
 stream as `STEP_*` events, its `human` nodes are interrupts, its `ui.state`
 steps change the shared state the application sees, and its finish output is
 the run's answer.
+
+An `agent` or `think` step's model reasoning is told inside the step, between
+its `STEP_STARTED` and `STEP_FINISHED` (reasoning message ids
+`<runId>.<stepId>.r<n>`, where `<runId>` is the workflow run's), and its
+calls count in the run's `RUN_FINISHED.usage` with every other model call the
+run made. A workflow author does nothing for either: a step on a reasoning
+model whose provider returns readable reasoning has it shown when the step's
+turn ends, and a step on another model shows in the usage as that model's own
+entry.
 
 This workflow takes a release request from an AG-UI frontend, asks the
 person to approve it, and ships:

@@ -126,6 +126,30 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   as `STATE_SNAPSHOT`, and gives a run that brings no state the thread's
   first. `AgentCapabilities` declares snapshots, deltas and persistent
   state. A dependency-free RFC 6902 implementation backs both.
+- **Reasoning, usage and the thread over AG-UI (RFC 0059 P5).** A
+  provider's readable reasoning — Anthropic thinking text, a Responses API
+  reasoning summary or reasoning text, Bedrock `reasoningText` — is told as
+  `REASONING_START`, a reasoning message per block, `REASONING_END`, before
+  the message or tool call it led to, and inside a workflow `agent`/`think`
+  step; encrypted and redacted reasoning is never sent (no
+  `REASONING_ENCRYPTED_VALUE`). The transcript keeps what was shown with
+  its message (`Msg::Assistant.reasoning`, at most 32 KiB, never sent back
+  to a model); a step keeps its own (`StepState.reasoning`).
+  `RUN_FINISHED.usage` (and `RUN_ERROR`'s) is one `TokenUsage` per provider
+  and model, summed over the calls made within the run — turns, preflight,
+  compaction, a routed run's steps, subagents — each counted by the run it
+  was made in, so a resumed run reports only its own; no call, no `usage`.
+  A run whose client's messages differ from agentd's starts with
+  `MESSAGES_SNAPSHOT` when declaring the thread drops nothing the client
+  holds (a client re-opening a thread with none is given it all). Every
+  message agentd writes keeps one id for the conversation's life
+  (`agentd-<birth>-<position>`, unmoved by compaction, which now counts what
+  it folds), streamed and snapshotted alike, and a user message keeps its
+  sender's id. `AgentCapabilities` declares reasoning. Anthropic's and
+  Bedrock's input token counts now include prompt-cache reads and writes.
+  The mock model returns a turn's `reasoning` on the Responses API. A new
+  `ag-ui` conformance family drives the door and holds every stream to
+  AG-UI 1.0's schema and order.
 - **The model answers an instance child's request with data.**
   `subagent.status` carries the child's `input_request`, and
   `subagent.send {handle, reply: {task, id, data}}` sends the tagged

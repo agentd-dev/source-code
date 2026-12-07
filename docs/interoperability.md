@@ -122,11 +122,13 @@ same listener and behind the same caller check, when `a2a.agui.enabled`:
 | Transport | the HTTP + SSE binding: `POST` a `RunAgentInput`, a `text/event-stream` answer. The protobuf binding is not offered. |
 | Implementation | agentd's own: AG-UI has no official Rust SDK. The tests validate every event against the protocol's JSON Schema and hold every stream to an order check proven against the protocol's conformance streams. |
 | Threads | `threadId` is the conversation; agentd holds the history and reconciles a client's messages by id. |
-| Events | text messages, tool calls with their results, steps, subagents, `RUN_FINISHED` with the success, interrupt and cancelled outcomes, `RUN_ERROR`. |
+| Events | text messages, tool calls with their results, readable reasoning (never encrypted), steps, subagents, shared state (`STATE_SNAPSHOT`/`STATE_DELTA`), `MESSAGES_SNAPSHOT` when it drops nothing the client holds, `RUN_FINISHED` with the success (with `pendingToolCallIds` for frontend tools), interrupt and cancelled outcomes and per-model `usage`, `RUN_ERROR`. |
+| Frontend tools | a run's `tools` are offered to the model under their own names; a call ends the run with it pending and the next run's tool message answers it. |
 | Human in the loop | every agentd gate is an interrupt; `resume[]` answers or abandons it. |
 | Capabilities | `AgentCapabilities` at `GET` on the door's path. |
 | A2UI | surfaces as `ACTIVITY_SNAPSHOT` (`a2ui-surface`), actions from `forwardedProps.a2uiAction` ([A2UI](a2ui.md#over-ag-ui)). |
-| Not yet | frontend tools and shared state (RFC 0059 P4), `MESSAGES_SNAPSHOT`, token usage. |
+| Conformance | the `ag-ui` family of the conformance suite (`crates/agentd-conformance`, listed in the repository's `CONFORMANCE.md`) drives the door and holds every stream to the schema and the order check. |
+| Not offered | token streaming (a message arrives whole), `REASONING_ENCRYPTED_VALUE`, the protobuf binding. |
 
 ## A2UI
 

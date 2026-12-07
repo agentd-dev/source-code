@@ -229,6 +229,8 @@ As built (P2), with what the section left open:
   what the consumer holds outside it; agentd's transcript is compactable
   and keeps no per-message ids for tool calls, so it cannot declare that
   set without deleting the client's material. Only new material streams.
+  (Superseded in P5, below: ids are now stable and the snapshot is sent
+  only where it drops nothing.)
 - **`context[]`** rides as a second text part of the message, introduced as
   information the application supplied, not instructions — not prompt
   template data. `forwardedProps`, `parentRunId`, `threadId` and `runId`
@@ -238,7 +240,8 @@ As built (P2), with what the section left open:
   since the run began, by timestamp), which a turn writes when it ends, so a
   turn's tool calls are told then. Message ids are `<runId>.m<n>`; a tool
   call keeps its provider id; a result is told only for a call this run
-  told. A routed run's string output is a text message, any other output
+  told. (P5: a transcript message's id is the conversation's, below;
+  `<runId>.m<n>` is left for a reply told from a task's result.) A routed run's string output is a text message, any other output
   `RUN_FINISHED.result`.
 - **Steps** are a routed run's steps, by id, in the order they started; one
   that ended before the run began is not told again; one still running or
@@ -249,9 +252,76 @@ As built (P2), with what the section left open:
 - **Not emitted:** `REASONING_*` (the transcript keeps no reasoning), `usage`
   (no per-run accounting by provider and model exists to report without
   inventing counts), `ACTIVITY_*` (P3). A peer's delegated work is told as
-  the tool call it is.
+  the tool call it is. (P5 emits reasoning and usage, below.)
 - **Failures** after the stream opens are `RUN_ERROR` with `code`
   `failed`, `rejected` or `unauthenticated` (a session revoked mid-run).
+
+As built (P5), reasoning, usage and the snapshot:
+
+- **Stable ids.** A message agentd writes is named by the conversation's
+  birth and its position since then: `agentd-<created, hex>-<n>`
+  (`ContextState::message_id`). Compaction drops only a prefix and now
+  counts it (`ContextState.folded`), so a message keeps its id however much
+  is folded later; a conversation forgotten and begun again under the same
+  name has another birth, so its ids do not collide with the old one's.
+  The view hands each transcript entry its id (`mid`) and the door streams
+  it under that id — `TEXT_MESSAGE_*`, a tool call's `parentMessageId`
+  (now always set, said or not, so a consumer files the call under that
+  message), `TOOL_CALL_RESULT.messageId` — and the thread read declares the
+  same ids, so the derivation is one function used in both places. A user
+  message keeps its sender's id (`Msg::User.id`, from the A2A
+  `messageId`). Reasoning messages are `<id>.r<k>`, their span
+  `<id>.reasoning`; a workflow step's are `<runId>.<stepId>.r<k>`.
+- **`MESSAGES_SNAPSHOT`.** At run start, before anything else, when every
+  message id the client sent is one agentd declares (so replacing its set
+  drops nothing) and its ids are not already agentd's, in order. The set is
+  the conversation's user, reasoning, assistant and tool messages
+  (`agui_messages`): runtime notes and system messages are agentd's own; an
+  assistant message that said and called nothing is not told and not
+  declared; a user message is declared as its sender wrote it, without the
+  `context[]` grounding (`shown_user_text`, the inverse of the door's own
+  encoding). The run's new user messages, when taken, join the end as the
+  client sent them. Anything agentd does not hold makes the snapshot unsafe
+  and it is not sent: a client's own message, an `activity`/`system`/
+  `developer` message, a frontend call's tool message (the application's id,
+  never agentd's), several user messages taken as one (kept under the last
+  id), a routed run's reply (told from the task, not in a transcript), a
+  message deferred behind a gate. Compaction: the snapshot declares only
+  what agentd still holds, so a client holding a folded message gets none
+  and one re-opening the thread gets the rest.
+- **Reasoning.** `ReasoningParts::display` reads only what a provider
+  returned readable — an Anthropic `thinking` block's text, a Responses
+  `reasoning` item's `summary_text` and `reasoning_text`, a Bedrock
+  `reasoningText` — never `redacted_thinking`, `encrypted_content`,
+  `redactedContent` or a signature. The worker keeps it with the assistant
+  message it preceded (`Msg::Assistant.reasoning`, at most 32 KiB, cut with
+  `…`), stripped from the slice a worker is handed and never sent back to a
+  model; a step turn's goes on `StepState.reasoning`. The door tells it as
+  one span before the message's text and calls, and a step's between its
+  `STEP_STARTED` and `STEP_FINISHED`; never `REASONING_ENCRYPTED_VALUE`.
+  Responses requests do not ask for a summary (`reasoning.summary`): a
+  provider may refuse the request for an organisation it has not verified,
+  and a display must not fail the call it describes; a model that returns
+  none streams none. Chat Completions has no reasoning
+  field agentd reads. `AgentCapabilities.reasoning` is `{supported: true,
+  streaming: false}`.
+- **Usage.** Every model call a worker makes reports its tokens as it is
+  made (`turn.usage` progress: the model that answered, its provider), and
+  a subagent's `Usage` frame does too; the runtime keeps them in a bounded
+  in-memory ledger under the conversation or run they served
+  (`runtime::run_usage`). The view hands a run the entries of its thread and
+  its followed runs since it began; the door sums them by provider and
+  model into `TokenUsage` on the terminal event (`RUN_ERROR` too). Counting
+  per call, not per turn, is what lets a run that resumes an interrupted one
+  report only its own calls (the schema's rule) though one turn spans both.
+  `provider` is the model's `intelligence.providers` name, else the
+  connection's configured `dialect`, else absent; a subagent's entry names
+  no model (its frame carries tokens alone). A call that reported no tokens
+  is no entry, and no entries is no `usage` — the mock's and a provider's
+  missing usage are never zeros. `reasoningTokens` and the cache breakdown
+  are not reported (the neutral `Usage` keeps two totals); the Anthropic and
+  Bedrock adapters now add prompt-cache reads and writes into
+  `input_tokens`, as `inputTokens` requires.
 
 ### 4.3 Human gates are interrupts
 
@@ -363,6 +433,13 @@ send is, so `a2a` start nodes and `match:` (RFC 0058 §6) route it;
 As built (P2): `transport` is a field of a `match` start's output
 (`steps.<start>.output.transport`) and a variable its condition reads,
 `agui` or `a2a`; only the listener sets it, never a message.
+
+As built (P5): a routed run's `agent` and `think` steps tell their readable
+reasoning inside the step (`STEP_STARTED`, the reasoning span,
+`STEP_FINISHED`), and their model calls — every step's, under the run —
+count in the run's `RUN_FINISHED.usage`. No node was added: reasoning is the
+step's model's, usage every call's, and both reach the stream without the
+workflow saying anything.
 
 ## 5. A2UI
 
@@ -577,6 +654,8 @@ and `a2a.agui` is refused in documents.
   `human.ui`, both transports, action routing (§5.1–5.3).
 - **P4** — frontend tools and shared state (§4.4); A2UI in agentd's web
   UI and TUI (§5.4).
+- **P5** — the AG-UI door complete: reasoning, usage, `MESSAGES_SNAPSHOT`
+  with stable message ids (§4.2), and an `ag-ui` conformance family.
 
 ## 9. Out of scope
 

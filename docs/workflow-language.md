@@ -338,7 +338,39 @@ way a `human` step waits for an answer. Its output is the action, so a
 `switch` can route on the button pressed. This workflow shows an order form
 and routes on it:
 
-''' + FORM_WF + '''
+```yaml
+workflows:
+  - name: order
+    steps:
+      start: {kind: a2a, command: order.start}
+      form:
+        kind: ui
+        depends_on: [start]
+        surface: order-form
+        text: Place your order
+        await: action
+        components:
+          - {id: root, component: Column, children: [qty, send, cancel]}
+          - {id: qty, component: TextField, label: Quantity, value: {"@path": /qty}}
+          - id: send
+            component: Button
+            child: send_t
+            action: {event: {name: submit, context: {qty: {"@path": /qty}}}}
+          - {id: send_t, component: Text, text: Order}
+          - {id: cancel, component: Button, child: cancel_t, action: {event: {name: cancel}}}
+          - {id: cancel_t, component: Text, text: Cancel}
+        data: {qty: 1}
+      route:
+        kind: switch
+        depends_on: [form]
+        on: "{{ steps.form.output.name }}"
+        cases: {submit: placed, cancel: dropped}
+      placed:
+        kind: finish
+        depends_on: [route]
+        output: "Ordered {{ steps.form.output.context.qty }}."
+      dropped: {kind: finish, depends_on: [route], output: Cancelled.}
+```
 
 `order.start` sent by an A2UI client — one whose message carries
 `a2uiRendererCapabilities` naming the basic catalog — gets a task that stops
@@ -348,6 +380,43 @@ action's shape as a Structured Input request, and the form as an
 run finishes `Ordered 3.` for a quantity of 3, or `Cancelled.` for
 **Cancel**. A client without a renderer gets the question and the shape,
 and answers with a document of that shape.
+
+## Sharing state with the application
+
+A `ui.state` step writes the shared state of the thread the run belongs to:
+one JSON document an [AG-UI](ag-ui.md#shared-state) application holds beside
+the conversation. `set` replaces it, `patch` applies an RFC 6902 JSON Patch to
+it atomically, and the step's output is `{state, rev}`. An AG-UI run following
+the work tells the application each change — a patch as `STATE_DELTA`, a
+whole replacement as `STATE_SNAPSHOT` — and a turn in the conversation reads
+the state in its prompt. This workflow keeps a progress panel up to date while
+it works:
+
+```yaml
+workflows:
+  - name: report
+    steps:
+      start: {kind: a2a, match: 'transport == "agui" && text == "write the report"'}
+      begin:
+        kind: ui.state
+        depends_on: [start]
+        set: {stage: drafting, done: []}
+      draft:
+        kind: agent
+        depends_on: [begin]
+        instruction: Draft the weekly report.
+      record:
+        kind: ui.state
+        depends_on: [draft]
+        patch:
+          - {op: replace, path: /stage, value: review}
+          - {op: add, path: /done/-, value: draft}
+      f: {kind: finish, depends_on: [record], output: "{{ steps.draft.output }}"}
+```
+
+A patch that does not apply fails its step and leaves the state as it was.
+A run nobody's message started (a schedule) has no thread, and its
+`ui.state` step fails.
 
 ## Next steps
 

@@ -61,8 +61,7 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   uncovered is raised again. A routed run's trigger and its `match` read
   `transport` (`agui` or `a2a`). The AG-UI 1.0 schema and conformance
   streams are vendored (MIT) for the tests, which validate every event and
-  hold every stream to the specification's order. Not yet: frontend tools,
-  shared state (P4).
+  hold every stream to the specification's order.
 - **A2UI surfaces (RFC 0059 P3).** agentd paints A2UI 1.0 surfaces — forms,
   cards, lists — for a renderer, over A2A and over the AG-UI door. The card
   declares A2UI's A2A extension (`https://a2ui.org/a2a-extension/a2ui/v1.0`,
@@ -104,6 +103,42 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   regex `patternProperties` and `format` through its resolver, and settles a
   discriminated or `const`-ruled-out `oneOf`/`anyOf` branch without walking
   it.
+- **Frontend tools over AG-UI (RFC 0059 P4).** A run's input `tools` are
+  offered to the turn beside agentd's own, marked as run by the user's
+  application. A call streams `TOOL_CALL_START`/`ARGS`/`END` with no result,
+  the turn waits like a human gate, and the run ends a success whose
+  `pendingToolCallIds` names the calls in call order; the next run's tool
+  messages answer them (`error` as an error result) and the turn goes on. A
+  run that continues the thread without answering every call is a `400`. A
+  name that is one of agentd's own tools, one a model cannot call, a
+  duplicate or non-object `parameters` refuse the run: never renamed or
+  hidden. A frontend tool's result taints its unit as outside text; no
+  policy or grant names one. The calls and answers are durable with the
+  task, so a turn replayed after a restart takes the kept answer. An A2A
+  client can offer the same tools (`metadata.agui.tools`) and answer with
+  `aguiToolResult` DataParts. `AgentCapabilities` declares client tools.
+- **Shared state over AG-UI.** Each thread holds a JSON document. A run's
+  input `state` replaces it; a turn reads it in its prompt as `ui_state`
+  (the built-in template shows it last, as data the application supplied);
+  the new **`ui.state` workflow node** `set`s it or `patch`es it with an RFC
+  6902 patch, atomically. The door tells changes as `STATE_DELTA` against
+  the consumer's baseline (its input `state`, or `{}`), a whole replacement
+  as `STATE_SNAPSHOT`, and gives a run that brings no state the thread's
+  first. `AgentCapabilities` declares snapshots, deltas and persistent
+  state. A dependency-free RFC 6902 implementation backs both.
+- **The model answers an instance child's request with data.**
+  `subagent.status` carries the child's `input_request`, and
+  `subagent.send {handle, reply: {task, id, data}}` sends the tagged
+  Structured Input answer on the child's task (`message` is optional beside
+  it). Before, the request was dropped from the reply the model read.
+- **agentd's web UI and TUI render A2UI surfaces**: the web UI with the
+  official A2UI renderer (`@a2ui/react` + `@a2ui/web_core` 0.17.0,
+  Apache-2.0; licences in `dist/web/third-party-licenses.txt`), the TUI as a
+  text rendering of the basic catalog with keyboard input. Every message
+  they send advertises the basic catalog, and a button press sends its A2UI
+  action back on the gate's task.
+- Docs: the workflow language's form example was a literal template
+  placeholder; it is the order form again.
 
 ## v1.31.0 — a work platform calls agentd as its remote agent
 

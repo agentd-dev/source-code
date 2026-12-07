@@ -443,6 +443,9 @@ As a client, agentd reads a peer's request the same way. An
 `input_request: {task, context, id, schema, text, errors?}`, and
 `a2a.send {reply: {task, id, data}}` answers it; see
 [Relay a peer's question](human-in-the-loop.md#relay-a-peers-question).
+A model reads an instance child's request in `subagent.status`
+(`input_request`) and answers it with `subagent.send {handle, reply: {task,
+id, data}}` ([Delegate to subagents](delegate-subagents.md)).
 
 ## A2UI
 

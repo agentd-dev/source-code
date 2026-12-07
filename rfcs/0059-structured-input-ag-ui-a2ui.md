@@ -1,6 +1,6 @@
 # RFC 0059: Agent ↔ user — A2A Structured Input, an AG-UI door, A2UI surfaces
 
-**Status:** Accepted 2026-12-06. The user took the recommendation on D1–D4 (§10): build Structured Input now, agentd owns AG-UI threads, agentd's own UIs render A2UI (P4), and frontend tools and shared state are in scope (P4). P1 built 2026-12-06 (§3, docs, e2e, conformance). P2 built 2026-12-06 (§4.1–4.3, §4.5; `docs/ag-ui.md`). P3 built 2026-12-07 (§5.1–5.3; `docs/a2ui.md`).
+**Status:** Accepted 2026-12-06. The user took the recommendation on D1–D4 (§10): build Structured Input now, agentd owns AG-UI threads, agentd's own UIs render A2UI (P4), and frontend tools and shared state are in scope (P4). P1 built 2026-12-06 (§3, docs, e2e, conformance). P2 built 2026-12-06 (§4.1–4.3, §4.5; `docs/ag-ui.md`). P3 built 2026-12-07 (§5.1–5.3; `docs/a2ui.md`). P4 built 2026-12-07 (§4.4, §5.4, the §3.3 deferral; `docs/ag-ui.md`, `docs/interface.md`).
 **Author:** Andrii Tsok (drafted with Claude)
 **Date:** 2026-12-06
 **Builds on:** RFC 0032/0043 (interface, principals, sessions), RFC 0054
@@ -135,7 +135,15 @@ With the decisions the section left open:
   reply carries `input_request` beside the text, so the model sees the
   schema. Answering it with `data` through that tool is not built: a
   `subagent.send` addresses the child's conversation, not its task.
-  Deferred until a send can name the task.
+  Deferred until a send can name the task. *(P4: built — see below.)*
+- **As built in P4.** The reply's `input_request` was in fact dropped
+  before the model could read it (the record kept the words alone); the
+  record now keeps it (`reply_request`) and `subagent.status` carries it as
+  `input_request`. `subagent.send` takes `reply: {task, id, data}` — the
+  same shape as `a2a.send`'s — and sends the tagged `structured_input` part
+  on the child's task, `message` optional beside it; the send's answer names
+  the request as `replied_to_request`. `reply` is refused for a child that
+  is not an instance child.
 - The workflow relay is written `"{{ steps.ask.output.input_request.schema }}"`
   (agentd's template syntax; the section's `${…}` was shorthand).
 
@@ -285,6 +293,66 @@ the way an A2A caller does.
   emits `STATE_SNAPSHOT`/`STATE_DELTA`; the agent sees it through the
   prompt template.
 
+As built (P4), with the decisions the section left open:
+
+- **How tools reach a turn.** The door puts the run's `tools` in the
+  message's `metadata.agui.tools`; the task keeps them per message, as it
+  keeps the renderer (`Task.client_tools`), so an A2A client can offer them
+  too. `runtime::client_tools::fit_client_tools` adds each to the turn's
+  plan as an internal (round-trip) tool whose description starts by saying
+  the user's application runs it and its result is data; a workflow `agent`
+  step with no `tools:` list is offered them as well.
+- **Names: refused, never namespaced.** A frontend tool keeps the name the
+  application declared, so `TOOL_CALL_START.toolCallName` is the name the
+  application knows. A name that is any tool in agentd's registry, one a
+  model cannot call (`[A-Za-z0-9_.-]{1,64}`), a duplicate, or non-object
+  `parameters` refuses the run (`400`, checked by the thread read before
+  anything is sent) and an A2A message (`INVALID_PARAMS`). Namespacing was
+  rejected: the model would call one name and the application see another.
+- **Several calls at once.** The worker calls tools one after another, so
+  before the first call of a round it names the round's frontend calls
+  (`turn.client_calls` progress, with the model's call ids); the task records
+  them in call order (`Task.client_calls`), the first call parks the turn
+  (`PendingKind::ClientTool`) and the task goes to `input-required`. The door
+  tells every unanswered call; the emitter derives `pendingToolCallIds` as
+  the calls it told no result of, which the stream check holds to.
+- **Not an interrupt.** A task that waits only on the application is no gate
+  in the thread read, so the run ends success. Its answers are the next
+  run's tool messages, sent on the task as DataParts tagged
+  `aguiToolResult` (`{toolCallId, content, error?}`); content parts become
+  their text parts, and `error` makes the result the model reads an error.
+  A continuing run that leaves a pending call unanswered is a `400`; a new
+  user message in a run that answers calls is deferred, as one beside an
+  open gate is. The transcript, written when the turn ends, is told without
+  the frontend calls and their results (the application has both).
+- **Durable like gates.** The calls and their answers are kept on the task.
+  A turn's gate is not re-armed after a restart: the inbox replays the turn,
+  and its call of the same tool with the same arguments takes the kept
+  answer (under the new call's id too, `ClientCall.also`). A parked call
+  whose child died is pruned; its answer, when it comes, waits on the task.
+- **Trifecta.** No grant, policy, argument schema or result schema of
+  agentd's applies to a frontend tool, and it carries no tag. Its answer
+  taints the unit it reaches, recorded before the turn reads it, as an
+  `untrusted_input` result does.
+- **State lives with the conversation** (`ContextState.ui_state`,
+  `ui_state_rev`, durable); the operations of the last 64 revisions are kept
+  in memory for deltas. A run's input `state` replaces the thread's (a
+  write through the thread read, as the caller, in the caller's namespace);
+  a run without one leaves it. The consumer's baseline is the input's
+  `state` or `{}`: a thread whose state differs is given `STATE_SNAPSHOT`
+  first. A `patch` revision is told as `STATE_DELTA` when every revision
+  since the consumer's is a kept patch, else the state is told whole; a
+  `set` is always a snapshot.
+- **The turn reads it** as the prompt template's `ui_state.json`: pretty
+  JSON, at most 16 KiB, empty for none or `{}`; the built-in template puts
+  it last (most volatile), introduced as data the application supplied.
+- **`ui.state`** takes exactly one of `set` and `patch` (RFC 6902, the new
+  dependency-free `jsonpatch`, applied atomically; a static patch is checked
+  at load); its output is `{state, rev}`. It writes the conversation of the
+  run's task, else the run's own; a run with neither fails the step. There
+  is no model tool for state: the RFC names the node, and a turn's own
+  writes would need their own trust story.
+
 ### 4.5 Workflows
 
 No new start node: an AG-UI run becomes the same core message an A2A
@@ -367,6 +435,33 @@ rendering of the basic catalog (Text, Card, Row/Column, List, Button,
 TextField, CheckBox, ChoicePicker) and falls back to the Structured Input
 form for the rest.
 
+As built (P4):
+
+- Both clients advertise `a2uiRendererCapabilities` for the basic catalog on
+  every message: text, Structured Input answers, commands and actions.
+- The client core (`interface/src/client/a2ui.ts`) rebuilds a
+  conversation's surfaces from its tasks' A2UI parts, drawing each paint
+  once. The person's edits are kept beside the agent's data model, keyed by
+  the `createSurface` that made the surface, so a rebuild keeps them.
+- The web UI hands each surface to one `@a2ui/web_core` `MessageProcessor`
+  as a single `createSurface` and draws it with `@a2ui/react` 0.17.0
+  (pinned exactly, with `@a2ui/web_core` 0.17.0 and its peer `zod` 3.25.76;
+  `NOTICE`, and `dist/web/third-party-licenses.txt` beside the bundle). It
+  repaints only when the agent changed the surface, loads the renderer
+  lazily, and gives Text no Markdown renderer.
+- The TUI draws the basic catalog as text (any other component is
+  `[Name]`), resolves `@path` bindings including inside templates, and
+  evaluates no functions.
+- An action goes on the painting task while it is not terminal, otherwise
+  in its conversation. It is cut to the fields `renderer_to_agent.json`
+  defines and shown as the person's turn.
+- A gate's surface stands in for its Structured Input choices; the TUI's
+  `Ctrl-F` switches between them. Gates without a surface keep their
+  choices.
+- Not built: catalog functions and `@checks` in the TUI, more than one
+  surface at a time in the TUI, and media from other origins in the web UI
+  (blocked by the page's CSP).
+
 ### 5.5 As built (P3)
 
 With the decisions the section left open:
@@ -439,8 +534,9 @@ With the decisions the section left open:
   `instructions` become model text) and reloadable (read by every load);
   relative paths are read from the first configuration file's directory. A
   catalog without `protocolVersion` (A2UI reads it as 0.9) is refused.
-- Not built here: P4 (agentd's own UIs rendering A2UI), inline catalogs,
-  agent functions, data model sync, surfaces that outlive a restart.
+- Not built here: inline catalogs, agent functions, data model sync,
+  surfaces that outlive a restart. (agentd's own UIs render A2UI since P4,
+  §5.4.)
 
 ## 6. Security
 

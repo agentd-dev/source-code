@@ -491,7 +491,7 @@ curl -s https://agent.example.com:8443/ \
 |---|---|---|---|---|
 | `workflow.run` | task | user, agent | always | `workflow`; `inputs` |
 | `workflow.signal` | task | a grant | always | `name`; `run`, `payload` |
-| `subagent.send` | task | user | always | `handle`, `message` |
+| `subagent.send` | task | user | always | `handle`, `message` or `reply` (an instance child's `input_request`, answered with data) |
 | `subagent.kill` | task | a grant | always | `handle`; `reason` |
 
 A run `workflow.run` starts — and one a workflow's declared command starts —

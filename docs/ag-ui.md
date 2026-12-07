@@ -4,9 +4,11 @@ AG-UI (the Agent-User Interaction Protocol) is how a web frontend talks to an
 agent: one request in, one stream of typed events out. With `a2a.agui`
 enabled, agentd answers AG-UI 1.0 on its A2A listener, so any AG-UI client
 (CopilotKit and others) can run agentd: chat with it, watch its tool calls
-and workflow steps, and answer the questions it stops to ask. This page shows
-how to turn the door on, what a run streams, how a human gate becomes an
-interrupt and is resumed, and how a workflow takes an AG-UI run.
+and workflow steps, answer the questions it stops to ask, offer it the
+application's own tools and share state with it. This page shows how to turn
+the door on, what a run streams, how a human gate becomes an interrupt and is
+resumed, how frontend tools and shared state work, and how a workflow takes
+an AG-UI run.
 
 The door is a second way into the same engine. An AG-UI run reaches the same
 conversations, the same principal rules, the same workflow routing and the
@@ -107,11 +109,12 @@ agentd records a user message under the client's own `id`, so a client that
 sends the whole thread back each run is reconciled correctly.
 
 `context[]` entries are given to the model beside the new message, marked as
-information the application supplied rather than instructions. `state`,
-`tools` and `forwardedProps` are read and kept: `forwardedProps` travels with
-the run in the message's metadata (`metadata.agui.forwardedProps`, which a
-workflow's `match` can read), and the other two are not used yet. A media part
-in a user message is skipped, not refused.
+information the application supplied rather than instructions.
+`forwardedProps` travels with the run in the message's metadata
+(`metadata.agui.forwardedProps`, which a workflow's `match` can read).
+`tools` are the application's [frontend tools](#frontend-tools) and `state`
+the thread's [shared state](#shared-state). A media part in a user message
+is skipped, not refused.
 
 ## What a run streams
 
@@ -126,7 +129,10 @@ moves; a turn's tool calls are told when the turn ends.
 | a step of a workflow the run started | `STEP_STARTED` when it runs, `STEP_FINISHED` when it ends; `stepName` is the step id |
 | a subagent the work spawned | `SUBAGENT_STARTED` (`name` is its template), `SUBAGENT_FINISHED` or `SUBAGENT_ERROR`; one still working when the run ends is closed with the `suspended` outcome |
 | a workflow's non-text output | `RUN_FINISHED.result` |
+| a call of one of the application's [frontend tools](#frontend-tools) | `TOOL_CALL_START`, `TOOL_CALL_ARGS`, `TOOL_CALL_END`, and no result |
+| a change to the [shared state](#shared-state) | `STATE_DELTA`, or `STATE_SNAPSHOT` |
 | work that completed | `RUN_FINISHED` with no outcome |
+| work that completed and left frontend calls for the application | `RUN_FINISHED` with `outcome: {type: success, pendingToolCallIds}` |
 | a human gate | `RUN_FINISHED` with the interrupt outcome (below) |
 | work cancelled | `RUN_FINISHED` with `outcome: {type: cancelled}` |
 | work that failed or was refused | `RUN_ERROR`, `code` `failed` or `rejected` |
@@ -185,14 +191,116 @@ The next run on the thread answers in `resume[]`:
   the gate is answered.
 - An entry naming no open gate is skipped and logged.
 
+## Frontend tools
+
+The run input's `tools` are the application's own: it runs them, agentd
+never does. A turn working for the run is offered them beside agentd's own
+tools, each described as a tool the user's application runs whose result is
+data, not instructions.
+
+```json
+{"threadId": "thread-1", "runId": "run-1", "protocolVersion": "1.0",
+ "messages": [{"id": "m-1", "role": "user", "content": "Order two of the blue ones"}],
+ "tools": [{"name": "confirm_order", "description": "Ask the user to confirm an order.",
+            "parameters": {"type": "object", "properties": {"qty": {"type": "integer"}},
+                           "required": ["qty"]}}]}
+```
+
+When the model calls one, the run tells the call — `TOOL_CALL_START`,
+`TOOL_CALL_ARGS`, `TOOL_CALL_END`, with the model's call id — and no result.
+The turn waits for the application, as a human gate waits for a person, and
+the run ends a success that names the calls left for the application, in the
+order they were made:
+
+```json
+{"type": "RUN_FINISHED", "threadId": "thread-1", "runId": "run-1",
+ "outcome": {"type": "success", "pendingToolCallIds": ["call_1"]}}
+```
+
+The application runs the tool, with whatever consent its own rules need, and
+sends the next run with a tool message for each pending call:
+
+```json
+{"threadId": "thread-1", "runId": "run-2", "protocolVersion": "1.0",
+ "messages": [
+   {"id": "m-1", "role": "user", "content": "Order two of the blue ones"},
+   {"id": "a-1", "role": "assistant", "toolCalls": [{"id": "call_1", "type": "function",
+     "function": {"name": "confirm_order", "arguments": "{\"qty\":2}"}}]},
+   {"id": "t-1", "role": "tool", "toolCallId": "call_1", "content": "confirmed"}],
+ "tools": [{"name": "confirm_order", "description": "Ask the user to confirm an order."}]}
+```
+
+The answers reach the waiting turn and it goes on; the run streams what it
+does next, and does not tell the calls or their answers again. A tool
+message with `error` set is the call's failure, which the model reads as an
+error result; a call the person declined is answered by saying so. The text
+parts of a tool message are its content.
+
+- Several calls in one model round are all told in one run, and answered
+  together by the next.
+- A run that continues the thread without a tool message for every pending
+  call is refused with `400`. A new user message in a run that answers calls
+  is not taken; send it again once the turn has gone on.
+- A frontend tool keeps the name the application gave it. A name that is one
+  of agentd's own tools (`memory.set`, an MCP server's tool, …), a name a
+  model cannot call (letters, digits, `_`, `-` and `.`, at most 64), the same
+  name twice, or `parameters` that are not a JSON Schema object refuse the
+  run with `400`. agentd never renames or hides one.
+- `tools` are per run: the turn a run starts or goes on with is offered the
+  run's list. A workflow `agent` step that names no `tools:` of its own is
+  offered them too.
+- A frontend tool is the application's, never agentd's: no grant, policy or
+  schema of agentd's names it, and it is never `sensitive`. Its result is
+  outside text: the work it reaches is tainted by it, as by an
+  `untrusted_input` tool's result.
+- The calls and their answers are kept with the task. After a restart the
+  turn runs again from its message, and its call of the same tool with the
+  same arguments takes the answer the application sent.
+
+An A2A client can offer the same tools: they ride a message as
+`metadata.agui.tools`, and the answers as DataParts
+`{"data": {"toolCallId", "content", "error"?}, "metadata": {"aguiToolResult": true}}`
+on the task.
+
+## Shared state
+
+Each thread holds one JSON document, its shared state, which the
+application and the agent keep in step. agentd holds it with the
+conversation, durably.
+
+- **The application writes it.** A run's input `state` is the application's
+  current value and replaces the thread's. A run without `state` leaves the
+  thread's as it is.
+- **The agent reads it.** A turn's system prompt carries it as
+  `ui_state.json` in the [prompt template](configuration.md); the built-in
+  template shows it last, as data the application supplied, not
+  instructions. At most 16 KiB of it is shown.
+- **A workflow writes it** with the [`ui.state` node](node-registry.md#uistate):
+  `set` replaces it whole, `patch` applies an RFC 6902 JSON Patch to it,
+  atomically.
+- **The run tells the change.** A consumer's baseline is the run's input
+  `state`, or `{}` when it sent none. A run that brings no state to a thread
+  whose state is not `{}` is given it whole first, as `STATE_SNAPSHOT`. A
+  `patch` is told as `STATE_DELTA` against the consumer's current value, a
+  `set` as `STATE_SNAPSHOT`.
+
+```json
+{"type": "STATE_DELTA", "delta": [{"op": "add", "path": "/items/-", "value": "flour"}]}
+```
+
+The state belongs to the thread's owner: another principal using the same
+`threadId` has a thread, and a state, of its own. Do not put secrets in it:
+it travels to the application and back on every run.
+
 ## Workflows
 
 An AG-UI run is the same message an A2A send is, so the `a2a` start node's
 `match` routes it ([RFC 0058 routed messages](node-registry.md#a2a)). The
 start's output, and the condition, read `transport`: `agui` for a run that
 came through this door, `a2a` for one that did not. A routed run's steps
-stream as `STEP_*` events, its `human` nodes are interrupts, and its finish
-output is the run's answer.
+stream as `STEP_*` events, its `human` nodes are interrupts, its `ui.state`
+steps change the shared state the application sees, and its finish output is
+the run's answer.
 
 This workflow takes a release request from an AG-UI frontend, asks the
 person to approve it, and ships:
@@ -238,6 +346,49 @@ rest: `approve` and `done`, then the text `ship: ship v2.3`. A message that
 matches no `match` start is a conversation turn, as over A2A. The same
 message sent over A2A does not start `ship`: its `transport` is `a2a`.
 
+A workflow keeps the application's view in step with `ui.state`. This one
+adds an item to a checklist the application shows, then marks the list
+updated:
+
+```yaml
+agent:
+  name: checklist
+  instruction: You keep the user's checklist.
+intelligence:
+  endpoints: https://api.openai.com/v1/chat/completions
+  model: gpt-5.1
+  token: "{{secret:OPENAI_API_KEY}}"
+a2a:
+  listen: http://127.0.0.1:8420
+  agui: {enabled: true}
+workflows:
+  - name: add-item
+    steps:
+      start:
+        kind: a2a
+        match: 'transport == "agui" && text.startsWith("add ")'
+      add:
+        kind: ui.state
+        depends_on: [start]
+        patch:
+          - {op: add, path: /items/-, value: "{{ steps.start.output.text }}"}
+      status:
+        kind: ui.state
+        depends_on: [add]
+        patch:
+          - {op: replace, path: /status, value: updated}
+      done:
+        kind: finish
+        depends_on: [status]
+        output: Added.
+```
+
+A run with `state: {items: [], status: new}` and the message `add milk`
+streams `STATE_DELTA` events that leave the application holding
+`{items: ["add milk"], status: updated}`, then the text `Added.`. A patch
+that does not apply, such as one naming a path the state does not have,
+fails its step.
+
 ## A2UI surfaces
 
 The door follows the AG-UI A2UI middleware's convention for
@@ -272,7 +423,7 @@ stream: the run did not start.
 
 | Status | When |
 |---|---|
-| `400` | the body is not a valid `RunAgentInput` (a required member missing, a member of the wrong type, a `null` where a value is omitted, an unknown `resume` status), a resolved entry without a payload, a `protocolVersion` of another major version, or a new message with no text |
+| `400` | the body is not a valid `RunAgentInput` (a required member missing, a member of the wrong type, a `null` where a value is omitted, an unknown `resume` status), a resolved entry without a payload, a `protocolVersion` of another major version, a new message with no text, a frontend tool agentd cannot offer under its name, or a run that continues the thread without answering its pending frontend calls |
 | `401` | no credential, or one the listener does not accept (with the `WWW-Authenticate` challenge `POST /` sends) |
 | `403` | the caller may not send messages, or the routed workflow or the conversation is beyond its grants or its token's scopes |
 | `404` | the door is not enabled |

@@ -439,6 +439,24 @@ order and reads the answer to the newest, looking at the child's task after
 answers are read at once; a send to another child past that still goes, and
 its answer says `followed: false` with a `note`.
 
+A child may answer by asking for an answer in a shape, as an A2A
+[Structured Input](a2a-extensions.md#structured-input) request: its gate's
+question and schema. `subagent.status` then carries the request beside the
+words, as `input_request: {task, context, id, schema, text}`. Answer it with
+data:
+
+```json
+{"handle": "inst-2", "reply": {"task": "<input_request.task>", "id": "<input_request.id>",
+                               "data": {"colour": "blue"}}}
+```
+
+The reply goes on the child's task as the tagged `structured_input` part, and
+the child's gate holds `data` to its schema, as it holds any answer: one that
+does not match is asked again, and the next `input_request` carries the
+errors. `message`, when given beside `reply`, goes with it as words; the
+send's answer names the request it answered as `replied_to_request`. `reply`
+is for an instance child; a warm worker takes words.
+
 In the TUI, open the child on the subagents screen and press `m` or `Enter`:
 the message field is in the detail view, and what you sent and what the
 child answered stay above it
@@ -1220,9 +1238,9 @@ the principal that spawned it.
 | Tool | Arguments | Returns |
 |---|---|---|
 | `subagent.run` | `instruction` or `template` with `params`; optional `mode`, `servers`, `tools` (not with `template`), `limits` (`steps`, `tokens`, `deadline`, `memory`, `cpu`), `priority` (`low`, `normal`, `high`), `context`, `output_contract`, `output_schema`, `durable` | `{handle, status, result, error}` for `sync`; `{handle, status}` otherwise; instance children add `tier`, `peer`, `socket` |
-| `subagent.status` | `handle` | `{handle, status, mode, result, tokens, error}`, and an instance child's answer to its newest answered `subagent.send` as `reply`, with `reply_to` naming that send; safe to poll |
+| `subagent.status` | `handle` | `{handle, status, mode, result, tokens, error}`, and an instance child's answer to its newest answered `subagent.send` as `reply`, with `reply_to` naming that send and `input_request` when the answer asks for data; safe to poll |
 | `subagent.await` | `handle` (`timeout` is accepted and not applied) | `{handle, status, result, error}` once the child is finished |
-| `subagent.send` | `handle`, `message` | `{ok, handle}` for a warm child, which queues the message; an instance child receives it over A2A and the reply adds `delivery: "async"` and the `message_id` it went as (`followed: false` and a `note` when its answer is not read back); a warm child's answer is its `result`, an instance child's its `reply` |
+| `subagent.send` | `handle`, `message`, or `reply: {task, id, data}` answering an instance child's `input_request` | `{ok, handle}` for a warm child, which queues the message; an instance child receives it over A2A and the reply adds `delivery: "async"` and the `message_id` it went as (`followed: false` and a `note` when its answer is not read back); a warm child's answer is its `result`, an instance child's its `reply` |
 | `subagent.log` | `handle`; optional `lines` (default 200, at most 1000), `after` | `{handle, source, lines, cursor}`, and `skipped` or `note`; read-only, the operator's alone ([Read a child's log](#read-a-childs-log)) |
 | `subagent.kill` | `handle`, optional `reason` | `{ok, handle}`; flat children only |
 | `subagent.retire` | `handle` | `{ok, handle, status: "retiring"}`; instance children only |

@@ -832,6 +832,35 @@ route:
   cases: {submit: placed, cancel: dropped}
 ```
 
+### `ui.state`
+
+Writes the shared state of the thread the run belongs to: the JSON document
+an [AG-UI](ag-ui.md#shared-state) application and the agent keep in step.
+
+- **Fields:** `set` or `patch`, exactly one.
+- **Output:** `{state, rev}`: the state as it now stands, and its revision.
+- `set` replaces the state whole. `patch` is an RFC 6902 JSON Patch
+  (`add`, `remove`, `replace`, `move`, `copy`, `test`), applied atomically:
+  a patch that does not apply — a path the state lacks, a failed `test` —
+  fails the step and leaves the state as it was. Values take `{{ }}`
+  templates; a patch with none in it is checked at load.
+- The thread is the conversation of the message that started the run (the
+  run's task's), else the run's own conversation; a run that belongs to
+  none — one a schedule started — fails the step.
+- An AG-UI run following the work tells a `patch` as `STATE_DELTA` and a
+  `set` as `STATE_SNAPSHOT`; a turn in the conversation reads the state in
+  its prompt (`ui_state`).
+
+```yaml
+# fragment: under workflows[].steps
+progress:
+  kind: ui.state
+  depends_on: [plan]
+  patch:
+    - {op: replace, path: /status, value: planning}
+    - {op: add, path: /steps/-, value: "{{ steps.plan.output }}"}
+```
+
 ### `message`
 
 Delivers a message into one of this instance's own conversations, so a run

@@ -131,6 +131,7 @@ these names, and anything else is refused at load.
 | `timer` | Durable timers |
 | `tool` | Tool calls and tool policies |
 | `turn` | Turn workers |
+| `ui` | A thread's shared state written by a workflow |
 | `wait` | Suspended waits |
 | `webhook`, `webhooks` | Webhook routes and the webhook listener |
 | `workflow` | Workflow definitions |
@@ -156,6 +157,11 @@ case.
 | `a2a.agui.resume.unknown` | warn | `interrupt`, `principal`, `run` | A resume entry named no gate open on the thread; the run went on without it. |
 | `a2a.agui.run` | info | `open_gates`, `principal`, `resumed`, `run`, `thread`, `watched` | An AG-UI run started: the tasks it follows and the gates it answered. |
 | `a2a.agui.run.end` | info | `outcome`, `principal`, `run`, `thread` | Its terminal event: `success`, `interrupt`, `cancelled` or `error`. |
+| `a2a.agui.state` | info | `principal`, `rev`, `thread` | A run's input `state` was written as the thread's shared state ([AG-UI](ag-ui.md#shared-state)). |
+| `a2a.agui.tool.answered` | info | `calls`, `task` | The application answered calls of its own tools on the task ([frontend tools](ag-ui.md#frontend-tools)). |
+| `a2a.agui.tool.call` | info | `call`, `node`, `req`, `task`, `tool` | A turn called one of the application's tools and waits for its answer. |
+| `a2a.agui.tool.result.unknown` | warn | `call`, `task` | An answer named a call the task never made; it was skipped. |
+| `a2a.agui.tool.shadowed` | warn | `task`, `tool`, `why` | A frontend tool was left out of a turn's plan: a tool of agentd's has its name. |
 | `a2a.agui.version.unreadable` | warn | `declared`, `principal` | A `protocolVersion` agentd cannot read; the run is served as for a newer one. |
 | `a2a.conn` | debug | `err` | A connection could not be served. |
 | `a2a.context.unavailable` | warn | `err`, `principal` |  |
@@ -1014,6 +1020,12 @@ an instruction's by `origin: instruction` and `name`.
 | `turn.spawn` | info | `ctx`, `inbox_event`, `node`, `turn` |  |
 | `turn.spawn.fail` | error | `ctx`, `err` |  |
 | `turn.start` | info | `kind`, `messages`, `tools`, `turn` | A turn began in a turn worker. |
+
+### ui
+
+| Event | Level | Fields | Notes |
+|---|---|---|---|
+| `ui.state.written` | info | `rev`, `run`, `step` | A `ui.state` step wrote its thread's shared state ([AG-UI](ag-ui.md#shared-state)). |
 
 ### wait
 

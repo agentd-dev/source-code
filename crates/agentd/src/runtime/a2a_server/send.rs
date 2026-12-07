@@ -295,6 +295,17 @@ impl Runtime {
                 Err(e) => return e,
             },
         };
+        // An A2UI action that names no task answers the gate waiting on its
+        // surface, when one the caller can see is (RFC 0059 §5.3): a
+        // renderer reports the action on the surface, and the surface is the
+        // gate's. The message is still a new task, as A2A has it: one that
+        // says what the action did.
+        if named.is_none()
+            && command.is_none()
+            && let Some(gate) = self.a2ui_action_task(principal, message)
+        {
+            return self.a2ui_action_on_gate(principal, message, &text, &gate);
+        }
         let out = self.a2a_message(principal, message, &text, named, command.as_ref());
         // Attached at once, within the send that created (or continued) the
         // task: no other request runs on the loop between the two, and the
@@ -308,6 +319,51 @@ impl Runtime {
             self.push_now(&tid);
         }
         out
+    }
+
+    /// A renderer's action, sent naming no task, on the surface gate
+    /// `gate` waits on: the gate's answer, given as a message on its task
+    /// would give it, and a task of its own — the one the send opened —
+    /// that says what became of it.
+    fn a2ui_action_on_gate(
+        &mut self,
+        principal: &Principal,
+        message: &Value,
+        text: &str,
+        gate: &str,
+    ) -> Value {
+        let mut on_gate = message.clone();
+        on_gate["taskId"] = json!(gate);
+        // The listener's reservation is the new task's, whatever the answer
+        // sets going.
+        let reserved = self.reserved_task_id.take();
+        let out = self.a2a_message(principal, &on_gate, text, Some(gate), None);
+        self.reserved_task_id = reserved;
+        if out.get("_error").is_some() {
+            return out;
+        }
+        let (ctx, said) = match self.tasks.get(gate) {
+            Some(t) if t.state == State::InputRequired => (
+                t.conversation.clone(),
+                format!(
+                    "The action did not answer the request on task {gate}, which asks again: {}",
+                    t.message.as_deref().unwrap_or_default()
+                ),
+            ),
+            Some(t) => (
+                t.conversation.clone(),
+                format!("The action answered the request on task {gate}."),
+            ),
+            None => return out,
+        };
+        self.task_complete_now(
+            &ctx,
+            principal,
+            Link::Turn { ctx: ctx.clone() },
+            message,
+            Some(said),
+            None,
+        )
     }
 
     /// The refusal of `principal`, an inbound token's caller, using
@@ -417,6 +473,37 @@ impl Runtime {
             if let Some(refused) = self.token_scope_refusal(principal, &skill) {
                 return refused;
             }
+        }
+        // A renderer's call for an agent function is answered at once, on
+        // a task of its own: agentd defines none (RFC 0059 §5.3).
+        if text.trim().is_empty()
+            && !declared
+            && routed.is_none()
+            && let Some(answers) = Self::a2ui_function_answers(message)
+        {
+            let ctx = match named.and_then(|t| self.tasks.get(t)) {
+                Some(t) => t.conversation.clone(),
+                None => match self.resolve_context(principal, &context_wire(message)) {
+                    Ok(key) => key,
+                    Err(e) => return e,
+                },
+            };
+            let tid = self.task_create(
+                &ctx,
+                principal,
+                Link::Turn { ctx: ctx.clone() },
+                Some(message),
+            );
+            if let Some(t) = self.tasks.get_mut(&tid) {
+                t.transition_with_a2ui(
+                    State::Completed,
+                    "This agent defines no agent functions.".into(),
+                    Value::Array(answers),
+                );
+            }
+            self.task_persist(&tid);
+            self.task_sync(&tid);
+            return self.task_reply(&tid);
         }
         // A command DataPart carries no text, and that is not an empty
         // message; nor is a DataPart a `match` took.

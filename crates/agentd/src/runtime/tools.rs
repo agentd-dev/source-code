@@ -1364,6 +1364,8 @@ impl Runtime {
             // (or, where configured, on a new one), else apply the configured
             // fallback (fail | wait | auto judge).
             "ask_human" => self.ask_human_tool(caller, args),
+            // A2UI: a surface for the turn's renderer (RFC 0059 §5.2).
+            "ui.render" => self.ui_render_tool(caller, args),
             // ---- subagents ----
             "subagent.run" | "subagent.send" | "subagent.kill" | "subagent.status"
             | "subagent.await" | "subagent.list" | "subagent.retire" | "subagent.log" => {
@@ -1655,6 +1657,7 @@ impl Runtime {
                     Some(super::human::policy_answer_schema()),
                     Some(to),
                     Some(held),
+                    None,
                 ));
             }
         }

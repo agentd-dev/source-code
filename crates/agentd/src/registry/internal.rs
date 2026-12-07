@@ -805,6 +805,10 @@ pub fn contracts() -> Vec<Contract> {
                 "schema": {"type": "object", "description": "The answer's shape, as a JSON Schema. Enforced on the reply, not merely advertised: build it for the decision you actually need. A single-property schema also lets a person answer in plain language (\"yes\" for {approved: boolean})."},
                 "recommend": {"description": "The answer you would choose if nobody replies. Used only when the operator set `agent.approval: accept`; otherwise a person still decides."},
                 "timeout": s("Duration"),
+                "ui": {"type": "object", "description": "The question as an A2UI 1.0 form, for a person whose app renders A2UI: {surface, components, data?, catalog?} — a surface id, its components (one with id \"root\"), its data model. Their action's `context` is the answer, held to `schema`; a person without a renderer answers the schema as usual.",
+                       "properties": {"surface": {"type": "string"}, "components": {"type": "array", "items": {"type": "object"}},
+                                      "data": {"type": "object"}, "catalog": {"type": "string"}, "await": {"enum": ["action"]}},
+                       "required": ["surface", "components"], "additionalProperties": false},
             }),
             &["question"],
         ),
@@ -814,6 +818,22 @@ pub fn contracts() -> Vec<Contract> {
         ),
         true,
         ALL,
+    );
+    // Offered to a turn only when its caller's renderer takes an A2UI
+    // catalog agentd holds (`runtime::ui::fit_ui_render`), its description
+    // then carrying the catalogs' components and instructions (RFC 0059
+    // §5.2). It paints on the caller's task, so it is the runtime's.
+    c(
+        "ui.render",
+        "ui",
+        "Show the user an A2UI 1.0 surface in the app they are using.",
+        crate::a2ui::tool_input_schema(),
+        open_obj(
+            json!({"painted": {"type": "boolean"}, "surfaces": arr(json!({"type": "string"})), "errors": arr(json!({"type": "object"}))}),
+            &["painted"],
+        ),
+        true,
+        ROOT_WF,
     );
     c(
         "sleep",

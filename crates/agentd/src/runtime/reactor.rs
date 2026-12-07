@@ -832,6 +832,14 @@ pub struct Runtime {
     /// Inbox-event id → the A2A task it answers (a conversation turn).
     #[cfg(feature = "a2a")]
     pub(crate) event_to_task: BTreeMap<String, String>,
+    /// The A2UI surfaces agentd painted, by conversation, then surface id
+    /// (RFC 0059 §5): what a later message to one is checked against.
+    #[cfg(feature = "a2a")]
+    pub(crate) a2ui_surfaces: std::collections::HashMap<String, crate::a2ui::Surfaces>,
+    /// When each of those surfaces was last painted (or deleted), for a
+    /// transport that repaints the ones a run touched.
+    #[cfg(feature = "a2a")]
+    pub(crate) a2ui_painted: std::collections::HashMap<String, BTreeMap<String, u64>>,
     /// When the tick last applied `store.retention.tasks` (see
     /// `Runtime::sweep_terminal_tasks`): the sweep is rate-limited, because the
     /// tick that calls it can run many scheduling passes a second.

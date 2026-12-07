@@ -76,6 +76,7 @@ pub enum Ext {
     Events,
     TaskAnnotations,
     StructuredInput,
+    A2ui,
 }
 
 impl Ext {
@@ -87,6 +88,7 @@ impl Ext {
         Ext::Events,
         Ext::TaskAnnotations,
         Ext::StructuredInput,
+        Ext::A2ui,
     ];
 
     /// The extensions agentd defines and agentd.dev publishes — a spec
@@ -109,6 +111,7 @@ impl Ext {
             Ext::Events => EVENTS_EXTENSION,
             Ext::TaskAnnotations => TASK_ANNOTATIONS_EXTENSION,
             Ext::StructuredInput => STRUCTURED_INPUT_EXTENSION,
+            Ext::A2ui => crate::a2ui::EXTENSION,
         }
     }
 
@@ -133,7 +136,9 @@ impl Ext {
             // Task an operator method that does work answers with. A Task's
             // status message is where a gate's `input_schema` part rides,
             // so Structured Input applies wherever annotations do.
-            Ext::TaskAnnotations | Ext::StructuredInput => match route {
+            // A surface rides a task's status message, so A2UI applies
+            // where Structured Input does.
+            Ext::TaskAnnotations | Ext::StructuredInput | Ext::A2ui => match route {
                 Route::Spec(m) => matches!(
                     m,
                     SpecMethod::SendMessage
@@ -208,6 +213,21 @@ impl Ext {
                                 carries the answer's JSON Schema as an input_schema DataPart; \
                                 the answer is a structured_input DataPart with the same id.",
                 "params": {"jsonschema_draft": "2020-12"},
+            }),
+            // A2UI's own declaration (its A2A extension, "Agent Card"):
+            // `params` is `agent_capabilities.json`'s `1.0` object. The
+            // catalogs are the instance's (`declarations` fills them in);
+            // inline catalogs are never accepted. Never required: a client
+            // without a renderer converses as before.
+            Ext::A2ui => json!({
+                "uri": uri,
+                "description": "A2UI 1.0 surfaces: for a message whose metadata.a2uiRendererCapabilities[\"1.0\"] \
+                                names a catalog listed here, the agent may answer with application/a2ui+json \
+                                DataParts on its status messages, and takes the renderer's actions back.",
+                "params": {
+                    "supportedCatalogIds": [crate::a2ui::BASIC_CATALOG_ID],
+                    "acceptsInlineCatalogs": false,
+                },
             }),
         }
     }
@@ -311,6 +331,11 @@ pub fn declarations(s: &Settings) -> Vec<Value> {
         .iter()
         .map(|d| {
             let mut v = d.ext.declaration();
+            // The catalogs this instance holds: the basic catalog and the
+            // operator's (`a2ui.catalogs`).
+            if d.ext == Ext::A2ui {
+                v["params"]["supportedCatalogIds"] = json!(s.a2ui.loaded.ids());
+            }
             // proto3 JSON leaves a `false` out, and the card is canonicalised
             // through the SDK's type, so only a required one says so.
             if d.required {
@@ -370,7 +395,7 @@ impl Ext {
             Ext::TaskAnnotations => task_annotations_bundle(),
             // Specified and published upstream, at its URI: agentd serves no
             // bundle for it, and [`Ext::of_name`] never names it.
-            Ext::StructuredInput => Value::Null,
+            Ext::StructuredInput | Ext::A2ui => Value::Null,
         }
     }
 }

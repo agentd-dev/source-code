@@ -78,6 +78,7 @@ pub(crate) mod taint; // which work read outside text, and which holds delegated
 pub mod timers;
 pub mod tools;
 pub mod turns;
+pub(crate) mod ui; // A2UI surfaces painted on tasks: ui.render, the ui node, gates asked as forms (RFC 0059 §5)
 pub mod waits;
 #[cfg(feature = "a2a")]
 pub mod webhooks;
@@ -981,6 +982,10 @@ pub fn run_with(loaded: &Loaded, args: &[String], env: &[(String, String)], opts
         tasks: BTreeMap::new(),
         #[cfg(feature = "a2a")]
         event_to_task: BTreeMap::new(),
+        #[cfg(feature = "a2a")]
+        a2ui_surfaces: Default::default(),
+        #[cfg(feature = "a2a")]
+        a2ui_painted: Default::default(),
         #[cfg(feature = "a2a")]
         tasks_swept: Instant::now(),
         #[cfg(feature = "a2a")]

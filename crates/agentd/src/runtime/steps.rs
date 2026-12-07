@@ -2561,7 +2561,7 @@ impl Runtime {
                 self.nested_start(run_id, step_id, &step, &spec)
             }
             "wait" | "join" | "workflow" | "message" | "workflow.signal" | "workflow.wait"
-            | "workflow.cancel" | "subagent" | "human" | "mcp.resource" | "a2a.delegate"
+            | "workflow.cancel" | "subagent" | "human" | "ui" | "mcp.resource" | "a2a.delegate"
             | "a2a.send" | "a2a.wait" | "classify" | "extract" | "summarize" | "judge"
             | "route" | "decide" => {
                 self.execute_orchestration_step(run_id, step_id, &step, &spec, &data, &step_caller)
@@ -3029,7 +3029,7 @@ impl Runtime {
                 .map(str::to_string)
                 .collect()
         });
-        let (tools, internal, routes) = if is_think {
+        let (mut tools, mut internal, routes) = if is_think {
             (Vec::new(), Vec::new(), BTreeMap::new())
         } else {
             let allow: Option<Vec<String>> = spec.get("tools").and_then(Value::as_array).map(|a| {
@@ -3048,6 +3048,13 @@ impl Runtime {
                 session.as_deref(),
             )
         };
+        // `ui.render` only for a run whose caller's renderer takes a
+        // catalog agentd holds (RFC 0059 §5.2).
+        #[cfg(feature = "a2a")]
+        let run_task = self.runs.get(run_id).and_then(|r| r.task.clone());
+        #[cfg(not(feature = "a2a"))]
+        let run_task: Option<String> = None;
+        self.fit_ui_render(run_task.as_deref(), &mut tools, &mut internal);
         let servers: Vec<String> = match listed {
             Some(listed) => listed,
             None => routes

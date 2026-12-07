@@ -2120,6 +2120,7 @@ impl Runtime {
                     Some(e.schema.clone()),
                     Some(to),
                     None,
+                    None,
                 )
             } else {
                 ToolOutcome::Ready(Value::Null, true)

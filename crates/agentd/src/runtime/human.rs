@@ -280,12 +280,34 @@ impl Runtime {
             },
         };
 
+        // The question as an A2UI form (RFC 0059 §5.2): `ui` paints it for a
+        // renderer, on the gate's task, beside the Structured Input request
+        // every client gets. Checked now, so a surface that would never
+        // paint is the asker's error rather than a gate that asks in words
+        // after all. A `ui` step's `await: action` waits for the action
+        // itself (`whole`): no judge acts on a surface for a person.
+        let ui = match args.get("ui").filter(|v| !v.is_null()) {
+            None => None,
+            Some(v) => {
+                let whole = v["await"].as_str() == Some("action");
+                match super::ui::gate_ui(v, &self.settings.a2ui.loaded, whole) {
+                    Ok(u) => Some(u),
+                    Err(e) => {
+                        return ToolOutcome::Ready(Value::String(format!("ask_human: {e}")), true);
+                    }
+                }
+            }
+        };
+        let acts = ui.as_ref().is_some_and(|u| u.whole);
+
         // The approval policy decides whether to ask AT ALL. It is checked
         // before availability, because "do not interrupt me" is a decision the
         // operator made and should hold whether or not a channel happens to
         // exist.
         match self.settings.agent.approval {
             crate::config::settings::Approval::Ask => {}
+            // An action on a surface is a person's to take.
+            _ if acts => {}
             // An ADDRESSED gate is never auto-answered, whatever the approval
             // policy says. The point of naming a decider is that the record is
             // true; a model judge standing in for the finance lead makes it a
@@ -367,14 +389,32 @@ impl Runtime {
                     Some(h) => GateOn::McpQuestion(h.to_string()),
                     None => GateOn::Owned(task),
                 };
-                return self.human_gate(caller, on, question, deadline_ms, schema, addressee, None);
+                return self.human_gate(
+                    caller,
+                    on,
+                    question,
+                    deadline_ms,
+                    schema,
+                    addressee,
+                    None,
+                    ui.clone(),
+                );
             }
             HumanChannel::Unowned
                 if self.settings.agent.ask_human_unowned
                     == crate::config::settings::AskHumanUnowned::Gate =>
             {
                 let on = question_of.map_or(GateOn::Unit, |h| GateOn::McpQuestion(h.to_string()));
-                return self.human_gate(caller, on, question, deadline_ms, schema, addressee, None);
+                return self.human_gate(
+                    caller,
+                    on,
+                    question,
+                    deadline_ms,
+                    schema,
+                    addressee,
+                    None,
+                    ui.clone(),
+                );
             }
             _ => {}
         }
@@ -418,6 +458,12 @@ impl Runtime {
                     policy: None,
                 })
             }
+            AskHumanFallback::Auto if acts => ToolOutcome::Ready(
+                Value::String(format!(
+                    "ask_human: nobody can be asked ({why}), and no judge acts on a surface for a person"
+                )),
+                true,
+            ),
             AskHumanFallback::Auto => {
                 let ask = self.next_id("ask");
                 let carries = self.caller_carries(caller);
@@ -452,6 +498,7 @@ impl Runtime {
         schema: Option<Value>,
         addressee: Option<crate::a2a::principals::Addressee>,
         policy: Option<super::reactor::PolicyCall>,
+        ui: Option<super::ui::GateUi>,
     ) -> super::tools::ToolOutcome {
         use super::tools::ToolOutcome;
         use crate::a2a::tasks::{Link, State};
@@ -539,12 +586,20 @@ impl Runtime {
             }
         };
 
+        // The surface the gate is asked on, for a renderer the task's caller
+        // has (RFC 0059 §5.2); a caller without one is asked in words and
+        // Structured Input alone, and still answers with the action's shape.
+        let painted = ui.as_ref().and_then(|u| self.a2ui_gate_paint(&task_id, u));
         if let Some(t) = self.tasks.get_mut(&task_id) {
             // The schema travels WITH the gate: the question says what is being
             // asked, the schema says how to ask it. Without it a client can
             // only offer a text box and hope the person types one of the words
             // the schema would have listed.
             t.open_ask(schema.clone());
+            t.ask_surface = ui.as_ref().map(|u| crate::a2a::tasks::AskSurface {
+                id: u.surface.clone(),
+                whole: u.whole,
+            });
             // …and so does the channel it is announced on, for a client that
             // shows where the question also went. Set on every gate, so a
             // later gate on the same task that has none clears it.
@@ -553,7 +608,10 @@ impl Runtime {
             // marked so, which no model's `ask_human` is, whatever its text
             // says (RFC 0044 §5.10 rule 5, T29).
             t.security_gate = policy.is_some();
-            t.transition(State::InputRequired, Some(question.clone()));
+            match painted {
+                Some(a2ui) => t.transition_with_a2ui(State::InputRequired, question.clone(), a2ui),
+                None => t.transition(State::InputRequired, Some(question.clone())),
+            }
             // A gate task of its own is done in the asking unit's span.
             if let Some(trace) = &trace {
                 t.set_trace(trace.clone());
@@ -1603,24 +1661,60 @@ impl Runtime {
     ) -> Result<(String, Option<Value>), Value> {
         use crate::a2a::structured_input::{Answer, read_answer};
         use crate::a2a::tasks::State;
-        let Some((schema, id)) = self
+        let open = self
             .tasks
             .get(tid)
-            .filter(|t| t.state == State::InputRequired)
-            .and_then(|t| Some((t.ask_schema.clone()?, t.ask_id.clone())))
-        else {
-            return Ok((text.to_string(), None));
-        };
-        let (why, errors) = match read_answer(message, id.as_deref(), &schema) {
-            Answer::Words(words) => return Ok((words, None)),
-            Answer::Data(v) => {
-                let text = match &v {
-                    Value::String(s) => s.clone(),
-                    other => other.to_string(),
+            .filter(|t| t.state == State::InputRequired);
+        let surface = open.and_then(|t| t.ask_surface.clone());
+        let id = open.and_then(|t| t.ask_id.clone());
+        let schema = open.and_then(|t| t.ask_schema.clone());
+        // An action on the surface the gate is asked on (RFC 0059 §5.3): the
+        // whole action, or its `context` for a question asked as a form —
+        // held to the gate's schema either way.
+        let action = surface
+            .as_ref()
+            .and_then(|_| crate::a2ui::action_of(message));
+        let (why, errors) = match (surface, action) {
+            (Some(s), Some(a)) if a["surfaceId"].as_str() != Some(s.id.as_str()) => (
+                format!(
+                    "that action is on surface {}; this request is answered on {:?}",
+                    a["surfaceId"], s.id
+                ),
+                None,
+            ),
+            (Some(s), Some(a)) => {
+                let v = if s.whole {
+                    a
+                } else {
+                    a.get("context").cloned().unwrap_or_else(|| json!({}))
                 };
-                return Ok((text, Some(v)));
+                match schema
+                    .as_ref()
+                    .map(|sc| crate::jsonschema::validate_detailed(sc, &v))
+                {
+                    Some(Err(misses)) => (
+                        "the action's values do not match the request's schema".to_string(),
+                        Some(crate::jsonschema::basic_output(&misses)),
+                    ),
+                    _ => return Ok((v.to_string(), Some(v))),
+                }
             }
-            Answer::Reask { why, errors } => (why, errors),
+            _ => {
+                let Some(schema) = schema else {
+                    return Ok((text.to_string(), None));
+                };
+                match read_answer(message, id.as_deref(), &schema) {
+                    Answer::Words(words) => return Ok((words, None)),
+                    Answer::Data(v) => {
+                        let text = match &v {
+                            Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        };
+                        return Ok((text, Some(v)));
+                    }
+                    Answer::Reask { why, errors } => (why, errors),
+                }
+            }
         };
         let trace = self.tasks.get(tid).and_then(|t| t.trace.clone());
         self.log.in_trace(trace.as_ref()).info(
@@ -1728,6 +1822,7 @@ impl Runtime {
                     Some(policy_answer_schema()),
                     Some(to),
                     Some(held),
+                    None,
                 );
             }
         }

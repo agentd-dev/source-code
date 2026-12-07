@@ -888,8 +888,28 @@ pub const KINDS: &[KindInfo] = &[
     k(
         "human",
         false,
-        &["question", "schema", "to", "timeout", "reply_uri"],
+        &["question", "schema", "to", "timeout", "reply_uri", "ui"],
         &["question"],
+        true,
+        false,
+    ),
+    // An A2UI surface (RFC 0059 §5.2): painted on the run's task for a
+    // caller whose renderer takes its catalog; with `await: action` the
+    // step waits, as a `human` step does, for an action on it.
+    k(
+        "ui",
+        false,
+        &[
+            "surface",
+            "catalog",
+            "components",
+            "data",
+            "text",
+            "await",
+            "to",
+            "timeout",
+        ],
+        &["surface", "components"],
         true,
         false,
     ),
@@ -3215,6 +3235,38 @@ fn parse_step(
                     }
                 }
             }
+            // The question as an A2UI form (RFC 0059 §5.2): checked here
+            // when nothing in it waits for the run's values.
+            if let Some(ui) = spec.get("ui") {
+                if !ui.is_object() {
+                    errs.push(format!(
+                        "{at}: human.ui is {{surface, components, data?, catalog?}}"
+                    ));
+                } else {
+                    check_static_ui(ui, &at, "human.ui", errs);
+                }
+            }
+        }
+        "ui" => {
+            if let Some(a) = spec.get("await")
+                && a.as_str() != Some("action")
+            {
+                errs.push(format!(
+                    "{at}: ui.await is \"action\" (wait for an action on the surface), or absent"
+                ));
+            }
+            if let Some(v) = spec.get("to") {
+                match crate::a2a::principals::Addressee::parse(v) {
+                    Err(e) => errs.push(format!("{at}: ui.to: {e}")),
+                    Ok(_) if crate::engine::template::is_templated(v) => {}
+                    Ok(a) => {
+                        if let Err(e) = a.check_gate() {
+                            errs.push(format!("{at}: ui.to: {e}"));
+                        }
+                    }
+                }
+            }
+            check_static_ui(&Value::Object(spec.clone()), &at, "ui", errs);
         }
         "mcp.tool" | "tool" => check_task_fields(&spec, o, &at, errs),
         "finish" => {
@@ -3654,7 +3706,7 @@ fn reachable(wf: &Workflow, from: &str, to: &str) -> bool {
 fn validate_human_in_concurrent_bodies(wf: &Workflow, errs: &mut Vec<String>) {
     fn walk(wf_name: &str, owner: &str, body: &Body, errs: &mut Vec<String>) {
         for s in body.steps.values() {
-            if s.kind == "human" {
+            if s.kind == "human" || (s.kind == "ui" && s.field_str("await") == Some("action")) {
                 errs.push(format!(
                     "workflow {wf_name:?} step {:?}: a `human` gate inside {owner:?} is not \
                      supported — only one gate can be live per run, so a second item would \
@@ -3674,6 +3726,45 @@ fn validate_human_in_concurrent_bodies(wf: &Workflow, errs: &mut Vec<String>) {
         for body in s.body.iter().chain(s.branches.values()) {
             walk(&wf.name, &s.id, body, errs);
         }
+    }
+}
+
+/// A surface a step paints (`ui`, or `human.ui`), checked at load against
+/// its catalog when nothing in it is a template — a run's values decide
+/// the rest, checked when it paints. Only the basic catalog is known here:
+/// an operator's catalog is checked at run time.
+fn check_static_ui(ui: &Value, at: &str, what: &str, errs: &mut Vec<String>) {
+    for k in ["surface", "catalog", "text"] {
+        if let Some(v) = ui.get(k)
+            && !v.is_string()
+        {
+            errs.push(format!("{at}: {what}.{k} must be a string"));
+        }
+    }
+    if ui
+        .get("components")
+        .is_some_and(|c| !c.is_array() && !c.is_string())
+    {
+        errs.push(format!(
+            "{at}: {what}.components is a list of A2UI components"
+        ));
+        return;
+    }
+    let catalog = ui["catalog"]
+        .as_str()
+        .unwrap_or(crate::a2ui::BASIC_CATALOG_ID);
+    if catalog != crate::a2ui::BASIC_CATALOG_ID
+        || ["surface", "catalog", "components", "data"]
+            .iter()
+            .any(|k| {
+                ui.get(*k)
+                    .is_some_and(crate::engine::template::is_templated)
+            })
+    {
+        return;
+    }
+    if let Err(e) = crate::runtime::ui::gate_ui(ui, &crate::a2ui::Catalogs::basic(), false) {
+        errs.push(format!("{at}: {what}: {e}"));
     }
 }
 

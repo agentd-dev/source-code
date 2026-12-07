@@ -531,3 +531,34 @@ fn set_pointer_writes_and_deletes() {
     set_pointer(&mut d, "/", json!({"x": 1}));
     assert_eq!(d, json!({"x": 1}));
 }
+
+#[test]
+fn an_agui_action_is_a_renderer_message() {
+    let fp = json!({"a2uiAction": {"userAction": {"name": "submit", "surfaceId": "qty-form", "context": {"qty": 7}}}});
+    let now = crate::obs::log::rfc3339_millis(std::time::SystemTime::now());
+    let a = agui_action(Some(&fp), &now).unwrap();
+    let m = json!({"parts": [part_json(&[a])]});
+    let got = inbound(&m);
+    assert!(got[0].is_ok(), "{got:?}");
+    assert!(
+        words_of(got[0].as_ref().unwrap())
+            .unwrap()
+            .starts_with(ACTION_PREFIX)
+    );
+    assert!(
+        agui_action(
+            Some(&json!({"a2uiAction": {"userAction": {"name": "x"}}})),
+            "t"
+        )
+        .is_none()
+    );
+    #[cfg(feature = "a2a")]
+    {
+        let mut msg = a2a_types::Message::new(a2a_types::Role::User, vec![]);
+        msg.message_id = "m".into();
+        let mut wire = crate::a2a::wire::message_to_wire(&msg);
+        wire["parts"] = json!([m["parts"][0]]);
+        let text = crate::a2a::wire::message_input(&wire).unwrap();
+        assert!(text.starts_with(ACTION_PREFIX), "{text:?} from {wire}");
+    }
+}

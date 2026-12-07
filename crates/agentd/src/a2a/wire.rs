@@ -170,8 +170,21 @@ pub fn message_input(message: &Value) -> Result<String, UnsupportedPart> {
     let parts = message_from_wire(message)
         .map(|m| m.parts)
         .unwrap_or_default();
+    // An A2UI part (RFC 0059 §5.3), read off the raw part: what a renderer
+    // reports — an action, an error — is the user's input, said as such;
+    // a call for an agent function is answered, not read.
+    let raw = message.get("parts").and_then(Value::as_array);
     let mut out: Vec<String> = Vec::new();
-    for part in parts {
+    for (i, part) in parts.into_iter().enumerate() {
+        if let Some(p) = raw.and_then(|r| r.get(i))
+            && crate::a2ui::is_part(p)
+        {
+            let one = json!({"parts": [p]});
+            for m in crate::a2ui::inbound(&one).into_iter().flatten() {
+                out.extend(crate::a2ui::words_of(&m));
+            }
+            continue;
+        }
         match part.content {
             PartContent::Text(text) => out.push(text),
             PartContent::Data(data) => {
@@ -215,6 +228,10 @@ fn status_of(t: &Task) -> TaskStatus {
             msg.parts =
                 crate::a2a::structured_input::status_parts(m, schema, id, t.ask_errors.as_ref());
         }
+        // The surface the message paints (RFC 0059 §5.3).
+        if let Some(Value::Array(a2ui)) = &t.a2ui {
+            msg.parts.push(crate::a2ui::part(a2ui));
+        }
         msg
     });
     TaskStatus {
@@ -240,8 +257,12 @@ pub fn history_of(t: &Task) -> Vec<Message> {
             // something a peer would refuse.
             TaskMessage::Inbound { message } => message_from_wire(message).ok(),
             TaskMessage::Status { seq, .. } if t.message.is_some() && *seq == t.status_seq => None,
-            TaskMessage::Status { seq, text } => {
-                Some(agent_message(&t.id, &t.context_id, *seq, text))
+            TaskMessage::Status { seq, text, a2ui } => {
+                let mut m = agent_message(&t.id, &t.context_id, *seq, text);
+                if let Some(Value::Array(a2ui)) = a2ui {
+                    m.parts.push(crate::a2ui::part(a2ui));
+                }
+                Some(m)
             }
         })
         .collect()

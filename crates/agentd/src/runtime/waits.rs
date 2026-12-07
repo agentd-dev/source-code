@@ -365,68 +365,54 @@ impl Runtime {
             "human" => {
                 let mut args =
                     json!({"question": spec.get("question").cloned().unwrap_or(Value::Null)});
-                for k in ["schema", "to", "timeout"] {
+                for k in ["schema", "to", "timeout", "ui"] {
                     if let Some(v) = spec.get(k) {
                         args[k] = v.clone();
                     }
                 }
-                match self.execute_tool(caller, "ask_human", args) {
-                    ToolOutcome::Ready(v, is_error) => {
-                        // An answer the approval policy gave at once (the
-                        // recommended or default value) is the step's output
-                        // as a person's is: in the schema's shape, else text.
-                        let v = match (v.get("reply").and_then(Value::as_str), spec.get("schema")) {
-                            (Some(reply), Some(schema)) if !is_error => {
-                                super::human::shape_answer(reply, schema)
-                            }
-                            (Some(reply), None) if !is_error => Value::String(reply.to_string()),
-                            _ => v,
-                        };
-                        let err = is_error.then(|| v.to_string());
-                        self.finish_step_pub(
-                            run_id,
-                            step_id,
-                            if is_error {
-                                StepStatus::Failed
-                            } else {
-                                StepStatus::Done
-                            },
-                            Some(v),
-                            err,
-                            0,
-                        );
+                self.human_step(run_id, step_id, step, spec, caller, args);
+            }
+            // A2UI (RFC 0059 §5.2): paint a surface; with `await: action`,
+            // ask on it — a `human` step whose answer is the action.
+            "ui" if spec.get("await").and_then(Value::as_str) == Some("action") => {
+                let surface = spec
+                    .get("surface")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let question = spec
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("Act on {surface:?} to go on."));
+                let schema = crate::a2ui::action_schema(surface);
+                let mut ui = json!({"surface": surface, "await": "action"});
+                for k in ["components", "data", "catalog"] {
+                    if let Some(v) = spec.get(k) {
+                        ui[k] = v.clone();
                     }
-                    ToolOutcome::Deferred(kind) => {
-                        // The gate's ENFORCEMENT travels in the durable wait
-                        // record, not just in the in-memory pending ask. A
-                        // restart rebuilds the pending from this record, so
-                        // anything omitted here is silently dropped on
-                        // restart — which for `schema` meant a gate that
-                        // demanded `{decision: "file"|"hold"}` would accept
-                        // "maybe later" after a restart, and for `to` would
-                        // let anyone holding the task answer a gate that
-                        // named a decider.
-                        let mut detail = json!({});
-                        for k in ["schema", "to"] {
-                            if let Some(v) = spec.get(k).filter(|v| !v.is_null()) {
-                                detail[k] = v.clone();
-                            }
-                        }
-                        self.suspend_wait(
-                            run_id,
-                            step_id,
-                            wait_record("human", detail, step.timeout_ms),
-                        );
-                        self.push_pending(super::reactor::PendingTool {
-                            target: Target::Step(run_id.to_string(), step_id.to_string()),
-                            name: "human".into(),
-                            kind,
-                            started_ms: now_ms(),
-                        });
+                }
+                let mut args = json!({"question": question, "schema": schema, "ui": ui});
+                for k in ["to", "timeout"] {
+                    if let Some(v) = spec.get(k) {
+                        args[k] = v.clone();
                     }
-                    ToolOutcome::Executing => {
-                        self.executing
-                            .insert(format!("{run_id}/{step_id}"), std::time::Instant::now());
+                }
+                let mut spec = spec.clone();
+                spec.insert("schema".into(), args["schema"].clone());
+                self.human_step(run_id, step_id, step, &spec, caller, args);
+            }
+            "ui" => {
+                #[cfg(feature = "a2a")]
+                let done = self.ui_step_paint(run_id, step_id, spec);
+                #[cfg(not(feature = "a2a"))]
+                let done: Result<Value, String> =
+                    Err("ui: this build has no A2A listener, so no renderer".into());
+                match done {
+                    Ok(out) => {
+                        self.finish_step_pub(run_id, step_id, StepStatus::Done, Some(out), None, 0)
+                    }
+                    Err(e) => {
+                        self.finish_step_pub(run_id, step_id, StepStatus::Failed, None, Some(e), 0)
                     }
                 }
             }
@@ -3167,5 +3153,80 @@ mod message_wait_tests {
             Some(&peer),
             None
         ));
+    }
+}
+
+impl Runtime {
+    /// A `human` gate as a step: `args` is the `ask_human` call it makes
+    /// (`spec` the step's rendered fields, whose `schema` shapes an answer
+    /// given at once and whose `schema`/`to` travel in the durable wait).
+    fn human_step(
+        &mut self,
+        run_id: &str,
+        step_id: &str,
+        step: &Step,
+        spec: &Map<String, Value>,
+        caller: &ToolCaller,
+        args: Value,
+    ) {
+        match self.execute_tool(caller, "ask_human", args) {
+            ToolOutcome::Ready(v, is_error) => {
+                // An answer the approval policy gave at once (the
+                // recommended or default value) is the step's output
+                // as a person's is: in the schema's shape, else text.
+                let v = match (v.get("reply").and_then(Value::as_str), spec.get("schema")) {
+                    (Some(reply), Some(schema)) if !is_error => {
+                        super::human::shape_answer(reply, schema)
+                    }
+                    (Some(reply), None) if !is_error => Value::String(reply.to_string()),
+                    _ => v,
+                };
+                let err = is_error.then(|| v.to_string());
+                self.finish_step_pub(
+                    run_id,
+                    step_id,
+                    if is_error {
+                        StepStatus::Failed
+                    } else {
+                        StepStatus::Done
+                    },
+                    Some(v),
+                    err,
+                    0,
+                );
+            }
+            ToolOutcome::Deferred(kind) => {
+                // The gate's ENFORCEMENT travels in the durable wait
+                // record, not just in the in-memory pending ask. A
+                // restart rebuilds the pending from this record, so
+                // anything omitted here is silently dropped on
+                // restart — which for `schema` meant a gate that
+                // demanded `{decision: "file"|"hold"}` would accept
+                // "maybe later" after a restart, and for `to` would
+                // let anyone holding the task answer a gate that
+                // named a decider.
+                let mut detail = json!({});
+                for k in ["schema", "to"] {
+                    if let Some(v) = spec.get(k).filter(|v| !v.is_null()) {
+                        detail[k] = v.clone();
+                    }
+                }
+                self.suspend_wait(
+                    run_id,
+                    step_id,
+                    wait_record("human", detail, step.timeout_ms),
+                );
+                self.push_pending(super::reactor::PendingTool {
+                    target: Target::Step(run_id.to_string(), step_id.to_string()),
+                    name: "human".into(),
+                    kind,
+                    started_ms: now_ms(),
+                });
+            }
+            ToolOutcome::Executing => {
+                self.executing
+                    .insert(format!("{run_id}/{step_id}"), std::time::Instant::now());
+            }
+        }
     }
 }

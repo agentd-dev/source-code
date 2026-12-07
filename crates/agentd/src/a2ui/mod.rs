@@ -395,9 +395,13 @@ fn basic_catalog() -> &'static Catalog {
 }
 
 impl Catalogs {
-    /// The basic catalog alone.
+    /// The basic catalog alone: one shared copy, so the default settings
+    /// cost a reference count.
     pub fn basic() -> Catalogs {
-        Catalogs(Arc::new(vec![basic_catalog().clone()]))
+        static BASIC: OnceLock<Catalogs> = OnceLock::new();
+        BASIC
+            .get_or_init(|| Catalogs(Arc::new(vec![basic_catalog().clone()])))
+            .clone()
     }
 
     /// The basic catalog and the operator's files `paths` (relative ones
@@ -1297,6 +1301,14 @@ pub fn action_schema(surface: &str) -> Value {
 /// deciding — every catalog agentd holds is 1.x).
 pub fn agui_catalog(entries: &[(String, String)], catalogs: &Catalogs) -> Option<String> {
     let (_, value) = entries.iter().find(|(d, _)| d == AGUI_SCHEMA_CONTEXT)?;
+    let id = agui_catalog_id(value)?;
+    catalogs.get(&id).map(|c| c.id.clone())
+}
+
+/// The catalog id the A2UI middleware's context entry value (`{catalogId,
+/// components, protocolVersion?}` as JSON) names, when it is A2UI 1.0 or
+/// says no version.
+pub fn agui_catalog_id(value: &str) -> Option<String> {
     let v: Value = serde_json::from_str(value).ok()?;
     if let Some(p) = v.get("protocolVersion") {
         let p = p.as_str()?.trim_start_matches(['v', 'V']);
@@ -1304,8 +1316,31 @@ pub fn agui_catalog(entries: &[(String, String)], catalogs: &Catalogs) -> Option
             return None;
         }
     }
-    let id = v.get("catalogId")?.as_str()?;
-    catalogs.get(id).map(|c| c.id.clone())
+    v.get("catalogId")?
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// An AG-UI A2UI action (`forwardedProps.a2uiAction.userAction`, the
+/// middleware's convention) as the renderer → agent message A2A carries:
+/// the fields the middleware leaves optional filled so it is one
+/// (`timestamp` now, `context` empty, `sourceComponentId` empty). `None`
+/// when there is none, or it names no surface.
+pub fn agui_action(forwarded_props: Option<&Value>, now_rfc3339: &str) -> Option<Value> {
+    let a = forwarded_props?
+        .get("a2uiAction")?
+        .get("userAction")?
+        .as_object()?;
+    a.get("surfaceId")?.as_str().filter(|s| !s.is_empty())?;
+    let mut a = a.clone();
+    a.entry("name").or_insert_with(|| json!(""));
+    a.entry("sourceComponentId").or_insert_with(|| json!(""));
+    a.entry("timestamp").or_insert_with(|| json!(now_rfc3339));
+    if !a.get("context").is_some_and(Value::is_object) {
+        a.insert("context".into(), json!({}));
+    }
+    Some(json!({"version": VERSION, "action": a}))
 }
 
 /// The `ui.render` tool's description for a renderer taking `catalogs`:

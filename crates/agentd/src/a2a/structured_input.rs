@@ -119,6 +119,11 @@ pub fn read_answer(message: &Value, id: Option<&str>, schema: &Value) -> Answer 
             continue;
         }
         let Some(data) = p.get("data") else { continue };
+        // An A2UI part is what a renderer reports, read beside the request
+        // by the gate that waits on a surface, never an answer here.
+        if crate::a2ui::is_part(p) {
+            continue;
+        }
         let data = crate::a2a::sdk_gaps::whole_numbers(data.clone());
         if data.get("agentd").is_some() {
             continue;

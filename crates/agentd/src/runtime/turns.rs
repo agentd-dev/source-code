@@ -552,13 +552,23 @@ impl Runtime {
         // narrower per-conversation grant to apply; per-principal narrowing
         // happens at the A2A boundary, not here.
         let owner = self.contexts.get(&ctx_id).and_then(|c| c.principal.clone());
-        let (tools, internal, routes) = self.tool_plan(
+        let (mut tools, mut internal, routes) = self.tool_plan(
             &Caller::Root,
             None,
             None,
             owner.as_deref(),
             job.session.as_deref(),
         );
+        // `ui.render` only for a turn whose caller's renderer takes a
+        // catalog agentd holds (RFC 0059 §5.2).
+        #[cfg(feature = "a2a")]
+        let turn_task = job
+            .event
+            .as_ref()
+            .and_then(|e| self.event_to_task.get(e).cloned());
+        #[cfg(not(feature = "a2a"))]
+        let turn_task: Option<String> = None;
+        self.fit_ui_render(turn_task.as_deref(), &mut tools, &mut internal);
         let servers: Vec<String> = routes
             .values()
             .map(|(s, _)| s.clone())

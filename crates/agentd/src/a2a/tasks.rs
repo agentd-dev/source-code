@@ -130,7 +130,14 @@ pub enum TaskMessage {
     /// A status message the agent authored: an `input-required` question, a
     /// note a gate settled with. `seq` is what names it on the wire
     /// (`<task>.status.<seq>`), while it is current and after it is superseded.
-    Status { seq: u64, text: String },
+    /// `a2ui`, the A2UI messages it carried (RFC 0059 §5.3), rides in it as
+    /// the `application/a2ui+json` DataPart wherever it is shown.
+    Status {
+        seq: u64,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        a2ui: Option<Value>,
+    },
 }
 
 impl TaskMessage {
@@ -194,6 +201,22 @@ pub struct Task {
     /// question to, never who may answer it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask_channel: Option<String>,
+    /// The A2UI surface the open request is answered on (RFC 0059 §5.2): an
+    /// `action` on it, from a renderer, is the answer. Set and cleared with
+    /// the request ([`Task::open_ask`], [`Task::close_ask`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_surface: Option<AskSurface>,
+    /// The A2UI catalogs the renderer behind the latest caller's message
+    /// supports (its `a2uiRendererCapabilities["1.0"]`): what agentd may
+    /// paint for it until the next message says otherwise. Capabilities are
+    /// per message (A2UI's A2A extension, "Capability scoping"), so a
+    /// message that carries none empties it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub renderer: Vec<String>,
+    /// The A2UI messages the current status message carries (with
+    /// [`Task::message`], numbered [`Task::status_seq`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub a2ui: Option<Value>,
     /// The open gate is one agentd raised itself — a `security.policies`
     /// ask, a Company's gate — never a model's `ask_human` or a workflow's
     /// `human` step (RFC 0044 §5.10 rule 5, T29): a display client shows it
@@ -285,6 +308,18 @@ pub struct Task {
     pub unread: bool,
 }
 
+/// The A2UI surface a gate is answered on ([`Task::ask_surface`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskSurface {
+    /// The surface's id.
+    pub id: String,
+    /// The answer is the whole `action` (a `ui` step's `await: action`);
+    /// otherwise it is the action's `context`, held to the gate's schema (a
+    /// question asked as a form, `human.ui`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
+}
+
 /// A Company sign-in a task's gate is ([`Task::sign_in`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignInGate {
@@ -349,6 +384,9 @@ impl Task {
             ask_seq: 0,
             ask_errors: None,
             ask_channel: None,
+            ask_surface: None,
+            renderer: Vec::new(),
+            a2ui: None,
             security_gate: false,
             consent_gate: None,
             sign_in_link: None,
@@ -383,6 +421,7 @@ impl Task {
     /// one are gone with it.
     pub fn open_ask(&mut self, schema: Option<Value>) {
         self.ask_errors = None;
+        self.ask_surface = None;
         self.ask_id = schema.as_ref().map(|_| {
             self.ask_seq += 1;
             format!("ask-{}", self.ask_seq)
@@ -393,6 +432,7 @@ impl Task {
 
     /// Close the open input request, answered or ended.
     pub fn close_ask(&mut self) {
+        self.ask_surface = None;
         self.ask_schema = None;
         self.ask_id = None;
         self.ask_errors = None;
@@ -481,9 +521,36 @@ impl Task {
             self.push_message(TaskMessage::Status {
                 seq: self.status_seq,
                 text: text.clone(),
+                a2ui: None,
             });
             self.message = Some(text);
+            self.a2ui = None;
         }
+        self.updated = now_ms();
+        self.history
+            .push(json!({"state": state.wire(), "ts": self.updated}));
+        if self.history.len() > 64 {
+            self.history.remove(0);
+        }
+        self.dirty = true;
+    }
+
+    /// [`Self::transition`] to `state` with a NEW status message, `text`
+    /// carrying the A2UI messages `a2ui` (RFC 0059 §5.3): a status of its
+    /// own even when the words repeat the last, because what it paints is
+    /// new. Entered into the conversation like any status message, so a
+    /// client reading the task's history later finds the surface where it
+    /// was painted.
+    pub fn transition_with_a2ui(&mut self, state: State, text: String, a2ui: Value) {
+        self.state = state;
+        self.status_seq += 1;
+        self.push_message(TaskMessage::Status {
+            seq: self.status_seq,
+            text: text.clone(),
+            a2ui: Some(a2ui.clone()),
+        });
+        self.message = Some(text);
+        self.a2ui = Some(a2ui);
         self.updated = now_ms();
         self.history
             .push(json!({"state": state.wire(), "ts": self.updated}));
@@ -504,6 +571,7 @@ impl Task {
         // replaced, nor that one for it.
         self.status_seq += 1;
         self.message = Some(text);
+        self.a2ui = None;
         self.updated = now_ms();
         self.history
             .push(json!({"state": state.wire(), "ts": self.updated}));
@@ -525,6 +593,7 @@ impl Task {
         let Some(o) = message.as_object() else {
             return;
         };
+        self.renderer = crate::a2ui::renderer_catalogs(message).unwrap_or_default();
         let mut o = o.clone();
         o.insert("role".into(), json!("ROLE_USER"));
         o.insert("taskId".into(), json!(self.id));
@@ -646,7 +715,7 @@ mod tests {
             t.messages
                 .iter()
                 .filter_map(|m| match m {
-                    TaskMessage::Status { seq, text } => Some((*seq, text.clone())),
+                    TaskMessage::Status { seq, text, .. } => Some((*seq, text.clone())),
                     TaskMessage::Inbound { .. } => None,
                 })
                 .collect()
@@ -703,7 +772,7 @@ mod tests {
             .collect();
         assert_eq!(seqs, [1, 2], "numbered where said, never renumbered");
         assert!(
-            matches!(&t.messages[1], TaskMessage::Status { seq: 1, text } if text == "Proceed?"),
+            matches!(&t.messages[1], TaskMessage::Status { seq: 1, text, .. } if text == "Proceed?"),
             "the question sits before the answer: {:?}",
             t.messages
         );

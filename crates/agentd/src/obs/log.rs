@@ -279,6 +279,7 @@ pub fn install_event_ring(cap: usize) {
 /// in both directions.
 pub const EVENT_FAMILIES: &[&str] = &[
     "a2a",
+    "a2ui",
     "admin",
     "agent",
     "audit",

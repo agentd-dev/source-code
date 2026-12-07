@@ -128,7 +128,7 @@ impl Runtime {
     /// caller that cannot set a header — the same keys in the message's
     /// `metadata`. Correlation only: nothing that decides who the caller is,
     /// what it may do or how fast reads it.
-    pub(super) fn a2a_upstream(&self, message: &Value) -> Option<TraceContext> {
+    pub(crate) fn a2a_upstream(&self, message: &Value) -> Option<TraceContext> {
         self.a2a_trace
             .clone()
             .or_else(|| TraceContext::from_members(&message["metadata"]))
@@ -223,6 +223,15 @@ impl Runtime {
         let offered = crate::a2a::tasks::client_tools_of(message);
         if let Some(why) = self.client_tools_refusal(&offered) {
             return err_obj(errors::INVALID_PARAMS, &format!("metadata.agui.{why}"));
+        }
+        // A renderer's inline catalogs, when agentd takes them, and its data
+        // models (RFC 0059 §5.3): checked whole, and a message carrying one
+        // that is not what A2UI says, or weighs too much, is refused.
+        if let Some(why) = self.a2ui_inline_refusal(message) {
+            return err_obj(errors::INVALID_PARAMS, &why);
+        }
+        if let Err(why) = crate::a2ui::data_model(message) {
+            return err_obj(errors::INVALID_PARAMS, &format!("metadata.{why}"));
         }
         if let Some(tid) = named {
             match self.tasks.get(tid) {
@@ -481,12 +490,13 @@ impl Runtime {
                 return refused;
             }
         }
-        // A renderer's call for an agent function is answered at once, on
-        // a task of its own: agentd defines none (RFC 0059 §5.3).
+        // A renderer's calls for agent functions are answered on a task of
+        // their own (RFC 0059 §5.3): a declared function by a run of its
+        // workflow, any other at once with `UNKNOWN_FUNCTION`.
         if text.trim().is_empty()
             && !declared
             && routed.is_none()
-            && let Some(answers) = Self::a2ui_function_answers(message)
+            && let Some(calls) = Self::a2ui_function_calls(message)
         {
             let ctx = match named.and_then(|t| self.tasks.get(t)) {
                 Some(t) => t.conversation.clone(),
@@ -501,16 +511,7 @@ impl Runtime {
                 Link::Turn { ctx: ctx.clone() },
                 Some(message),
             );
-            if let Some(t) = self.tasks.get_mut(&tid) {
-                t.transition_with_a2ui(
-                    State::Completed,
-                    "This agent defines no agent functions.".into(),
-                    Value::Array(answers),
-                );
-            }
-            self.task_persist(&tid);
-            self.task_sync(&tid);
-            return self.task_reply(&tid);
+            return self.a2ui_answer_functions(principal, &tid, &ctx, message, calls);
         }
         // A command DataPart carries no text, and that is not an empty
         // message; nor is a DataPart a `match` took.
@@ -774,6 +775,14 @@ impl Runtime {
         // `context_id` is the conversation's key; `wire_id` what the caller
         // called it, which is what a waiting step was written against.
         let wire_id = self.conversation_wire(&principal.id, &ctx_id);
+        // The data models of the surfaces this conversation asked for them
+        // (`sendDataModel`): the state the person left them in, told to the
+        // turn as the data it is (RFC 0059 §5.3).
+        let text = match self.a2ui_take_data_model(&task_id, message) {
+            Some(models) if text.trim().is_empty() => crate::a2ui::data_model_words(&models),
+            Some(models) => format!("{text}\n\n{}", crate::a2ui::data_model_words(&models)),
+            None => text.to_string(),
+        };
         let mut payload = json!({"context_id": ctx_id, "wire_id": wire_id, "text": text, "parts": message["parts"],
         "task": task_id, "message_id": message_id,
         "role": role_name(principal.role)});

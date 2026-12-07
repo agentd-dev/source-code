@@ -59,6 +59,10 @@ pub enum Kind {
     /// is set, keyed by a hash of the (User, issuer) pair, looked up by it
     /// and never restored as a set.
     Company,
+    /// The A2UI surfaces agentd painted in one conversation (RFC 0059 §5),
+    /// keyed by the conversation's key: what a later message to one is
+    /// checked against, after a restart too.
+    Surface,
 }
 
 impl Kind {
@@ -78,6 +82,7 @@ impl Kind {
             Kind::Cred => "cred",
             Kind::Identity => "identity",
             Kind::Company => "company",
+            Kind::Surface => "surface",
         }
     }
     pub fn parse(s: &str) -> Option<Kind> {
@@ -96,6 +101,7 @@ impl Kind {
             "cred" => Kind::Cred,
             "identity" => Kind::Identity,
             "company" => Kind::Company,
+            "surface" => Kind::Surface,
             _ => return None,
         })
     }
@@ -446,7 +452,7 @@ fn changed_sections(
 
 /// The kinds the restore reconciles against `list` — the entity kinds a crash
 /// can leave in the store ahead of the manifest that indexes them.
-const RECONCILED: [Kind; 7] = [
+const RECONCILED: [Kind; 8] = [
     Kind::Inbox,
     Kind::Context,
     Kind::Run,
@@ -454,6 +460,7 @@ const RECONCILED: [Kind; 7] = [
     Kind::Task,
     Kind::Timer,
     Kind::Artifact,
+    Kind::Surface,
 ];
 
 /// What a restore found.

@@ -213,6 +213,18 @@ pub struct Task {
     /// message that carries none empties it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub renderer: Vec<String>,
+    /// The catalogs that renderer declared inline
+    /// (`a2uiRendererCapabilities["1.0"].inlineCatalogs`), as sent: held
+    /// for this task alone, per message as [`Task::renderer`] is, and used
+    /// only where `a2ui.inline_catalogs` takes them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inline_catalogs: Vec<Value>,
+    /// The renderer's calls for agent functions this task answers (RFC 0059
+    /// §5.3), in the order they came: each a run of the function's
+    /// workflow, until all are answered. Durable with the task, so a run
+    /// that finishes after a restart still answers its call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub function_calls: Vec<FunctionCall>,
     /// The application's own tools the latest caller message offered (RFC
     /// 0059 §4.4, AG-UI frontend tools): each `{name, description,
     /// parameters?}`, offered to the turn the task's work runs beside
@@ -368,6 +380,22 @@ pub fn tool_result_part(id: &str, content: &str, error: Option<&str>) -> Value {
     json!({"data": data, "mediaType": "application/json", "metadata": {TOOL_RESULT: true}})
 }
 
+/// A renderer's call for an agent function ([`Task::function_calls`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FunctionCall {
+    /// The `callAgentFunction` body, as it came.
+    pub call: Value,
+    /// The run answering it; `None` when it was answered at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    /// When it is answered with a timeout, its run cancelled.
+    #[serde(default)]
+    pub deadline_ms: u64,
+    /// The `agentFunctionResponse` message, once there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<Value>,
+}
+
 /// A call of the application's own tool ([`Task::client_calls`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClientCall {
@@ -484,6 +512,8 @@ impl Task {
             ask_channel: None,
             ask_surface: None,
             renderer: Vec::new(),
+            inline_catalogs: Vec::new(),
+            function_calls: Vec::new(),
             client_tools: Vec::new(),
             client_calls: Vec::new(),
             a2ui: None,
@@ -693,7 +723,12 @@ impl Task {
         let Some(o) = message.as_object() else {
             return;
         };
-        self.renderer = crate::a2ui::renderer_catalogs(message).unwrap_or_default();
+        let renders = crate::a2ui::renderer_catalogs(message);
+        self.inline_catalogs = match renders {
+            Some(_) => crate::a2ui::inline_catalogs(message),
+            None => Vec::new(),
+        };
+        self.renderer = renders.unwrap_or_default();
         self.client_tools = client_tools_of(message);
         let mut o = o.clone();
         o.insert("role".into(), json!("ROLE_USER"));

@@ -583,8 +583,14 @@ impl Runtime {
             }
             _ => {}
         }
+        // The runs answering its agent-function calls stop with it, once it
+        // is cancelled: their ends then answer nothing.
+        let function_runs = self.a2ui_function_runs(&id);
         if let Some(t) = self.tasks.get_mut(&id) {
             t.transition(State::Canceled, Some("cancelled".into()));
+        }
+        for run in function_runs {
+            self.cancel_run(&run, "task cancelled over A2A");
         }
         // A sign-in on this task ends with it: its poll stops and its
         // `state` is spent, so nobody can finish it at the Company after.
@@ -730,6 +736,7 @@ impl Runtime {
             &self.settings.store.retention.tasks,
             crate::state::now_ms(),
         );
+        let mut evicted = false;
         for id in drop {
             let Some(task) = self.tasks.remove(&id) else {
                 continue;
@@ -753,6 +760,11 @@ impl Runtime {
                 FeedVis::Owner(task.principal.clone()),
                 json!({"id": id}),
             );
+            evicted = true;
+        }
+        // A conversation whose last task went takes its surfaces with it.
+        if evicted {
+            self.a2ui_forget_gone();
         }
     }
 
@@ -847,15 +859,20 @@ impl Runtime {
         self.task_sync(&task_id);
     }
 
-    /// Drive the task bound to a finished run to match the run's outcome.
+    /// Drive the task bound to a finished run to match the run's outcome —
+    /// or, for a run answering an agent-function call, answer the call.
     pub(crate) fn a2a_task_for_run(
         &mut self,
         task_id: &str,
+        run_id: &str,
         status: &str,
         output: Option<&Value>,
         error: Option<&str>,
     ) {
         if !self.tasks.contains_key(task_id) {
+            return;
+        }
+        if self.a2ui_function_run_done(task_id, run_id, status, output, error) {
             return;
         }
         let state = State::from_run(status);
@@ -899,6 +916,16 @@ impl Runtime {
                 ),
             }
         }
+        // Agent-function calls still waiting on their runs (RFC 0059 §5.3):
+        // held to their deadlines again.
+        self.a2ui_call_tasks = self
+            .tasks
+            .values()
+            .filter(|t| {
+                !t.state.is_terminal() && t.function_calls.iter().any(|c| c.answer.is_none())
+            })
+            .map(|t| t.id.clone())
+            .collect();
         self.rebuild_human_asks();
         self.interrupt_mcp_task_questions();
         self.interrupt_mcp_sign_ins();

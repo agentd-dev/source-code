@@ -476,6 +476,16 @@ impl Runtime {
                 }
             }
         }
+        // An agent function is answered by a workflow this set holds (RFC
+        // 0059 §5.3): one it does not is refused here, with the load.
+        for f in &self.settings.a2ui.agent_functions {
+            if !workflows.contains_key(&f.workflow) {
+                errs.push(format!(
+                    "a2ui.functions: {:?} is answered by workflow {:?}, which is not loaded",
+                    f.name, f.workflow
+                ));
+            }
+        }
         if !errs.is_empty() {
             return Err(errs);
         }
@@ -4141,7 +4151,13 @@ impl Runtime {
         // A run started over A2A drives its task to the run's outcome.
         #[cfg(feature = "a2a")]
         if let Some(tid) = &a2a_task {
-            self.a2a_task_for_run(tid, status.as_str(), output.as_ref(), error.as_deref());
+            self.a2a_task_for_run(
+                tid,
+                run_id,
+                status.as_str(),
+                output.as_ref(),
+                error.as_deref(),
+            );
         }
         self.checkpoint(false);
         if evict_after {

@@ -386,7 +386,7 @@ impl Runtime {
                     .unwrap_or_else(|| format!("Act on {surface:?} to go on."));
                 let schema = crate::a2ui::action_schema(surface);
                 let mut ui = json!({"surface": surface, "await": "action"});
-                for k in ["components", "data", "catalog"] {
+                for k in ["components", "data", "catalog", "send_data_model"] {
                     if let Some(v) = spec.get(k) {
                         ui[k] = v.clone();
                     }

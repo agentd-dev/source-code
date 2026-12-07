@@ -216,8 +216,9 @@ impl Ext {
             }),
             // A2UI's own declaration (its A2A extension, "Agent Card"):
             // `params` is `agent_capabilities.json`'s `1.0` object. The
-            // catalogs are the instance's (`declarations` fills them in);
-            // inline catalogs are never accepted. Never required: a client
+            // catalogs are the instance's, and whether it takes inline ones
+            // its `a2ui.inline_catalogs` (`declarations` fills both in).
+            // Never required: a client
             // without a renderer converses as before.
             Ext::A2ui => json!({
                 "uri": uri,
@@ -335,6 +336,7 @@ pub fn declarations(s: &Settings) -> Vec<Value> {
             // operator's (`a2ui.catalogs`).
             if d.ext == Ext::A2ui {
                 v["params"]["supportedCatalogIds"] = json!(s.a2ui.loaded.ids());
+                v["params"]["acceptsInlineCatalogs"] = json!(s.a2ui.inline_catalogs);
             }
             // proto3 JSON leaves a `false` out, and the card is canonicalised
             // through the SDK's type, so only a required one says so.

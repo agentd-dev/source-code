@@ -906,6 +906,7 @@ pub const KINDS: &[KindInfo] = &[
             "data",
             "text",
             "await",
+            "send_data_model",
             "to",
             "timeout",
         ],
@@ -3243,7 +3244,7 @@ fn parse_step(
             if let Some(ui) = spec.get("ui") {
                 if !ui.is_object() {
                     errs.push(format!(
-                        "{at}: human.ui is {{surface, components, data?, catalog?}}"
+                        "{at}: human.ui is {{surface, components, data?, catalog?, send_data_model?}}"
                     ));
                 } else {
                     check_static_ui(ui, &at, "human.ui", errs);

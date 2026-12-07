@@ -850,6 +850,10 @@ pub struct Runtime {
     /// transport that repaints the ones a run touched.
     #[cfg(feature = "a2a")]
     pub(crate) a2ui_painted: std::collections::HashMap<String, BTreeMap<String, u64>>,
+    /// The tasks with an agent-function call still unanswered (RFC 0059
+    /// §5.3): what the tick holds to their deadlines.
+    #[cfg(feature = "a2a")]
+    pub(crate) a2ui_call_tasks: std::collections::BTreeSet<String>,
     /// The operations of each conversation's latest shared-state revisions
     /// (RFC 0059 §4.4, `runtime::ui_state`), for a transport's deltas.
     pub(crate) ui_state_log:
@@ -1017,6 +1021,9 @@ impl Runtime {
             // 3.6. Webhook idempotency markers past their TTL (rate-limited).
             #[cfg(feature = "a2a")]
             self.sweep_idem_markers();
+            // 3.65. Agent-function calls whose time is up.
+            #[cfg(feature = "a2a")]
+            self.a2ui_functions_tick();
             // 3.7. First-use approvals no unit can use any more (hourly).
             #[cfg(feature = "xaa")]
             self.sweep_once();

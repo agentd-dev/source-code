@@ -13,5 +13,6 @@ Copied verbatim, unmodified, and compiled into agentd as data (include_str!):
   catalog_definition.json       <- specification/v1_0/json/catalog_definition.json
   agent_capabilities.json       <- specification/v1_0/json/agent_capabilities.json
   renderer_capabilities.json    <- specification/v1_0/json/renderer_capabilities.json
+  renderer_data_model.json      <- specification/v1_0/json/renderer_data_model.json
   basic_catalog.json            <- catalogs/basic/v1/catalog.json
   LICENSE                       <- LICENSE

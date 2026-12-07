@@ -1683,7 +1683,17 @@ impl Runtime {
                 None,
             ),
             (Some(s), Some(a)) => {
+                // The surface's data model, when it asked for it
+                // (`sendDataModel`): a `ui` step's output carries it beside
+                // the action, as the person's input.
+                let model = self
+                    .a2ui_take_data_model(tid, message)
+                    .and_then(|mut m| m.remove(&s.id));
                 let v = if s.whole {
+                    let mut a = a;
+                    if let Some(m) = model {
+                        a["dataModel"] = m;
+                    }
                     a
                 } else {
                     a.get("context").cloned().unwrap_or_else(|| json!({}))

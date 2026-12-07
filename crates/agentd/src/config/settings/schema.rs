@@ -401,9 +401,15 @@ fn top_level_properties(
                     "allow_private": { "type": "boolean", "description": "permit webhook targets on private / loopback addresses (a separate and larger decision — a peer could otherwise reach agentd's own surfaces or a cloud metadata endpoint)" },
                     "allow": { "type": "array", "items": { "type": "string" }, "description": "under security.egress: closed, the push targets admitted beside the peers' endpoints: URL prefixes (scheme, authority, path on a segment boundary)" } } } } }));
     m.insert("a2ui".to_string(), json!({ "type": "object", "additionalProperties": false,
-                "description": "A2UI (RFC 0059 §5): the catalogs agentd paints surfaces with beside the basic catalog, which it always holds. Never fetched over the network. Operator-only, reloadable",
+                "description": "A2UI (RFC 0059 §5): the catalogs agentd paints surfaces with beside the basic catalog, which it always holds, the renderers' inline catalogs, and the agent functions. Never fetched over the network. Operator-only, reloadable",
                 "properties": {
-                "catalogs": { "type": "array", "items": { "type": "string" }, "description": "A2UI 1.0 catalog definition files (catalogId, protocolVersion \"1.0\", components): absolute, or relative to the first configuration file's directory; a catalogId already held refuses the load" } } }));
+                "catalogs": { "type": "array", "items": { "type": "string" }, "description": "A2UI 1.0 catalog definition files (catalogId, protocolVersion \"1.0\", components): absolute, or relative to the first configuration file's directory; read and checked at every load and reload, and a file that is not a catalog, or a catalogId already held, refuses the load" },
+                "inline_catalogs": { "type": "boolean", "description": "accept the catalogs a renderer declares inline in its capabilities (inlineCatalogs), each checked in full, bounded (4 per message, 64 KiB each) and held for that caller's task alone; their text is the caller's data, never instructions. Default false" },
+                "functions": { "type": "array", "description": "agent functions (A2UI callAgentFunction), each answered by a run of a workflow", "items": { "type": "object", "additionalProperties": false, "required": ["name", "workflow"], "properties": {
+                    "name": { "type": "string", "description": "the function's name, as a renderer's @call says it; declared (schema-only) in an a2ui.catalogs file" },
+                    "workflow": { "type": "string", "description": "the workflow that answers it: inputs are the call's args, checked against the declaration's schema; its output is the answer's value. The caller must be allowed to run it" },
+                    "catalog": { "type": "string", "description": "the catalogId that declares it; default: the one a2ui.catalogs file that does" },
+                    "timeout": { "type": "string", "description": "how long a call may take before it is answered with an error and its run cancelled (default 30s, at most 10m)" } } } } } }));
     m.insert("webhooks".to_string(), json!({ "type": "object", "additionalProperties": false, "properties": {
                 "listen": { "type": "string", "description": "https://host:port (loopback http:// for dev) — the inbound webhook surface" },
                 "url": { "type": "string", "description": "the URL the listener is reached at from outside (https://host[:port][/prefix]); callback URLs are built on it" },

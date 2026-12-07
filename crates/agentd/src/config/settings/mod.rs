@@ -1313,9 +1313,9 @@ pub const OPERATOR_ONLY: &[&str] = &[
     // where, is the deployment's.
     "a2a.agui",
     // Catalog files on the host (RFC 0059 §7): a path a document could
-    // point anywhere, whose `instructions` become text the model is told.
-    // A document's own components would be an inline catalog, which agentd
-    // does not accept (`acceptsInlineCatalogs: false`).
+    // point anywhere, whose `instructions` become text the model is told;
+    // whether a caller's inline catalogs are taken; and the workflows a
+    // renderer's calls run as agent functions.
     "a2ui",
     "a2a.inbound_tokens",
     "a2a.introspection",
@@ -5609,10 +5609,93 @@ pub struct A2ui {
     /// configuration file (the working directory when there is none).
     /// Reloadable: a reload reads them again.
     pub catalogs: Vec<String>,
+    /// Accept the catalogs a renderer declares inline in its capabilities
+    /// (`inlineCatalogs`), each checked in full and held for that caller's
+    /// task alone. Off by default: an inline catalog is the caller's text
+    /// beside the model and the caller's schemas in agentd's validator.
+    pub inline_catalogs: bool,
+    /// Agent functions (A2UI `callAgentFunction`): each declared, schema
+    /// only, in an `a2ui.catalogs` file the renderer holds too, and answered
+    /// by a run of a workflow.
+    pub functions: Vec<A2uiFunction>,
     /// The catalogs, read at load: the basic catalog and the files above.
     /// Derived, never written.
     #[serde(skip)]
     pub loaded: crate::a2ui::Catalogs,
+    /// `functions`, resolved against `loaded` at load. Derived, never
+    /// written.
+    #[serde(skip)]
+    pub agent_functions: Vec<crate::a2ui::AgentFunction>,
+}
+
+/// One agent function (`a2ui.functions[]`, RFC 0059 §5.3).
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct A2uiFunction {
+    /// The function's name, as a renderer's `@call` says it.
+    pub name: String,
+    /// The workflow that answers it: its inputs are the call's `args`
+    /// (checked against the declaration's schema), its output the value.
+    pub workflow: String,
+    /// The catalog that declares it; when absent, the one `a2ui.catalogs`
+    /// file that does.
+    #[serde(default)]
+    pub catalog: Option<String>,
+    /// How long a call may take (default 30s, at most 10m).
+    #[serde(default)]
+    pub timeout: Option<String>,
+}
+
+/// `a2ui.functions`, resolved against the catalogs loaded beside them:
+/// each declared in a catalog agentd holds, once per (catalog, name), with
+/// a timeout it can keep. Every problem is reported.
+pub fn a2ui_functions(a: &A2ui) -> Result<Vec<crate::a2ui::AgentFunction>, Vec<String>> {
+    let mut out: Vec<crate::a2ui::AgentFunction> = Vec::new();
+    let mut errs = Vec::new();
+    for (i, f) in a.functions.iter().enumerate() {
+        let at = format!("a2ui.functions[{i}] ({:?})", f.name);
+        if f.workflow.trim().is_empty() {
+            errs.push(format!("{at}: workflow names the workflow that answers it"));
+            continue;
+        }
+        let timeout_ms = match f.timeout.as_deref() {
+            None => crate::a2ui::DEFAULT_FUNCTION_TIMEOUT_MS,
+            Some(t) => match crate::config::parse_duration(t) {
+                Ok(d) if d.is_zero() => {
+                    errs.push(format!("{at}: timeout must be more than zero"));
+                    continue;
+                }
+                Ok(d) if d.as_millis() as u64 > crate::a2ui::MAX_FUNCTION_TIMEOUT_MS => {
+                    errs.push(format!(
+                        "{at}: timeout {t} is longer than an agent function may take (10m)"
+                    ));
+                    continue;
+                }
+                Ok(d) => d.as_millis() as u64,
+                Err(e) => {
+                    errs.push(format!("{at}: timeout: {e}"));
+                    continue;
+                }
+            },
+        };
+        match a.loaded.agent_function(&f.name, f.catalog.as_deref()) {
+            Ok((catalog, args)) => {
+                if out.iter().any(|o| o.name == f.name && o.catalog == catalog) {
+                    errs.push(format!("{at}: declared twice for catalog {catalog:?}"));
+                    continue;
+                }
+                out.push(crate::a2ui::AgentFunction {
+                    name: f.name.clone(),
+                    catalog,
+                    workflow: f.workflow.clone(),
+                    timeout_ms,
+                    args,
+                });
+            }
+            Err(e) => errs.push(format!("{at}: {e}")),
+        }
+    }
+    if errs.is_empty() { Ok(out) } else { Err(errs) }
 }
 
 /// The AG-UI door's path when `a2a.agui.path` is unset.
@@ -8279,6 +8362,8 @@ pub fn load_with(
     let base = config_dirs(&config_paths).into_iter().next();
     settings.a2ui.loaded = crate::a2ui::Catalogs::load(&settings.a2ui.catalogs, base.as_deref())
         .map_err(|e| usage(e.join("; ")))?;
+    settings.a2ui.agent_functions =
+        a2ui_functions(&settings.a2ui).map_err(|e| usage(e.join("; ")))?;
     // --- sugar: `agentd --instruction X` with no workflows, in a job ---
     //
     // Decided HERE, on the TYPED settings, not on the raw document: only after
@@ -13401,6 +13486,7 @@ mod tests {
                             json!([{"uri": "instruction://x", "publisher": "https://pub.example"}])
                         }
                         "skills.sources" => json!([{"server": "s"}]),
+                        "a2ui.functions" => json!([{"name": "f", "workflow": "w"}]),
                         "skills.inline" => json!([{"name": "web.search", "body": "b"}]),
                         "security.policies" => {
                             json!([{"match": {"tool": "fs.*"}, "action": "deny"}])
@@ -17783,6 +17869,95 @@ mod tests {
             e.contains("operator configuration is not a document's to set"),
             "{e}"
         );
+    }
+
+    /// `a2ui.catalogs` is read and checked by every load (and so by every
+    /// reload, which loads): a file that is not a catalog refuses it, with
+    /// the file's path and the schema's complaint. `a2ui.functions` are
+    /// resolved against those catalogs in the same load.
+    #[test]
+    fn a2ui_catalogs_and_functions_are_checked_at_load() {
+        let dir = std::env::temp_dir().join(format!("a2ui-load-{}", crate::state::ulid::new()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad = dir.join("bad.json");
+        std::fs::write(
+            &bad,
+            r#"{"catalogId": "x", "protocolVersion": "1.0", "components": 5}"#,
+        )
+        .unwrap();
+        let e = load_yaml(&format!("a2ui:\n  catalogs: [{}]\n", bad.display())).unwrap_err();
+        assert!(e.contains(&bad.display().to_string()), "{e}");
+        assert!(e.contains("not an A2UI catalog definition"), "{e}");
+
+        let store = dir.join("store.json");
+        std::fs::write(
+            &store,
+            serde_json::json!({
+                "catalogId": "https://store.example/c.json", "protocolVersion": "1.0",
+                "components": {"Box": {"type": "object", "properties": {"component": {"const": "Box"}}, "required": ["component"]}},
+                "functions": {"checkInventory": {"type": "object", "returnType": "object",
+                    "properties": {"@call": {"const": "checkInventory"}, "args": {"type": "object"}}, "required": ["@call"]}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let ok = load_yaml(&format!(
+            "a2ui:\n  catalogs: [{}]\n  inline_catalogs: true\n  functions:\n    - {{name: checkInventory, workflow: inventory, timeout: 5s}}\n",
+            store.display()
+        ))
+        .unwrap();
+        assert!(ok.settings.a2ui.inline_catalogs);
+        let f = &ok.settings.a2ui.agent_functions[0];
+        assert_eq!(
+            (
+                f.name.as_str(),
+                f.catalog.as_str(),
+                f.workflow.as_str(),
+                f.timeout_ms
+            ),
+            (
+                "checkInventory",
+                "https://store.example/c.json",
+                "inventory",
+                5_000
+            )
+        );
+        assert!(
+            !A2ui::default().inline_catalogs,
+            "inline catalogs are off by default"
+        );
+        for (fns, want) in [
+            (
+                "{name: nope, workflow: w}",
+                "no a2ui.catalogs file declares",
+            ),
+            (
+                "{name: checkInventory, workflow: w, timeout: 11m}",
+                "longer than",
+            ),
+            (
+                "{name: checkInventory, workflow: w, timeout: 0s}",
+                "more than zero",
+            ),
+            ("{name: checkInventory, workflow: \"\"}", "workflow names"),
+            (
+                "{name: email, workflow: w, catalog: \"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json\"}",
+                "renderer's own",
+            ),
+        ] {
+            let e = load_yaml(&format!(
+                "a2ui:\n  catalogs: [{}]\n  functions:\n    - {fns}\n",
+                store.display()
+            ))
+            .unwrap_err();
+            assert!(e.contains(want), "{fns}: {e}");
+        }
+        let twice = load_yaml(&format!(
+            "a2ui:\n  catalogs: [{}]\n  functions:\n    - {{name: checkInventory, workflow: a}}\n    - {{name: checkInventory, workflow: b}}\n",
+            store.display()
+        ))
+        .unwrap_err();
+        assert!(twice.contains("declared twice"), "{twice}");
     }
 
     #[test]

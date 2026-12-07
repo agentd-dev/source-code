@@ -990,6 +990,8 @@ pub fn run_with(loaded: &Loaded, args: &[String], env: &[(String, String)], opts
         a2ui_surfaces: Default::default(),
         #[cfg(feature = "a2a")]
         a2ui_painted: Default::default(),
+        #[cfg(feature = "a2a")]
+        a2ui_call_tasks: Default::default(),
         ui_state_log: Default::default(),
         #[cfg(feature = "a2a")]
         tasks_swept: Instant::now(),
@@ -1121,6 +1123,7 @@ pub fn run_with(loaded: &Loaded, args: &[String], env: &[(String, String)], opts
     #[cfg(feature = "a2a")]
     {
         rt.restore_a2a_tasks(restored.of(Kind::Task));
+        rt.restore_a2ui_surfaces(restored.of(Kind::Surface));
         // Every caller's `contextId`s still name the conversations they
         // named: a message after the restart continues one, rather than
         // being bound to a fresh one beside it.

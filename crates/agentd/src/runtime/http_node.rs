@@ -409,6 +409,7 @@ impl crate::runtime::reactor::Runtime {
             allow_private,
             expect,
             hop,
+            signer: None,
         };
         let tx = self.events_tx.clone();
         let (r, s) = (run_id.to_string(), step_id.to_string());
@@ -418,15 +419,18 @@ impl crate::runtime::reactor::Runtime {
             .name("step:http".into())
             .spawn(move || {
                 let start = crate::obs::otel::now_unix_nanos();
+                #[cfg_attr(not(feature = "oauth"), allow(unused_mut))]
+                let mut request = request;
                 #[cfg(feature = "oauth")]
-                let signed = match &credential {
+                let signer = match &credential {
                     Some((target, aspec)) => request.credential(target, aspec),
-                    None => Ok(Vec::new()),
+                    None => Ok(None),
                 };
                 #[cfg(not(feature = "oauth"))]
-                let signed: Result<Vec<(String, String)>, String> = Ok(Vec::new());
-                let signed = match signed {
-                    Ok(h) => h,
+                let signer: Result<Option<std::sync::Arc<dyn ::mcp::http::RequestSigner>>, String> =
+                    Ok(None);
+                match signer {
+                    Ok(made) => request.signer = made,
                     Err(e) => {
                         let _ = tx.send(super::events::Event::StepDone {
                             run: r,
@@ -439,7 +443,7 @@ impl crate::runtime::reactor::Runtime {
                         return;
                     }
                 };
-                let answered = request.send(&signed);
+                let answered = request.send(&[]);
                 // A 402 that asks for a payment: the step's to make when it
                 // may pay, else its error (RFC 0049 D2).
                 let asked = answered
@@ -514,6 +518,9 @@ pub(crate) struct Request {
     pub expect: Vec<u64>,
     /// The step's call span, when it carries one.
     pub hop: Option<crate::obs::trace::TraceContext>,
+    /// The `http.endpoints` entry's signer, when its `auth` makes one: it
+    /// signs every send over the request as sent, and checks the answer.
+    pub signer: Option<std::sync::Arc<dyn ::mcp::http::RequestSigner>>,
 }
 
 /// `path` under `base`: one `/` between them.
@@ -529,22 +536,73 @@ fn join_url(base: &str, path: &str) -> String {
 }
 
 impl Request {
-    /// The headers an `http.endpoints` entry's `auth` adds to this request,
-    /// cached and refreshed under `target` (`http:<name>`).
+    /// The signer an `http.endpoints` entry's `auth` makes, its
+    /// credential cached and refreshed under `target` (`http:<name>`).
     #[cfg(feature = "oauth")]
     fn credential(
         &self,
         target: &str,
         aspec: &crate::config::AuthSpec,
-    ) -> Result<Vec<(String, String)>, String> {
-        let signer = if aspec.kind == "aws" {
-            Some(crate::auth::aws::SigV4Signer::from_spec(aspec, target)?
-                as std::sync::Arc<dyn ::mcp::http::RequestSigner>)
+    ) -> Result<Option<std::sync::Arc<dyn ::mcp::http::RequestSigner>>, String> {
+        if aspec.kind == "aws" {
+            Ok(Some(
+                crate::auth::aws::SigV4Signer::from_spec(aspec, target)?
+                    as std::sync::Arc<dyn ::mcp::http::RequestSigner>,
+            ))
         } else {
-            crate::auth::device::signer_for(aspec, target, self.timeout)?
+            crate::auth::device::signer_for(aspec, target, self.timeout)
+        }
+    }
+
+    /// The request as the signer sees it: `headers` are every header it
+    /// goes out with besides the signer's own.
+    fn signed_headers(
+        &self,
+        headers: Vec<(String, String)>,
+    ) -> Result<Vec<(String, String)>, Unanswered> {
+        let Some(signer) = &self.signer else {
+            return Ok(headers);
         };
-        let Some(signer) = signer else {
-            return Ok(Vec::new());
+        let unsent = |why: String| Unanswered {
+            why: format!("credential: {why}"),
+            may_have_sent: false,
+        };
+        let parsed = crate::net::http::Url::parse(&self.url).map_err(unsent)?;
+        let authority = ::mcp::http::authority_of(&self.url);
+        let mut path = parsed.path.clone();
+        if !self.query.is_empty() {
+            path.push(if path.contains('?') { '&' } else { '?' });
+            path.push_str(&self.query);
+        }
+        let refs: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let added = signer
+            .sign_outgoing(&::mcp::http::Outgoing {
+                scheme: if parsed.is_tls() { "https" } else { "http" },
+                method: &self.method,
+                authority: &authority,
+                target: &path,
+                headers: &refs,
+                body: &self.body,
+            })
+            .map_err(unsent)?;
+        let mut all = headers;
+        all.extend(added);
+        Ok(all)
+    }
+
+    /// The signer's verdict on an answer to the request sent with `sent`.
+    fn check_answer(
+        &self,
+        sent: &[(String, String)],
+        status: u16,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<(), String> {
+        let Some(signer) = &self.signer else {
+            return Ok(());
         };
         let parsed = crate::net::http::Url::parse(&self.url).map_err(|e| e.to_string())?;
         let authority = ::mcp::http::authority_of(&self.url);
@@ -553,7 +611,22 @@ impl Request {
             path.push(if path.contains('?') { '&' } else { '?' });
             path.push_str(&self.query);
         }
-        signer.sign(&self.method, &authority, &path, &self.body)
+        let refs: Vec<(&str, &str)> = sent.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        signer.check_answer(
+            &::mcp::http::Outgoing {
+                scheme: if parsed.is_tls() { "https" } else { "http" },
+                method: &self.method,
+                authority: &authority,
+                target: &path,
+                headers: &refs,
+                body: &self.body,
+            },
+            &::mcp::http::Incoming {
+                status,
+                headers,
+                body: Some(body),
+            },
+        )
     }
 
     /// The URL as sent, its `query` appended: what a server's
@@ -569,22 +642,16 @@ impl Request {
         }
     }
 
-    /// Send it, with `extra` headers after its own.
+    /// Send it, with `extra` headers after its own, signed afresh by the
+    /// entry's signer, and its answer checked by it.
     pub fn send(&self, extra: &[(String, String)]) -> Result<Value, Unanswered> {
-        if extra.is_empty() {
-            return exchange(
-                &self.url,
-                &self.method,
-                &self.query,
-                &self.headers,
-                &self.body,
-                self.timeout,
-                self.allow_private,
-            );
-        }
         let mut headers = self.headers.clone();
         headers.extend(extra.iter().cloned());
-        exchange(
+        let headers = self.signed_headers(headers)?;
+        let check = |status: u16, h: &[(String, String)], b: &[u8]| {
+            self.check_answer(&headers, status, h, b)
+        };
+        exchange_checked(
             &self.url,
             &self.method,
             &self.query,
@@ -592,6 +659,7 @@ impl Request {
             &self.body,
             self.timeout,
             self.allow_private,
+            self.signer.as_ref().map(|_| &check as &AnswerCheck<'_>),
         )
     }
 
@@ -762,6 +830,36 @@ pub(crate) fn exchange(
     timeout: Duration,
     allow_private: bool,
 ) -> Result<Value, Unanswered> {
+    exchange_checked(
+        url,
+        method,
+        query,
+        headers,
+        body,
+        timeout,
+        allow_private,
+        None,
+    )
+}
+
+/// A verdict on an answer — its status, headers and body — before it is
+/// the step's: a signer's check of a signed answer (RFC 0060 §4).
+pub(crate) type AnswerCheck<'a> =
+    dyn Fn(u16, &[(String, String)], &[u8]) -> Result<(), String> + 'a;
+
+/// [`exchange`], the answer held to `check` first: a refused answer is no
+/// answer, said why.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn exchange_checked(
+    url: &str,
+    method: &str,
+    query: &str,
+    headers: &[(String, String)],
+    body: &[u8],
+    timeout: Duration,
+    allow_private: bool,
+    check: Option<&AnswerCheck<'_>>,
+) -> Result<Value, Unanswered> {
     let unsent = |why: String| Unanswered {
         why,
         may_have_sent: false,
@@ -810,6 +908,11 @@ pub(crate) fn exchange(
         crate::net::http::send(&mut s, &u.host_header(), method, &path, &hdr_refs, body)
             .map_err(|e| sent(e.to_string()))?
     };
+    if let Some(check) = check
+        && let Err(e) = check(resp.status, &resp.headers, &resp.body)
+    {
+        return Err(sent(format!("the answer is refused: {e}")));
+    }
     let body_str = resp.body_str().to_string();
     let headers_obj: Map<String, Value> = resp
         .headers

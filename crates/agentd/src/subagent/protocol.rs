@@ -665,6 +665,11 @@ pub struct IntelConfig {
     /// endpoint is not AWS-signed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aws_auth: Option<crate::config::AuthSpec>,
+    /// An `intelligence.auth: { kind: wimse }` spec (RFC 0060 §4): every
+    /// dial carries agentd's WIT and a proof made for it. Paths and a
+    /// socket, never the WIT or the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wimse_auth: Option<crate::config::AuthSpec>,
     /// The wire dialect: `openai` (default), `anthropic`, or `bedrock`. `None`
     /// means the OpenAI-compatible request shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -764,6 +769,24 @@ impl IntelConfig {
         // at dial time; `source: sso` reads the cache its login filled. A
         // signer that cannot be built fails the calls, never sends them
         // unsigned.
+        if let Some(w) = &self.wimse_auth {
+            #[cfg(feature = "wimse")]
+            let signed = w
+                .wimse
+                .as_ref()
+                .ok_or_else(|| "auth.kind wimse: unresolved".to_string())
+                .and_then(|spec| crate::wimse::outbound::signer(spec, &self.login_target()))
+                .map(|s| s as std::sync::Arc<dyn ::mcp::http::RequestSigner>);
+            #[cfg(not(feature = "wimse"))]
+            let signed: Result<std::sync::Arc<dyn ::mcp::http::RequestSigner>, String> = {
+                let _ = w;
+                Err("auth: kind wimse needs a build with --features wimse".to_string())
+            };
+            return Ok(match signed {
+                Ok(s) => c.with_signer(Some(s)),
+                Err(e) => c.with_credential_error(Some(format!("{}: {e}", self.login_target()))),
+            });
+        }
         let Some(aws) = &self.aws_auth else {
             return Ok(c);
         };

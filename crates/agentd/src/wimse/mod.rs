@@ -31,6 +31,7 @@ pub mod httpsig;
 pub mod identifier;
 pub mod identity;
 pub mod jose;
+pub mod outbound;
 pub mod replay;
 pub mod sf;
 pub mod wit;

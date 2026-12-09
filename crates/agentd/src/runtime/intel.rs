@@ -39,6 +39,9 @@ pub(crate) struct Conn {
     bearer: Option<Bearer>,
     /// `auth: {kind: aws}`: the dial signs itself.
     aws: Option<crate::config::AuthSpec>,
+    /// `auth: {kind: wimse}`: the dial proves agentd's workload identity
+    /// (RFC 0060 §4).
+    wimse: Option<crate::config::AuthSpec>,
     dialect: Option<String>,
     timeout_ms: Option<u64>,
     /// `rate:`: every call on it waits for a token.
@@ -128,6 +131,10 @@ impl Conn {
                 .auth
                 .filter(|a| a.kind == AuthKind::Aws)
                 .map(|a| a.to_spec()),
+            wimse: c
+                .auth
+                .filter(|a| a.kind == AuthKind::Wimse)
+                .map(|a| settings.auth_spec(a)),
             dialect: c.dialect.map(str::to_string),
             timeout_ms: c.timeout.map(|t| t.as_millis() as u64),
             rate: c.rate.map(str::to_string),
@@ -155,7 +162,7 @@ fn bearer_provider(settings: &Settings, c: &Connection<'_>) -> Result<Option<Bea
         // SigV4 (`kind: aws`) signs each request over its own method, path
         // and body, so there is no reusable bearer to hand back: the dial
         // carries the spec and signs itself.
-        if spec.kind == "aws" {
+        if spec.kind == "aws" || spec.kind == "wimse" {
             return Ok(None);
         }
         // Build the signer once (preserving the oauth2 in-memory refresh) and
@@ -283,6 +290,7 @@ impl Runtime {
             model: reference.map(|r| intel.wire_model(r)),
             headers: conn.headers.clone(),
             aws_auth: conn.aws.clone(),
+            wimse_auth: conn.wimse.clone(),
             dialect: conn.dialect.clone(),
             provider: provider.map(str::to_string),
             timeout_ms: conn.timeout_ms,

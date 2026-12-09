@@ -198,9 +198,12 @@ decrypt = ["sign"]
 # already resolves; the Workload API is gRPC on the `tonic`, `tonic-prost` and
 # `prost` the official A2A SDK (`a2a-pb`) already brings into the graph, at
 # the same versions, with its seven messages written out by hand (no protoc,
-# no build step): no new crate. OFF by default.
+# no build step): no new crate. Implies `oauth`, whose `auth:` blocks it
+# signs through (the endpoint credential machinery is that feature's). OFF by
+# default.
 wimse = [
     "tls",
+    "oauth",
     "dep:ring",
     "dep:tokio",
     "dep:tonic",

@@ -260,6 +260,62 @@ fn a_wpt_is_the_only_authorization() {
     assert!(!has(&errs, "one Authorization only"), "{errs:?}");
 }
 
+#[test]
+fn an_a2a_peer_takes_a_wpt_alone() {
+    let peer = |auth: Value| json!({"a2a": {"peers": [{"name": "p", "endpoint": "https://p.example", "auth": auth}]}});
+    for auth in [
+        json!({"kind": "wimse", "wit_file": "/w", "key_file": "/k"}),
+        json!({"kind": "wimse", "wit_file": "/w", "key_file": "/k", "proof": "http-signature", "sign_response": true}),
+    ] {
+        let errs = errors(peer(auth.clone()));
+        assert!(
+            has(&errs, "an A2A peer takes auth.kind wimse with proof: wpt"),
+            "{auth}: {errs:?}"
+        );
+    }
+    let errs = errors(peer(
+        json!({"kind": "wimse", "wit_file": "/w", "key_file": "/k", "proof": "wpt"}),
+    ));
+    assert!(!has(&errs, "an A2A peer takes"), "{errs:?}");
+}
+
+#[test]
+fn a_block_resolves_to_its_spec() {
+    let s: Settings = serde_json::from_value(json!({
+        "wimse": {"identity": {"wit_file": "/id/wit", "key_file": "/id/key"},
+                  "trust_domains": [{"name": "td.example", "keys": "/td.jwks"}],
+                  "max_skew": "30s"},
+    }))
+    .unwrap();
+    let auth: Auth = serde_json::from_value(
+        json!({"kind": "wimse", "audience": "urn:svc", "sign_response": true}),
+    )
+    .unwrap();
+    let spec = s.auth_spec(&auth).wimse.expect("a wimse block has a spec");
+    assert_eq!(spec.proof, Proof::HttpSignature);
+    assert_eq!(spec.audience.as_deref(), Some("urn:svc"));
+    assert!(spec.sign_response);
+    assert_eq!(spec.identity.wit_file.as_deref(), Some("/id/wit"));
+    assert_eq!(spec.trust_domains.len(), 1);
+    assert_eq!(spec.max_skew_s, 30);
+    // A block's own files win; another kind has none.
+    let own: Auth = serde_json::from_value(
+        json!({"kind": "wimse", "proof": "wpt", "wit_file": "/b/wit", "key_file": "/b/key"}),
+    )
+    .unwrap();
+    let spec = s.auth_spec(&own).wimse.unwrap();
+    assert_eq!(spec.identity.key_file.as_deref(), Some("/b/key"));
+    assert_eq!(spec.proof, Proof::Wpt);
+    let bearer: Auth = serde_json::from_value(json!({"kind": "static", "token": "t"})).unwrap();
+    assert!(s.auth_spec(&bearer).wimse.is_none());
+    // The spec rides a spawn payload: no WIT and no key in it, only paths.
+    let text = serde_json::to_string(&s.auth_spec(&auth)).unwrap();
+    assert!(
+        text.contains("/id/wit") && !text.contains("BEGIN"),
+        "{text}"
+    );
+}
+
 #[cfg(feature = "wimse")]
 #[test]
 fn a_workload_principal_is_a_valid_pattern() {

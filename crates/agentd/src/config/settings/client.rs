@@ -223,6 +223,7 @@ impl Settings {
     /// names.
     pub fn auth_spec(&self, auth: &Auth) -> crate::config::AuthSpec {
         let mut spec = auth.to_spec();
+        spec.wimse = super::wimse::spec_of(self, auth);
         if let (AuthKind::Oauth2, None, Some(c)) =
             (auth.kind, &auth.client_id, &self.security.client)
         {

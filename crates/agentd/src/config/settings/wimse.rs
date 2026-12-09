@@ -13,7 +13,7 @@
 //! re-read on change by the source itself; a Workload API identity streams).
 
 use super::{Auth, AuthKind, Diagnostics, Dur, Settings};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -70,41 +70,47 @@ impl Wimse {
 }
 
 /// `wimse.identity`: `wit_file` + `key_file`, or `workload_api`.
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, default)]
 pub struct WimseIdentity {
     /// The WIT, compact JWS; re-read when it changes.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub wit_file: Option<String>,
     /// Its private key, a JWK or PKCS #8 PEM; re-read with the WIT.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub key_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub workload_api: Option<WorkloadApi>,
 }
 
 /// `wimse.identity.workload_api`.
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, default)]
 pub struct WorkloadApi {
     /// `unix:///abs/path` or `tcp://ip:port`; unset, `SPIFFE_ENDPOINT_SOCKET`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub socket: Option<String>,
     /// Which WIT-SVID is agentd's when the agent offers several.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub spiffe_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
 }
 
 /// `wimse.trust_domains[]`.
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct TrustDomain {
     pub name: String,
     /// A JWK set file of the domain's WIT issuer keys, or `workload_api`.
     pub keys: String,
     /// The domain's X.509 CA bundle, for its workloads' TLS identities.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ca_file: Option<String>,
 }
 
 /// A proof of possession of a WIT's key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Proof {
     /// HTTP Message Signatures (RFC 9421), the WIMSE profile.
@@ -133,6 +139,9 @@ struct Site<'a> {
     auth: &'a Auth,
     /// Something else in the entry sends `Authorization`.
     other_authorization: Option<&'static str>,
+    /// An A2A peer: dialled through the official A2A client, which signs
+    /// nothing over the request it sends.
+    a2a_peer: bool,
 }
 
 fn has_authorization(h: &BTreeMap<String, String>) -> bool {
@@ -155,6 +164,7 @@ fn sites(s: &Settings) -> Vec<Site<'_>> {
                 at: c.at(),
                 auth,
                 other_authorization: other,
+                a2a_peer: false,
             });
         }
     }
@@ -171,6 +181,7 @@ fn sites(s: &Settings) -> Vec<Site<'_>> {
                 at: format!("mcp server '{}'", srv.name),
                 auth,
                 other_authorization: other,
+                a2a_peer: false,
             });
         }
     }
@@ -180,6 +191,7 @@ fn sites(s: &Settings) -> Vec<Site<'_>> {
                 at: format!("mcp registry '{}'", r.name),
                 auth,
                 other_authorization: None,
+                a2a_peer: false,
             });
         }
     }
@@ -190,6 +202,7 @@ fn sites(s: &Settings) -> Vec<Site<'_>> {
                 auth,
                 other_authorization: has_authorization(&ep.headers)
                     .then_some("an Authorization header"),
+                a2a_peer: false,
             });
         }
     }
@@ -200,6 +213,7 @@ fn sites(s: &Settings) -> Vec<Site<'_>> {
                 auth,
                 other_authorization: has_authorization(&p.headers)
                     .then_some("an Authorization header"),
+                a2a_peer: true,
             });
         }
     }
@@ -267,6 +281,45 @@ pub(super) fn auth_block(auth: &Auth, ctx: &str) -> Vec<String> {
     }
     out
 }
+
+/// The runtime spec of a `kind: wimse` block: the block's proof and
+/// audience, its own identity files or else `wimse.identity` (a Workload
+/// API socket left to `SPIFFE_ENDPOINT_SOCKET` is read now, so the process
+/// that dials needs no environment), and the section's trust domains and
+/// skew.
+pub fn spec_of(s: &Settings, auth: &Auth) -> Option<crate::config::WimseSpec> {
+    if auth.kind != AuthKind::Wimse {
+        return None;
+    }
+    let identity = match (&auth.wit_file, &auth.key_file) {
+        (Some(w), Some(k)) => WimseIdentity {
+            wit_file: Some(w.clone()),
+            key_file: Some(k.clone()),
+            workload_api: None,
+        },
+        _ => {
+            let mut id = s.wimse.identity.clone().unwrap_or_default();
+            if let Some(api) = id.workload_api.as_mut()
+                && api.socket.is_none()
+            {
+                api.socket = std::env::var(SOCKET_ENV).ok().filter(|v| !v.is_empty());
+            }
+            id
+        }
+    };
+    Some(crate::config::WimseSpec {
+        proof: auth.proof.unwrap_or(Proof::HttpSignature),
+        audience: auth.audience.clone(),
+        sign_response: auth.sign_response.unwrap_or(false),
+        identity,
+        trust_domains: s.wimse.trust_domains.clone(),
+        max_skew_s: s.wimse.max_skew.0.as_secs(),
+    })
+}
+
+/// The environment variable that names the Workload API's socket when the
+/// configuration does not.
+pub const SOCKET_ENV: &str = "SPIFFE_ENDPOINT_SOCKET";
 
 /// A structured-field string's characters (RFC 8941 §3.3.3), non-empty.
 fn is_sf_string(s: &str) -> bool {
@@ -361,6 +414,15 @@ pub fn validate(s: &Settings, d: &mut Diagnostics) {
         if x.auth.wit_file.is_none() && x.auth.key_file.is_none() && w.identity.is_none() {
             err(format!(
                 "{}: auth.kind wimse signs with wimse.identity, which is not set — set it, or give this block its own wit_file and key_file",
+                x.at
+            ));
+        }
+        // The official A2A client hands agentd the headers of each request
+        // and nothing of its URL or body (RFC 0060 §4): a WPT, which covers
+        // no body, is what it can carry.
+        if x.a2a_peer && (x.auth.proof != Some(Proof::Wpt) || x.auth.sign_response.is_some()) {
+            err(format!(
+                "{}: an A2A peer takes auth.kind wimse with proof: wpt, and no sign_response — the official A2A client lets agentd add headers to a request, not sign the request it sends or check its answer",
                 x.at
             ));
         }

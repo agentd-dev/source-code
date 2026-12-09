@@ -592,21 +592,33 @@ impl Endpoint {
         for (k, v) in self.aauth_headers("POST", &path, &body)? {
             headers.push((k, v));
         }
-        // An AWS SigV4 signature over the exact body, present when an `aws`
-        // intelligence auth is configured — native Bedrock, or a Bedrock or
-        // API-Gateway-fronted endpoint. Signed over `path`, so the dynamic
-        // Bedrock target is inside the signature rather than appended after it.
-        // Credentials it cannot find fail the call here, before any dial.
-        if let Some(signer) = &self.signer {
-            let signed = signer
-                .sign("POST", &self.host_header, &path, &body)
-                .map_err(IntelError::Credential)?;
-            headers.extend(signed);
-        }
-        let header_refs: Vec<(&str, &str)> = headers
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect();
+        // The connection's signer — an AWS SigV4 signature over the exact
+        // body (native Bedrock, or a Bedrock or API-Gateway-fronted
+        // endpoint), or a WIMSE proof (RFC 0060 §4) — signs over `path`, so
+        // the dynamic Bedrock target is inside the signature rather than
+        // appended after it, and over every header above. Made afresh for
+        // each attempt: a WIMSE proof is one request's, its nonce never sent
+        // twice. Credentials it cannot find fail the call here, before any
+        // dial.
+        let sign = |headers: &[(String, String)]| -> Result<Vec<(String, String)>, IntelError> {
+            let Some(signer) = &self.signer else {
+                return Ok(Vec::new());
+            };
+            let refs: Vec<(&str, &str)> = headers
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            signer
+                .sign_outgoing(&::mcp::http::Outgoing {
+                    scheme: self.scheme,
+                    method: "POST",
+                    authority: &self.host_header,
+                    target: &path,
+                    headers: &refs,
+                    body: &body,
+                })
+                .map_err(IntelError::Credential)
+        };
 
         // Same-endpoint transient retry. Every dial opens a fresh connection, so
         // a re-dial is safe. A 429 or 5xx is usually a momentary provider blip,
@@ -629,6 +641,10 @@ impl Endpoint {
         let (resp, latency) = loop {
             let start = Instant::now();
             let timeout = super::failover::bounded(timeout, deadline)?;
+            let mut sent = headers.clone();
+            sent.extend(sign(&headers)?);
+            let header_refs: Vec<(&str, &str)> =
+                sent.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
             let mut stream = self.transport.connect(timeout)?;
             let resp = http::send(
                 stream.as_mut(),
@@ -639,6 +655,27 @@ impl Endpoint {
                 &body,
             )?;
             let latency = start.elapsed();
+            // The signer's verdict on the answer: a signed answer it asked
+            // for, or one signed unasked, checked; a refusal fails the call.
+            if let Some(signer) = &self.signer {
+                let sent = ::mcp::http::Outgoing {
+                    scheme: self.scheme,
+                    method: "POST",
+                    authority: &self.host_header,
+                    target: &path,
+                    headers: &header_refs,
+                    body: &body,
+                };
+                let answer = ::mcp::http::Incoming {
+                    status: resp.status,
+                    headers: &resp.headers,
+                    body: Some(&resp.body),
+                };
+                // A transport failure (RFC 0060 §4.4): failed over like one.
+                signer.check_answer(&sent, &answer).map_err(|e| {
+                    IntelError::Transport(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+                })?;
+            }
             if resp.is_success() {
                 break (resp, latency);
             }

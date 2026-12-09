@@ -4489,6 +4489,7 @@ impl Auth {
             jwt_svid_file: self.jwt_svid_file.clone(),
             svid_file: self.svid_file.clone(),
             key_file: self.key_file.clone(),
+            wimse: None,
         }
     }
 }

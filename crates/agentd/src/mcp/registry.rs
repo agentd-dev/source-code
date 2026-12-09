@@ -80,12 +80,19 @@ impl Api {
             };
             if let Some(signer) = signer {
                 let parsed = crate::net::http::Url::parse(&url).map_err(|e| e.to_string())?;
-                headers.extend(signer.sign(
-                    "GET",
-                    &::mcp::http::authority_of(&url),
-                    &parsed.path,
-                    &[],
-                )?);
+                let refs: Vec<(&str, &str)> = headers
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.as_str()))
+                    .collect();
+                let added = signer.sign_outgoing(&::mcp::http::Outgoing {
+                    scheme: if parsed.is_tls() { "https" } else { "http" },
+                    method: "GET",
+                    authority: &::mcp::http::authority_of(&url),
+                    target: &parsed.path,
+                    headers: &refs,
+                    body: &[],
+                })?;
+                headers.extend(added);
             }
         }
         #[cfg(not(feature = "oauth"))]

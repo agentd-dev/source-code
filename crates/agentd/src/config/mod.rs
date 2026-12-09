@@ -621,6 +621,37 @@ pub struct AuthSpec {
     pub svid_file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_file: Option<String>,
+    /// wimse (RFC 0060): the proof, the audience, the identity it is made
+    /// with and the trust domains a signed answer is checked against —
+    /// paths and a socket, never the WIT or the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wimse: Option<WimseSpec>,
+}
+
+/// The runtime shape of an `auth.kind: wimse` block (RFC 0060 §4), resolved
+/// against the `wimse:` section: rides the spawn payload, so every process
+/// that dials the endpoint signs alike.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WimseSpec {
+    /// `http-signature` or `wpt`.
+    pub proof: crate::config::settings::wimse::Proof,
+    /// `wimse-aud` / the WPT's `aud`; `None` is the request's target URI
+    /// without query or fragment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
+    /// Ask for, and require, a signed answer (`http-signature` only).
+    #[serde(default)]
+    pub sign_response: bool,
+    /// Where agentd's WIT and key come from: the endpoint's own files, or
+    /// `wimse.identity` (a Workload API socket resolved from
+    /// `SPIFFE_ENDPOINT_SOCKET` here, so a child needs no environment).
+    pub identity: crate::config::settings::wimse::WimseIdentity,
+    /// `wimse.trust_domains`: what a signed answer's WIT is verified
+    /// against.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trust_domains: Vec<crate::config::settings::wimse::TrustDomain>,
+    /// `wimse.max_skew`, seconds.
+    pub max_skew_s: u64,
 }
 
 /// The runtime shape of an `oauth2` block's `client_auth`. `key` stays a

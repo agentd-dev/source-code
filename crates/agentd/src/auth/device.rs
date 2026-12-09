@@ -626,12 +626,19 @@ pub fn signer_for(
             "x509" => Ok(None),
             other => Err(format!("spiffe: unknown svid '{other}' (want jwt|x509)")),
         },
-        // WIMSE (RFC 0060): the configuration is checked and the library is
-        // built; signing outbound requests with it is not wired yet.
-        "wimse" => Err(
-            "auth.kind wimse: signing outbound requests with the WIMSE identity is not built yet (RFC 0060 P2)"
-                .into(),
-        ),
+        // WIMSE (RFC 0060 §4): the WIT and a proof of its key on every
+        // request, made per request over the request as sent.
+        #[cfg(feature = "wimse")]
+        "wimse" => {
+            let spec = auth
+                .wimse
+                .as_ref()
+                .ok_or("auth.kind wimse: the block was not resolved against the wimse section")?;
+            Ok(Some(crate::wimse::outbound::signer(spec, target)?
+                as Arc<dyn ::mcp::http::RequestSigner>))
+        }
+        #[cfg(not(feature = "wimse"))]
+        "wimse" => Err("auth.kind wimse needs a build with --features wimse".into()),
         other => Err(format!("unknown auth.kind '{other}'")),
     }
 }

@@ -166,6 +166,12 @@ impl Verifier {
         };
         // A JWK set that does not read is the operator's to hear at start.
         v.anchors()?;
+        // The identity files are read now, so the status document (and the
+        // `_runtime` stream) says which identity this is from the start; one
+        // that does not read is reported there and retried on use.
+        if let Some(own @ IdentitySource::Files(_)) = v.own.as_deref() {
+            let _ = own.current(super::now_s());
+        }
         Ok(Some(Arc::new(v)))
     }
 

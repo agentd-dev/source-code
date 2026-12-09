@@ -40,9 +40,10 @@ A request carries exactly one proof, next to its WIT in the
 `Workload-Identity-Token` header:
 
 - **`http-signature`** (draft-ietf-wimse-http-signature): an RFC 9421 signature
-  tagged `wimse-workload-to-workload`. It covers `@method`, `@target-uri`,
-  `workload-identity-token`, `wimse-aud`, the `content-digest` of any body, and
-  `wimse-sign-response` when that header is sent.
+  tagged `wimse-workload-to-workload`. It covers `@method`, `@path`, `@query`,
+  `workload-identity-token`, and `content-type` and `content-digest` when the
+  request has a body; its `wimse-aud` parameter names this agent, and its
+  `wimse-sign-response` parameter asks for a signed answer.
 - **`wpt`** (draft-ietf-wimse-wpt): `Authorization: WPT <token>`, bound to the
   WIT by `wth` and to any transaction or other token by `tth` / `oth`.
 
@@ -68,10 +69,11 @@ rule the caller has no role.
 
 ## Signed responses
 
-A caller that sends `wimse-sign-response: true` gets an answer signed with the
-agent's own WIT and key. The signature covers `@status`, `content-digest`,
-`workload-identity-token`, and the request's method and target (`;req`). Its `wimse-req-nonce` parameter echoes the request's nonce.
-It is never sent an unsigned success:
+A caller whose signature sets `wimse-sign-response` gets an answer signed
+with the agent's own WIT and key. The signature covers `@status`,
+`content-digest`, `workload-identity-token`, and the request's method and
+target (`;req`). Its `wimse-req-nonce` parameter echoes the request's nonce.
+The caller is never sent an unsigned success:
 
 - a streamed answer (`SendStreamingMessage`, `SubscribeToTask`, a run at the
   AG-UI door) is refused `400`

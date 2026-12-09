@@ -533,7 +533,7 @@ pub fn wimse_bundle() -> Value {
                 "items": {"type": "string"},
             },
             "signedResponses": {
-                "description": "whether a caller that sends wimse-sign-response: true gets a signed answer; when false it is refused 501 wimse-signed-response-unsupported",
+                "description": "whether a caller whose signature sets wimse-sign-response gets a signed answer; when false it is refused 501 wimse-signed-response-unsupported",
                 "type": "boolean",
             },
         },

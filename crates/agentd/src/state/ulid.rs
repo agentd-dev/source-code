@@ -18,11 +18,22 @@ static LAST: Mutex<Last> = Mutex::new(Last { ms: 0, rand: 0 });
 
 /// A new ULID for `now`.
 pub fn new() -> String {
-    let ms = super::now_ms();
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let rand = if ms == last.ms {
-        // Same millisecond: increment (monotonic), wrapping inside 80 bits.
-        (last.rand + 1) & ((1u128 << 80) - 1)
+    // The clock is read under the lock, so the thread that encodes last has
+    // read the clock last; and never below the last ULID's millisecond, so
+    // a wall clock stepped back keeps the order too.
+    let mut ms = super::now_ms();
+    let rand = if ms <= last.ms {
+        ms = last.ms;
+        // Same (or an earlier) millisecond: the next value; past the 80
+        // bits, the next millisecond from zero, never a wrap backwards.
+        let next = last.rand + 1;
+        if next >> 80 != 0 {
+            ms += 1;
+            0
+        } else {
+            next
+        }
     } else {
         random80()
     };
@@ -110,6 +121,23 @@ mod tests {
         let now = super::super::now_ms();
         assert!(now >= ts && now - ts < 5_000);
         assert_eq!(timestamp_ms("short"), None);
+        // From many threads at once, each thread's own stay ordered and all
+        // are unique (the clock was read before the lock, so a thread that
+        // read an earlier millisecond could encode after a later one).
+        let per: Vec<Vec<String>> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..8)
+                .map(|_| s.spawn(|| (0..2000).map(|_| new()).collect::<Vec<_>>()))
+                .collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for ids in &per {
+            assert!(
+                ids.windows(2).all(|w| w[0] < w[1]),
+                "one thread's ULIDs out of order"
+            );
+        }
+        let all: std::collections::BTreeSet<&String> = per.iter().flatten().collect();
+        assert_eq!(all.len(), 8 * 2000, "a ULID was issued twice");
         // Many in a tight loop stay unique and ordered.
         let mut prev = new();
         for _ in 0..1000 {

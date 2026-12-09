@@ -1,0 +1,41 @@
+{
+  "$id": "https://agentd.dev/a2a/ext/wimse/schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The params of the https://agentd.dev/a2a/ext/wimse declaration in an agent card's capabilities.extensions: how a WIMSE workload authenticates to this agent.",
+  "properties": {
+    "proofs": {
+      "description": "the proofs of possession the listener verifies: http-signature (draft-ietf-wimse-http-signature) and wpt (draft-ietf-wimse-wpt)",
+      "items": {
+        "enum": [
+          "http-signature",
+          "wpt"
+        ]
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "schema": {
+      "format": "uri",
+      "type": "string"
+    },
+    "signedResponses": {
+      "description": "whether a caller whose signature sets wimse-sign-response gets a signed answer; when false it is refused 501 wimse-signed-response-unsupported",
+      "type": "boolean"
+    },
+    "trustDomains": {
+      "description": "the trust domains whose Workload Identity Tokens (and Workload Identity Certificates) are accepted",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "proofs",
+    "trustDomains",
+    "signedResponses"
+  ],
+  "title": "agentd wimse",
+  "type": "object"
+}

@@ -32,6 +32,14 @@
     "uri": "https://agentd.dev/a2a/ext/task-annotations"
   },
   {
+    "kind": "extension",
+    "path": "a2a/ext/wimse",
+    "required": false,
+    "schema": "https://agentd.dev/a2a/ext/wimse/schema.json",
+    "spec": "docs/ext/wimse.md",
+    "uri": "https://agentd.dev/a2a/ext/wimse"
+  },
+  {
     "kind": "binding",
     "path": "a2a/binding/jsonrpc-unix",
     "required": false,

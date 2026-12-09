@@ -1127,7 +1127,7 @@
               "type": "integer"
             },
             "workload": {
-              "description": "a WIMSE workload identifier from a verified WIT, exact or with one * in the path (spiffe://prod.example.com/agents/*); the rule's only matcher (RFC 0060; needs the wimse feature)",
+              "description": "the workload a verified WIMSE proof or Workload Identity Certificate names, exact or with one * in the path (spiffe://prod.example.com/agents/*); combines with san | sub | spki | bearer_ref, every one of which must match (RFC 0060; needs the wimse feature)",
               "type": "string"
             }
           },

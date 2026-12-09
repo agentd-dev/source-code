@@ -121,6 +121,10 @@ pub enum HttpError {
         wait: Duration,
         sent: bool,
     },
+    /// The server answered, and the signer refused the answer
+    /// ([`RequestSigner::check_answer`]): a signature it asked for is
+    /// missing, or one present does not verify. Carries the signer's cause.
+    Unverified(String),
 }
 
 impl std::fmt::Display for HttpError {
@@ -135,6 +139,7 @@ impl std::fmt::Display for HttpError {
                 write!(f, "mcp-http: server has no GET SSE notification stream")
             }
             HttpError::Credential(m) => write!(f, "mcp-http: not sent, no credential: {m}"),
+            HttpError::Unverified(m) => write!(f, "mcp-http: the server's answer is refused: {m}"),
             HttpError::Refused(c) => write!(f, "mcp-http: server returned HTTP {}: {c}", c.status),
             HttpError::RetryAfter {
                 status,
@@ -587,6 +592,48 @@ pub trait RequestSigner: Send + Sync {
     fn wants_content_digest(&self, _authority: &str) -> bool {
         false
     }
+    /// Sign one request with the whole of it in view — its scheme, its
+    /// request-target and every header the transport sends besides the
+    /// signer's own — for a signer whose signature covers more than the
+    /// method, the authority and the path (a WIMSE HTTP Message Signature
+    /// covers `Authorization`, `Content-Type` and the body's digest). The
+    /// default is [`Self::sign`]. Every transport calls this one.
+    fn sign_outgoing(&self, req: &Outgoing<'_>) -> Result<Vec<(String, String)>, String> {
+        self.sign(req.method, req.authority, req.target, req.body)
+    }
+    /// Check the answer to a request this signer signed: `sent` is the
+    /// request as it went out, the signer's own headers among them; `body`
+    /// is the whole answer, or `None` for a streamed one. `Err` refuses the
+    /// answer — the transport fails the call with the cause
+    /// ([`HttpError::Unverified`]). The default accepts every answer.
+    fn check_answer(&self, _sent: &Outgoing<'_>, _answer: &Incoming<'_>) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// A request as it is about to go out, for [`RequestSigner::sign_outgoing`].
+#[derive(Debug, Clone, Copy)]
+pub struct Outgoing<'a> {
+    /// `https` or `http`.
+    pub scheme: &'a str,
+    pub method: &'a str,
+    /// The `Host` value: host[:port].
+    pub authority: &'a str,
+    /// The request-target: the path, and `?query` when there is one.
+    pub target: &'a str,
+    /// Every header sent besides the signer's own.
+    pub headers: &'a [(&'a str, &'a str)],
+    pub body: &'a [u8],
+}
+
+/// An answer, for [`RequestSigner::check_answer`].
+#[derive(Debug, Clone, Copy)]
+pub struct Incoming<'a> {
+    pub status: u16,
+    /// Its headers, names lowercased.
+    pub headers: &'a [(String, String)],
+    /// The whole body, or `None` when it is a stream.
+    pub body: Option<&'a [u8]>,
 }
 
 /// The Streamable HTTP transport for one MCP server. Cheap to hold; each request
@@ -827,12 +874,16 @@ impl HttpTransport {
     /// answers an unsigned dial with a challenge, and on the long-lived
     /// notification stream that failure is silent in the worst way — the daemon
     /// keeps answering requests and simply never wakes.
-    fn auth_headers(&self, method: &str, body: &[u8]) -> Result<Vec<(String, String)>, HttpError> {
+    fn auth_headers(
+        &self,
+        method: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> Result<Vec<(String, String)>, HttpError> {
         match &self.signer {
             Some(s) => {
-                let authority = self.endpoint.host_header();
                 let mut sig = s
-                    .sign(method, authority, self.endpoint.http_path(), body)
+                    .sign_outgoing(&self.outgoing(method, headers, body))
                     .map_err(HttpError::Credential)?;
                 if let Some(caps) = s.capabilities() {
                     sig.push(("AAuth-Capabilities".into(), caps));
@@ -840,6 +891,40 @@ impl HttpTransport {
                 Ok(sig)
             }
             None => Ok(Vec::new()),
+        }
+    }
+
+    /// This endpoint's request, as a signer sees it.
+    fn outgoing<'a>(
+        &'a self,
+        method: &'a str,
+        headers: &'a [(&'a str, &'a str)],
+        body: &'a [u8],
+    ) -> Outgoing<'a> {
+        Outgoing {
+            scheme: self.endpoint.scheme(),
+            method,
+            authority: self.endpoint.host_header(),
+            target: self.endpoint.http_path(),
+            headers,
+            body,
+        }
+    }
+
+    /// The signer's verdict on an answer to a request it signed: `sent` is
+    /// every header that went out, the signer's among them.
+    fn check_answer(
+        &self,
+        method: &str,
+        sent: &[(&str, &str)],
+        body: &[u8],
+        answer: &Incoming<'_>,
+    ) -> Result<(), HttpError> {
+        match &self.signer {
+            Some(s) => s
+                .check_answer(&self.outgoing(method, sent, body), answer)
+                .map_err(HttpError::Unverified),
+            None => Ok(()),
         }
     }
 
@@ -1019,16 +1104,6 @@ impl HttpTransport {
     ) -> Result<SendOutcome, HttpError> {
         // A server that asked for a wait gets nothing until it is over.
         self.waiting()?;
-        // Signed before the dial: a credential the signer cannot produce
-        // fails the request here, unsent. The owned strings must outlive the
-        // borrowed header slice, so `signed` stays in scope until it is sent.
-        let signed = self.auth_headers("POST", body)?;
-        let (mut stream, raw) = self.connect(timeout)?;
-        if !hangup.arm(raw) {
-            // Hung up before this connection carried anything: the caller no
-            // longer wants an answer, so the request is not sent at all.
-            return Ok(SendOutcome::Error(HttpError::NoResponse));
-        }
         let mut headers: Vec<(&str, &str)> = vec![
             ("Content-Type", "application/json"),
             ("Accept", "application/json, text/event-stream"),
@@ -1049,8 +1124,19 @@ impl HttpTransport {
         for (k, v) in &self.headers {
             headers.push((k.as_str(), v.as_str()));
         }
+        // Signed before the dial, over every header above: a credential the
+        // signer cannot produce fails the request here, unsent. The owned
+        // strings must outlive the borrowed header slice, so `signed` stays
+        // in scope until it is sent.
+        let signed = self.auth_headers("POST", &headers, body)?;
         for (k, v) in &signed {
             headers.push((k.as_str(), v.as_str()));
+        }
+        let (mut stream, raw) = self.connect(timeout)?;
+        if !hangup.arm(raw) {
+            // Hung up before this connection carried anything: the caller no
+            // longer wants an answer, so the request is not sent at all.
+            return Ok(SendOutcome::Error(HttpError::NoResponse));
         }
 
         let resp = http::send_streaming(
@@ -1138,7 +1224,30 @@ impl HttpTransport {
                 && resp
                     .content_type()
                     .is_some_and(|ct| ct.eq_ignore_ascii_case("application/json"));
-            if answerable
+            // A problem a signer reads for itself — a peer that will not sign
+            // the answer it was asked to sign says so in problem details —
+            // is the signer's to name.
+            let problem = self.signer.is_some()
+                && resp
+                    .content_type()
+                    .is_some_and(|ct| ct.eq_ignore_ascii_case("application/problem+json"));
+            let problem_headers = if problem {
+                resp.headers.clone()
+            } else {
+                Vec::new()
+            };
+            if problem {
+                if let Ok(bytes) = resp.into_body_within(cap) {
+                    let answered = Incoming {
+                        status,
+                        headers: &problem_headers,
+                        body: Some(&bytes),
+                    };
+                    if let Err(e) = self.check_answer("POST", &headers, body, &answered) {
+                        return Ok(SendOutcome::Error(e));
+                    }
+                }
+            } else if answerable
                 && let Ok(bytes) = resp.into_body()
                 && let Ok(v) = serde_json::from_slice::<Value>(&bytes)
                 && is_json_rpc_error(&v)
@@ -1157,6 +1266,15 @@ impl HttpTransport {
 
         let status = resp.status;
         if resp.is_event_stream() {
+            // A stream's headers are all there is to check before it is read.
+            let answer = Incoming {
+                status,
+                headers: &resp.headers,
+                body: None,
+            };
+            if let Err(e) = self.check_answer("POST", &headers, body, &answer) {
+                return Ok(SendOutcome::Error(e));
+            }
             let mut sse = resp.sse_within(cap);
             let mut first = true;
             while let Some(ev) = sse.next_event().map_err(HttpError::Http)? {
@@ -1172,7 +1290,16 @@ impl HttpTransport {
             }
             Ok(SendOutcome::Error(HttpError::NoResponse))
         } else {
+            let answered = resp.headers.clone();
             let bytes = resp.into_body_within(cap).map_err(HttpError::Http)?;
+            let answer = Incoming {
+                status,
+                headers: &answered,
+                body: Some(&bytes),
+            };
+            if let Err(e) = self.check_answer("POST", &headers, body, &answer) {
+                return Ok(SendOutcome::Error(e));
+            }
             // A request accepted with nothing to say — a `202` — was not
             // answered, and saying so beats a JSON parse error about an empty
             // body.
@@ -1219,9 +1346,6 @@ impl HttpTransport {
         // before the dial, as a POST is — and not dialled at all while the
         // server's `Retry-After` runs.
         self.waiting()?;
-        let signed = self.auth_headers("GET", b"")?;
-        // The raw handle goes unused: this stream ends when its reader stops.
-        let (stream, _) = self.connect(read_timeout)?;
         let mut headers: Vec<(&str, &str)> = vec![("Accept", "text/event-stream")];
         let session = self
             .session
@@ -1235,9 +1359,12 @@ impl HttpTransport {
         for (k, v) in &self.headers {
             headers.push((k.as_str(), v.as_str()));
         }
+        let signed = self.auth_headers("GET", &headers, b"")?;
         for (k, v) in &signed {
             headers.push((k.as_str(), v.as_str()));
         }
+        // The raw handle goes unused: this stream ends when its reader stops.
+        let (stream, _) = self.connect(read_timeout)?;
         let resp = http::send_streaming(
             stream,
             self.endpoint.host_header(),
@@ -1255,6 +1382,12 @@ impl HttpTransport {
         if !resp.is_event_stream() {
             return Err(HttpError::NoEventStream);
         }
+        let answer = Incoming {
+            status: resp.status,
+            headers: &resp.headers,
+            body: None,
+        };
+        self.check_answer("GET", &headers, b"", &answer)?;
         Ok(resp.sse())
     }
 }

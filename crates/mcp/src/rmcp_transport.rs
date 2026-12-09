@@ -150,7 +150,10 @@ fn reach_of(e: &HttpError) -> Reach {
             status, sent: true, ..
         } => Reach::Answered { status: *status },
         HttpError::Refused(c) => Reach::Answered { status: c.status },
-        HttpError::Http(_) | HttpError::NoResponse | HttpError::NoEventStream => Reach::Unanswered,
+        HttpError::Http(_)
+        | HttpError::NoResponse
+        | HttpError::NoEventStream
+        | HttpError::Unverified(_) => Reach::Unanswered,
     }
 }
 
@@ -346,9 +349,10 @@ impl BootstrapFailure {
             | HttpError::Unsupported(_)
             | HttpError::Credential(_)
             | HttpError::RetryAfter { sent: false, .. } => BootstrapFailure::Unreached,
-            HttpError::Http(_) | HttpError::NoResponse | HttpError::NoEventStream => {
-                BootstrapFailure::NoAnswer
-            }
+            HttpError::Http(_)
+            | HttpError::NoResponse
+            | HttpError::NoEventStream
+            | HttpError::Unverified(_) => BootstrapFailure::NoAnswer,
         }
     }
 }

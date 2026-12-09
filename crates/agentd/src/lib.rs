@@ -62,6 +62,8 @@ pub mod subagent; // supervisor<->subagent control protocol
 pub mod supervisor; // the reactor, process tree, spawn/reap/liveness/kill/restart
 pub mod tools; // CODE-REGISTERED tools — the embedder seam
 pub mod triggers; // execution modes + reactive routing + timers
+#[cfg(feature = "wimse")]
+pub mod wimse; // WIMSE workload identity: WITs, HTTP Message Signatures, WPTs, the SPIFFE Workload API (RFC 0060)
 pub mod wire; // MCP + intelligence wire types
 
 /// Crate version, surfaced in logs (`agentd_build_info`) and `--version`.

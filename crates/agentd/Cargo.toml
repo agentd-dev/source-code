@@ -190,6 +190,27 @@ mcp-events = []
 # is usually also a signed one. OFF by default.
 decrypt = ["sign"]
 
+# WIMSE workload identity (RFC 0060): agentd as a workload with its own
+# identity — Workload Identifiers, Workload Identity Tokens verified per trust
+# domain, the RFC 9421 HTTP Message Signatures profile and Workload Proof
+# Tokens (sign and verify), and agentd's own WIT and key from files or from
+# the SPIFFE Workload API. JWS, ECDSA, RSA and Ed25519 are the `ring` rustls
+# already resolves; the Workload API is gRPC on the `tonic`, `tonic-prost` and
+# `prost` the official A2A SDK (`a2a-pb`) already brings into the graph, at
+# the same versions, with its seven messages written out by hand (no protoc,
+# no build step): no new crate. OFF by default.
+wimse = [
+    "tls",
+    "dep:ring",
+    "dep:tokio",
+    "dep:tonic",
+    "dep:tonic-prost",
+    "dep:prost",
+    "dep:hyper-util",
+    "dep:tower",
+    "dep:futures-util",
+]
+
 [dependencies]
 # The A2A protocol itself (feature `a2a`), from the A2A project's official Rust
 # SDK: `a2a` the specification's types, `a2a-pb` the canonical ProtoJSON every
@@ -235,6 +256,12 @@ async-trait = { version = "0.1", optional = true }
 # A channel receiver as a `Stream`, for the observation feed's SSE response.
 tokio-stream = { version = "0.1", optional = true }
 futures-util = { version = "0.3", optional = true, default-features = false }
+# The SPIFFE Workload API client (feature `wimse`, RFC 0060 §7a): the same
+# `tonic`/`tonic-prost`/`prost` the official A2A SDK's `a2a-pb` already
+# resolves (with its default features), so the graph gains no crate.
+tonic = { version = "0.14.6", optional = true }
+tonic-prost = { version = "0.14.6", optional = true }
+prost = { version = "0.14", optional = true }
 cel-interpreter = { version = "0.10.0", optional = true, features = ["json"] }
 # AAuth [DRAFT] crypto (feature `aauth`): Ed25519 keygen/sign + SHA-256. Pinned
 # to the SAME ring rustls already resolves (no new crate in the graph). The

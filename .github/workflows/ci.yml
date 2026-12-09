@@ -241,6 +241,7 @@ jobs:
           - "--features xaa,a2a" # …with the unix listener its enrolment and approvals arrive on
           - "--features x402" # paying with x402 within a spend policy (RFC 0049, ADR 0003) — in the release set
           - "--features x402,a2a" # …with the listener the approver answers a payment's gate on
+          - "--features wimse" # WIMSE workload identity (RFC 0060) — tested on its own, not yet in the release set
           - "--features a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402" # the release-artifact set, exactly (pinned by release_matrix.rs)
           - "--all-features"
     steps:

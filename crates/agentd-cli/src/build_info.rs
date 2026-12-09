@@ -33,6 +33,7 @@ const FEATURES: &[(&str, bool)] = &[
     ("otel", cfg!(feature = "otel")),
     ("sign", cfg!(feature = "sign")),
     ("tls", cfg!(feature = "tls")),
+    ("wimse", cfg!(feature = "wimse")),
     ("x402", cfg!(feature = "x402")),
     ("xaa", cfg!(feature = "xaa")),
 ];

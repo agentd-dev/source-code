@@ -126,6 +126,7 @@ dependencies = [
  "instruction-md",
  "k256",
  "libc",
+ "prost",
  "reqwest",
  "ring",
  "serde",
@@ -135,6 +136,8 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-stream",
+ "tonic",
+ "tonic-prost",
  "tower",
 ]
 

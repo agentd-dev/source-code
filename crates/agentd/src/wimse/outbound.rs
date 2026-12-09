@@ -51,7 +51,7 @@ static SOURCES: OnceLock<Mutex<HashMap<String, Arc<IdentitySource>>>> = OnceLock
 
 /// The source for `id`, opened on first use. With `bundles`, a Workload API
 /// source streams the trust bundles too.
-fn source(id: &WimseIdentity, bundles: bool) -> Result<Arc<IdentitySource>, String> {
+pub(crate) fn source(id: &WimseIdentity, bundles: bool) -> Result<Arc<IdentitySource>, String> {
     let key = format!(
         "{}{}",
         serde_json::to_string(id).map_err(|e| e.to_string())?,
@@ -62,7 +62,11 @@ fn source(id: &WimseIdentity, bundles: bool) -> Result<Arc<IdentitySource>, Stri
     if let Some(s) = held.get(&key) {
         return Ok(Arc::clone(s));
     }
-    let s = Arc::new(IdentitySource::from_config(id, bundles, None)?);
+    let s = Arc::new(IdentitySource::from_config(
+        id,
+        bundles,
+        Some(super::forwarding_observer()),
+    )?);
     if let IdentitySource::WorkloadApi(api) = &*s {
         // The first request after start would otherwise find nothing yet;
         // a source that does not answer is refused below, per request.

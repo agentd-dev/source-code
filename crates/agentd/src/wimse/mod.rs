@@ -30,6 +30,7 @@
 pub mod httpsig;
 pub mod identifier;
 pub mod identity;
+pub mod inbound;
 pub mod jose;
 pub mod outbound;
 pub mod replay;
@@ -69,6 +70,25 @@ pub fn random_bytes<const N: usize>() -> Result<[u8; N], String> {
 /// The base64url SHA-256 of `bytes`: `wth`, `tth` and `oth` values (wpt §2).
 pub fn hash_b64(bytes: &[u8]) -> String {
     crate::b64::url_nopad(&crate::sha::sha256(bytes))
+}
+
+/// Where this process's identity sources report ([`identity::Event`]):
+/// the daemon installs a logger at start, so `wimse.identity.*` reach the
+/// log and the `_runtime` stream. A child installs none.
+static OBSERVER: std::sync::OnceLock<identity::Observer> = std::sync::OnceLock::new();
+
+/// Install the process's identity observer; the first one stays.
+pub fn set_observer(o: identity::Observer) {
+    let _ = OBSERVER.set(o);
+}
+
+/// An observer that forwards to the installed one, whenever it is.
+pub(crate) fn forwarding_observer() -> identity::Observer {
+    std::sync::Arc::new(|e: &identity::Event| {
+        if let Some(o) = OBSERVER.get() {
+            o(e);
+        }
+    })
 }
 
 /// A `*`-glob: at most one `*`, matching any run of characters (`/`

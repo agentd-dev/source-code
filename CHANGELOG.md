@@ -76,6 +76,18 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   below the last id's millisecond, and an overflow moves on to the next
   millisecond.
 
+- **Fix: `{{ config.NAME }}` with spaces is substituted.** The load-time
+  `vars` substitution read only `{{config.NAME}}`; written with spaces inside
+  the braces, as every other template is, the token reached the run-time
+  template, which has no `config`, so a `foreach` over a `vars` list failed
+  with "template path config.team is not set" (the chief-of-staff example
+  among them). A whole token keeps its type, so a list stays a list.
+
+- **Fix: `instruction.read` answers for an instruction from a file.** It
+  returned `"uri": null` for an instruction with no resource URI, which its
+  own output schema refuses, so the model got an error instead of its
+  instruction. The key is now left out.
+
 ## v1.32.0 — the agent asks in a shape, and draws its own interface
 
 - **Security: one request could crash the daemon.** serde_json 1.0.157, for

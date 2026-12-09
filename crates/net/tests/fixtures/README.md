@@ -13,5 +13,12 @@ Generated once with openssl (P-256, 25-year validity so CI never rots):
   from paths starts serving identity 1 and must serve identity 2 after the
   files are swapped in place, with no rebind.
 
+- `wimse-ca.pem` / `wimse-ca.key` — a WIMSE trust domain's CA (`td.example`),
+  for Workload Identity Certificates (draft-ietf-wimse-mutual-tls).
+- `wic.pem` / `wic.key` — a Workload Identity Certificate from it: one URI
+  SAN, `spiffe://td.example/agents/tls`, `clientAuth`.
+- `wic-two-uris.pem` / `wic-two-uris.key` — the same CA's certificate with two
+  URI SANs, which mutual-tls refuses.
+
 These keys protect nothing: they are committed test data, valid only against
 this CA, used exclusively on loopback in tests. Do not use outside tests.

@@ -141,7 +141,7 @@ pub(super) fn evidence_of(headers: &HeaderMap, peer_id: &PeerId, peer: &Peer) ->
 
 /// The `Authorization: Bearer` token. The scheme is case-insensitive
 /// (RFC 7235 §2.1), so `bearer`, `BEARER` and `Bearer` are one scheme.
-fn bearer_of(headers: &HeaderMap) -> Option<String> {
+pub(super) fn bearer_of(headers: &HeaderMap) -> Option<String> {
     let h = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let (scheme, token) = h.trim().split_once(char::is_whitespace)?;
     let token = token.trim();

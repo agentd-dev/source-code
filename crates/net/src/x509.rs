@@ -26,6 +26,10 @@ pub struct PeerIdentity {
     /// The URI SANs alone, in order: a Workload Identity Certificate
     /// carries exactly one, its Workload Identifier (WIMSE mutual-tls).
     pub uris: Vec<String>,
+    /// How many URI SANs the certificate has, counted past the SAN ceiling
+    /// that caps `sans` and `uris`: "exactly one" is judged by this, so a
+    /// certificate cannot hide a second identifier behind 64 others.
+    pub uri_count: usize,
     /// The DER of the SubjectPublicKeyInfo: what a certificate's key is
     /// pinned by (its SHA-256, as RFC 7469 pins one), whatever else a
     /// reissue changes. Empty when the certificate does not parse.
@@ -77,7 +81,8 @@ pub fn parse(cert_der: &[u8]) -> PeerIdentity {
     }
     // extensions is the `[3]` (tag 0xA3) field, after subjectPublicKeyInfo.
     if let Some((_, ext3)) = fields.iter().skip(base + 5).find(|(t, _)| *t == 0xA3) {
-        let all = sans_tagged(ext3);
+        let (all, uri_count) = sans_tagged(ext3);
+        out.uri_count = uri_count;
         out.uris = all
             .iter()
             .filter(|(t, _)| *t == 0x86)
@@ -118,15 +123,21 @@ fn subject_cn(name_der: &[u8]) -> Option<String> {
 /// STRING, which wraps `SEQUENCE OF GeneralName`; lift the string/IP forms.
 #[cfg(test)]
 fn sans(ext3_der: &[u8]) -> Vec<String> {
-    sans_tagged(ext3_der).into_iter().map(|(_, v)| v).collect()
+    sans_tagged(ext3_der)
+        .0
+        .into_iter()
+        .map(|(_, v)| v)
+        .collect()
 }
 
-/// The SANs with their GeneralName tags.
-fn sans_tagged(ext3_der: &[u8]) -> Vec<(u8, String)> {
+/// The SANs with their GeneralName tags, at most [`MAX_SANS`] of them,
+/// and how many URI SANs there are in all.
+fn sans_tagged(ext3_der: &[u8]) -> (Vec<(u8, String)>, usize) {
     let mut out = Vec::new();
+    let mut uris = 0;
     // [3] EXPLICIT wraps one SEQUENCE OF Extension.
     let Some(exts_seq) = Der::new(ext3_der).seq() else {
-        return out;
+        return (out, uris);
     };
     let mut exts = Der::new(exts_seq);
     while let Some((t, ext)) = exts.tlv() {
@@ -154,6 +165,12 @@ fn sans_tagged(ext3_der: &[u8]) -> Vec<(u8, String)> {
         };
         let mut gr = Der::new(gnames);
         while let Some((gt, gv)) = gr.tlv() {
+            if gt == 0x86 {
+                uris += 1;
+            }
+            if out.len() >= MAX_SANS {
+                continue;
+            }
             let entry = match gt {
                 // rfc822Name [1], dNSName [2], uniformResourceIdentifier [6] — IA5.
                 0x81 | 0x82 | 0x86 => Some(String::from_utf8_lossy(gv).into_owned()),
@@ -162,13 +179,10 @@ fn sans_tagged(ext3_der: &[u8]) -> Vec<(u8, String)> {
             };
             if let Some(e) = entry {
                 out.push((gt, e));
-                if out.len() >= MAX_SANS {
-                    return out;
-                }
             }
         }
     }
-    out
+    (out, uris)
 }
 
 /// `tag` and `value` as one DER TLV, its length in the definite short or
@@ -367,5 +381,26 @@ mod tests {
             sans(&exts_seq),
             vec!["spiffe://example.org/workload/api".to_string()]
         );
+    }
+
+    /// Finding 6d: the SAN ceiling cut the list at 64, so a certificate
+    /// with 64 DNS SANs and then two URI SANs showed "exactly one URI" — or
+    /// none. URI SANs are counted to the end.
+    #[test]
+    fn uri_sans_are_counted_past_the_ceiling() {
+        let mut gnames = Vec::new();
+        for i in 0..MAX_SANS {
+            gnames.extend(der_encode(0x82, format!("h{i}.example").as_bytes()));
+        }
+        for u in ["spiffe://td/a", "spiffe://td/b"] {
+            gnames.extend(der_encode(0x86, u.as_bytes()));
+        }
+        let octet = der_encode(0x04, &der_encode(0x30, &gnames));
+        let mut ext = vec![0x06, 0x03, 0x55, 0x1D, 0x11];
+        ext.extend_from_slice(&octet);
+        let exts_seq = der_encode(0x30, &der_encode(0x30, &ext));
+        let (tagged, uris) = sans_tagged(&exts_seq);
+        assert_eq!(tagged.len(), MAX_SANS);
+        assert_eq!(uris, 2);
     }
 }

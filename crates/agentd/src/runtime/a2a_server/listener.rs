@@ -161,13 +161,14 @@ pub(crate) fn spawn_a2a_listener(
         // A WIMSE trust domain's `ca_file` (RFC 0060 §5, mTLS): its
         // Workload Identity Certificates are taken when presented, never
         // asked of every caller.
+        // The bundles the verifier read and judges by: the same bytes.
         #[cfg(feature = "wimse")]
-        #[cfg(feature = "wimse")]
-        let cas: Vec<String> = wimse.as_ref().map(|v| v.ca_files()).unwrap_or_default();
-        #[cfg(feature = "wimse")]
-        let wics: Vec<&Path> = cas.iter().map(Path::new).collect();
+        let wics: Vec<Vec<u8>> = wimse
+            .as_ref()
+            .map(|v| v.ca_pems().to_vec())
+            .unwrap_or_default();
         #[cfg(not(feature = "wimse"))]
-        let wics: Vec<&Path> = Vec::new();
+        let wics: Vec<Vec<u8>> = Vec::new();
         let acceptor = crate::net::tls::TlsAcceptor::from_paths_with(
             Path::new(cert),
             Path::new(key),

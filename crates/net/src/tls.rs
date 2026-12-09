@@ -329,14 +329,16 @@ struct ReloadSource {
     cert: PathBuf,
     key: PathBuf,
     client_ca: Option<PathBuf>,
-    /// CAs whose certificates are taken when presented but never required.
-    optional_cas: Vec<PathBuf>,
+    /// CA bundles (PEM) whose certificates are taken when presented but
+    /// never required. Fixed at build: the embedder checks a certificate
+    /// against these same bytes, so they must not rotate under it.
+    optional_cas: Vec<Vec<u8>>,
     state: Mutex<ReloadState>,
 }
 
 struct ReloadState {
     checked_at: Instant,
-    mtimes: (Stamp, Stamp, Option<Stamp>, Vec<Stamp>),
+    mtimes: (Stamp, Stamp, Option<Stamp>),
     generation: u64,
     last_error: Option<String>,
 }
@@ -448,31 +450,22 @@ impl TlsAcceptor {
     }
 
     /// [`Self::from_paths`], also taking — never requiring — client
-    /// certificates that chain to the CA bundles at `optional_cas` (a
-    /// WIMSE trust domain's, for its Workload Identity Certificates). They
-    /// are re-read with the rest.
+    /// certificates that chain to the CA bundles `optional_cas` (PEM; a
+    /// WIMSE trust domain's, for its Workload Identity Certificates).
+    /// Unlike the identity and `client_ca`, they are **not** re-read: the
+    /// embedder judges a certificate that chains to one by these same
+    /// bytes, and a bundle that rotated under it would let a certificate
+    /// through the handshake that its own check no longer recognises.
     pub fn from_paths_with(
         cert: &Path,
         key: &Path,
         client_ca: Option<&Path>,
-        optional_cas: &[&Path],
+        optional_cas: &[Vec<u8>],
     ) -> io::Result<TlsAcceptor> {
         let identity = ServerIdentity::from_pem(&std::fs::read(cert)?, &std::fs::read(key)?)?;
         let ca_pem = client_ca.map(std::fs::read).transpose()?;
-        let optional: Vec<Vec<u8>> = optional_cas
-            .iter()
-            .map(std::fs::read)
-            .collect::<io::Result<_>>()?;
-        let config = build_server_config_with(identity, ca_pem.as_deref(), &optional)?;
-        let mtimes = (
-            mtime(cert)?,
-            mtime(key)?,
-            client_ca.map(mtime).transpose()?,
-            optional_cas
-                .iter()
-                .map(|p| mtime(p))
-                .collect::<io::Result<Vec<_>>>()?,
-        );
+        let config = build_server_config_with(identity, ca_pem.as_deref(), optional_cas)?;
+        let mtimes = (mtime(cert)?, mtime(key)?, client_ca.map(mtime).transpose()?);
         Ok(TlsAcceptor {
             config: Mutex::new(config),
             client_auth: client_ca.is_some(),
@@ -480,7 +473,7 @@ impl TlsAcceptor {
                 cert: cert.to_path_buf(),
                 key: key.to_path_buf(),
                 client_ca: client_ca.map(Path::to_path_buf),
-                optional_cas: optional_cas.iter().map(|p| p.to_path_buf()).collect(),
+                optional_cas: optional_cas.to_vec(),
                 state: Mutex::new(ReloadState {
                     checked_at: Instant::now(),
                     mtimes,
@@ -539,10 +532,6 @@ impl TlsAcceptor {
                 mtime(&src.cert)?,
                 mtime(&src.key)?,
                 src.client_ca.as_deref().map(mtime).transpose()?,
-                src.optional_cas
-                    .iter()
-                    .map(|p| mtime(p))
-                    .collect::<io::Result<Vec<_>>>()?,
             ))
         })();
         let mtimes = match stat {
@@ -559,12 +548,7 @@ impl TlsAcceptor {
             let identity =
                 ServerIdentity::from_pem(&std::fs::read(&src.cert)?, &std::fs::read(&src.key)?)?;
             let ca_pem = src.client_ca.as_deref().map(std::fs::read).transpose()?;
-            let optional: Vec<Vec<u8>> = src
-                .optional_cas
-                .iter()
-                .map(std::fs::read)
-                .collect::<io::Result<_>>()?;
-            build_server_config_with(identity, ca_pem.as_deref(), &optional)
+            build_server_config_with(identity, ca_pem.as_deref(), &src.optional_cas)
         })();
         match rebuilt {
             Ok(config) => {

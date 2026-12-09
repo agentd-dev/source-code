@@ -140,7 +140,7 @@ pub(super) async fn layer(State(app): State<Arc<App>>, req: Request, next: Next)
         headers: &headers,
         body: &bytes,
     };
-    let caller = match v.check(&received) {
+    let caller = match v.check_unclaimed(&received) {
         Checked::Absent => None,
         Checked::Verified(c) => Some(c),
         Checked::Refused { proof, why } => {
@@ -152,9 +152,24 @@ pub(super) async fn layer(State(app): State<Arc<App>>, req: Request, next: Next)
         }
     };
     let caller = caller.or(wic);
+    // The proof's nonce or `jti` is taken only for a workload a rule names
+    // here: one with no role is refused by the caller check anyway, and
+    // must spend no room in the replay cache doing so.
+    if let Some(c) = &caller
+        && names(&app, c, &parts.headers, parts.extensions.get::<PeerId>())
+        && let Err(why) = v.claim(c)
+    {
+        app.log.warn(
+            "wimse.refused",
+            inbound::refused_line(c.proof_kind(), &why, &headers),
+        );
+        return parts_response(inbound::refusal(c.proof_kind()));
+    }
     // A stream cannot carry Content-Digest: a caller that requires a signed
     // answer to one is refused before the request does anything.
-    if caller.as_ref().is_some_and(|c| c.sign_response.is_some()) && streams(&app, &path, &bytes) {
+    if caller.as_ref().is_some_and(|c| c.sign_response.is_some())
+        && !answered_whole(&app, &method, &path, &bytes)
+    {
         return parts_response(inbound::unsigned(&inbound::Unsigned::Streamed));
     }
     let mut req = Request::from_parts(parts, Body::from(bytes.clone()));
@@ -168,19 +183,50 @@ pub(super) async fn layer(State(app): State<Arc<App>>, req: Request, next: Next)
     sign(&app, &v, &c, &received, resp).await
 }
 
-/// Whether the request is answered with a stream: an A2A streaming method,
-/// or a run at the AG-UI door.
-fn streams(app: &App, path: &str, body: &[u8]) -> bool {
+/// Whether a `workload` rule names `c`, with the certificate and bearer the
+/// request also brings — the evidence the caller check will see.
+fn names(app: &App, c: &Caller, headers: &axum::http::HeaderMap, peer: Option<&PeerId>) -> bool {
+    use crate::a2a::principals::{CertId, Evidence, Resolution, Workload};
+    let ev = Evidence {
+        bearer: super::identity::bearer_of(headers),
+        cert: peer.filter(|p| p.presented).map(|p| CertId {
+            subject: p.subject.clone(),
+            sans: p.sans.clone(),
+            spki_sha256: p.spki_sha256.clone(),
+        }),
+        ..Evidence::default()
+    };
+    let w = Workload {
+        id: c.workload.clone(),
+        trust_domain: c.trust_domain.clone(),
+        proof: c.proof.to_string(),
+    };
+    matches!(
+        app.bridge.resolver().workload_principal(&w, &ev),
+        Resolution::Named(..)
+    )
+}
+
+/// Whether the request is answered with one body a signature can cover:
+/// a JSON-RPC request (one, never a batch) whose method is answered whole
+/// ([`crate::runtime::surface::methods::answered_whole`]), or a request on any other route but a run
+/// at the AG-UI door. Anything else is refused before it runs when the
+/// caller asked for a signed answer — never run, then refused.
+fn answered_whole(app: &App, method: &str, path: &str, body: &[u8]) -> bool {
+    use crate::runtime::surface::methods;
     if app.agui.as_deref() == Some(path) {
+        return method != "POST";
+    }
+    if path != "/" {
         return true;
     }
-    let method = serde_json::from_slice::<serde_json::Value>(body)
-        .ok()
-        .and_then(|v| v["method"].as_str().map(str::to_string));
-    matches!(
-        method.as_deref(),
-        Some("SendStreamingMessage" | "SubscribeToTask")
-    )
+    match serde_json::from_slice::<serde_json::Value>(body) {
+        Ok(serde_json::Value::Object(req)) => req
+            .get("method")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(methods::answered_whole),
+        _ => false,
+    }
 }
 
 /// The answer to a caller who asked for a signed one: signed, or the

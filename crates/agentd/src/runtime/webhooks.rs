@@ -845,6 +845,36 @@ fn sign_answer(
     }
 }
 
+/// The certificate and bearer a delivery brings, as the A2A listener's
+/// caller check reads them: what a `workload` rule's other matchers judge,
+/// so the same rule names the same caller on both listeners.
+#[cfg(feature = "wimse")]
+fn raw_evidence(req: &::mcp::http_server::RawRequest) -> crate::a2a::principals::Evidence {
+    let bearer = req.header("authorization").and_then(|a| {
+        let (scheme, rest) = a.trim().split_once(char::is_whitespace)?;
+        let t = rest.trim();
+        (scheme.eq_ignore_ascii_case("bearer") && !t.is_empty()).then(|| t.to_string())
+    });
+    let cert = req.peer_cert.then(|| {
+        let spki = req
+            .peer_chain
+            .first()
+            .map(|leaf| crate::net::x509::parse(leaf).spki)
+            .filter(|s| !s.is_empty())
+            .map(|s| crate::sha::sha256_hex(&s));
+        crate::a2a::principals::CertId {
+            subject: req.peer_subject.clone(),
+            sans: req.peer_sans.clone(),
+            spki_sha256: spki,
+        }
+    });
+    crate::a2a::principals::Evidence {
+        bearer,
+        cert,
+        ..Default::default()
+    }
+}
+
 /// The verified WIMSE caller of the delivery being handled, on this thread.
 #[cfg(feature = "wimse")]
 fn wimse_caller() -> Option<crate::wimse::inbound::Caller> {
@@ -1267,7 +1297,7 @@ impl WebhookHandler {
                     trust_domain: c.trust_domain.clone(),
                     proof: c.proof.to_string(),
                 };
-                match b.resolver().workload_principal(&w, &Default::default()) {
+                match b.resolver().workload_principal(&w, &raw_evidence(req)) {
                     crate::a2a::principals::Resolution::Named(p, _) => Some(p.id),
                     _ => None,
                 }
@@ -1654,10 +1684,12 @@ pub(crate) fn spawn_webhook_listener(
         // Certificate chains to it, without making a client certificate
         // required of everyone.
         #[cfg(feature = "wimse")]
-        let cas: Vec<String> = wimse.as_ref().map(|v| v.ca_files()).unwrap_or_default();
+        let wics: Vec<Vec<u8>> = wimse
+            .as_ref()
+            .map(|v| v.ca_pems().to_vec())
+            .unwrap_or_default();
         #[cfg(not(feature = "wimse"))]
-        let cas: Vec<String> = Vec::new();
-        let wics: Vec<&Path> = cas.iter().map(Path::new).collect();
+        let wics: Vec<Vec<u8>> = Vec::new();
         let tls = crate::net::tls::TlsAcceptor::from_paths_with(
             Path::new(cert),
             Path::new(key),
@@ -2821,5 +2853,69 @@ mod jwt_route_tests {
             .err()
             .unwrap_or_default();
         assert!(e.contains("audience"), "{e}");
+    }
+}
+
+/// Finding 6a: a delivery's workload was resolved with no certificate and
+/// no bearer, so a `workload` rule that also names a SAN or a bearer never
+/// matched on the webhook listener. The request's own evidence is passed.
+#[cfg(all(test, feature = "wimse", feature = "a2a"))]
+mod wimse_evidence_tests {
+    use super::raw_evidence;
+    use crate::a2a::principals::{Resolution, Resolver, Workload};
+
+    #[test]
+    fn a_webhook_workload_is_resolved_with_its_certificate_and_bearer() {
+        let a2a: crate::config::settings::A2a = serde_json::from_value(serde_json::json!({
+            "listen": "https://127.0.0.1:0",
+            "tls": {"client_ca": "ca.pem"},
+            "principals": [
+                {"match": {"workload": "spiffe://td/*", "san": "gw.example"},
+                 "role": "agent", "id": "gw"},
+                {"match": {"workload": "spiffe://td/*", "bearer_ref": "{{secret:T}}"},
+                 "role": "agent", "id": "tok"}
+            ]
+        }))
+        .unwrap();
+        let r = Resolver::build(&a2a, &|k: &str| (k == "T").then(|| "tee".to_string())).unwrap();
+        let w = Workload {
+            id: "spiffe://td/billing".into(),
+            trust_domain: "td".into(),
+            proof: "wpt".into(),
+        };
+        let req =
+            |headers: Vec<(String, String)>, sans: Vec<String>| ::mcp::http_server::RawRequest {
+                method: "POST".into(),
+                target: "/hook".into(),
+                headers,
+                body: vec![],
+                peer_cert: !sans.is_empty(),
+                peer_subject: None,
+                peer_sans: sans,
+                peer_chain: vec![],
+            };
+        let id = |rq: &::mcp::http_server::RawRequest| match r
+            .workload_principal(&w, &raw_evidence(rq))
+        {
+            Resolution::Named(p, _) => Some(p.id),
+            _ => None,
+        };
+        assert_eq!(
+            id(&req(vec![], vec!["gw.example".into()])).as_deref(),
+            Some("agent:gw")
+        );
+        assert_eq!(
+            id(&req(
+                vec![("authorization".into(), "Bearer tee".into())],
+                vec![]
+            ))
+            .as_deref(),
+            Some("agent:tok")
+        );
+        assert_eq!(id(&req(vec![], vec![])), None);
+        assert!(!matches!(
+            r.workload_principal(&w, &Default::default()),
+            Resolution::Named(..)
+        ));
     }
 }

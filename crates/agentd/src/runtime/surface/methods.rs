@@ -102,6 +102,25 @@ pub fn route_of(method: &str) -> Option<Route> {
         .map(|(name, ..)| Route::Extension { ext_method: name })
 }
 
+/// Whether `method` is answered whole — one JSON body, which a signed
+/// answer (RFC 0060 §5) can carry a `Content-Digest` of. The streaming
+/// methods (`SendStreamingMessage`, `SubscribeToTask`, the events
+/// extension's `SubscribeToEvents`) are not, and neither is a name the
+/// table does not hold. One list, so a streaming method added later is a
+/// stream here too unless it says otherwise.
+pub fn answered_whole(method: &str) -> bool {
+    match route_of(method) {
+        Some(Route::Spec(m)) => !matches!(
+            m,
+            SpecMethod::SendStreamingMessage | SpecMethod::SubscribeToTask
+        ),
+        Some(Route::Extension { ext_method }) => {
+            super::owner_of(ext_method) == Some(super::Ext::Operator)
+        }
+        None => false,
+    }
+}
+
 /// Whether an `A2A-Version` header value names a version this listener
 /// speaks, by the rule the SDK's router holds every core method to
 /// (a2a-server-lf's `check_a2a_version`, A2A §3.6.2): the major version is
@@ -116,6 +135,17 @@ pub fn accepts_version(header: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_unary_methods_are_answered_whole() {
+        assert!(answered_whole("SendMessage"));
+        assert!(answered_whole("GetTask"));
+        assert!(answered_whole("agentd.operator/status"));
+        assert!(!answered_whole("SendStreamingMessage"));
+        assert!(!answered_whole("SubscribeToTask"));
+        assert!(!answered_whole(super::super::EVENTS_METHOD));
+        assert!(!answered_whole("NoSuchMethod"));
+    }
 
     /// The core table is the SDK's, name for name, in both directions — so a
     /// method the SDK defines cannot be missing from the table, and a method

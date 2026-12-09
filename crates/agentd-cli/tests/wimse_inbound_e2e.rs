@@ -649,6 +649,20 @@ fn each_proof_names_its_workload_and_every_broken_one_is_refused_alike() {
         assert!(a.is_wpt_refusal(), "{what}: {a:?}");
     }
 
+    // A workload no rule names spends no room in the replay cache: its
+    // proof is not claimed, so sent twice it is answered alike — no role,
+    // not a replay (finding 4: a stray workload filled the cache).
+    let stray = Workload::new(&issuer, "spiffe://td.example/stray", 600);
+    let (h, _) = stray.signed(&to, &ext, &body, AUD, false);
+    let first = send(&h, &body);
+    let again = send(&h, &body);
+    assert!(!first.json()["result"].is_object(), "{first:?}");
+    assert_eq!(first.status, again.status, "{first:?} / {again:?}");
+    assert!(
+        !again.is_problem(400, "wimse-signature-invalid"),
+        "a stray workload's proof was claimed: {again:?}"
+    );
+
     // Logged with the internal reason; never a raw token or signature.
     let refused = d.events("wimse.refused");
     assert!(refused.len() >= broken.len() + 5, "{}", d.read());
@@ -722,6 +736,31 @@ fn a_signed_answer_verifies_and_a_stream_cannot_be_signed() {
         a.is_problem(400, "wimse-signed-response-unavailable"),
         "{a:?}"
     );
+    // So is every request not answered whole (finding 5): the event feed's
+    // stream, a JSON-RPC batch, and a method nobody knows.
+    for (what, body) in [
+        (
+            "SubscribeToEvents",
+            json!({"jsonrpc": "2.0", "id": 3, "method": "agentd.events/SubscribeToEvents", "params": {}}),
+        ),
+        (
+            "a batch",
+            json!([{"jsonrpc": "2.0", "id": 4, "method": "agentd.operator/status", "params": {}}]),
+        ),
+        (
+            "an unknown method",
+            json!({"jsonrpc": "2.0", "id": 5, "method": "agentd.nowhere/Stream", "params": {}}),
+        ),
+    ] {
+        let body = body.to_string().into_bytes();
+        let (h, _) = me.signed(&to, &[("A2A-Extensions", OPERATOR_EXT)], &body, AUD, true);
+        let a = exchange(plain(&addr), &addr, "/", &h, &body);
+        assert!(
+            a.is_problem(400, "wimse-signed-response-unavailable"),
+            "{what}: {a:?}"
+        );
+    }
+    let body = streaming_body();
     // Without the ask, the same stream is served.
     let (h, _) = me.signed(&to, &[], &body, AUD, false);
     let a = exchange(plain(&addr), &addr, "/", &h, &body);

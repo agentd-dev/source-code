@@ -59,6 +59,19 @@ pub struct Caller {
     /// The request's nonce, when it asked for a signed answer
     /// (`wimse-sign-response`): what the answer echoes.
     pub sign_response: Option<String>,
+    /// The proof's nonce or `jti`, not yet taken into the replay cache:
+    /// [`Verifier::claim`] takes it. `None` for a certificate.
+    pub replay: Option<Claim>,
+}
+
+/// A verified proof's replay entry, until it is taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Claim {
+    kind: replay::Proof,
+    value: String,
+    /// When it may be forgotten: the proof's expiry, never later than its
+    /// longest lifetime allows, plus the skew.
+    until: u64,
 }
 
 /// What a request's WIMSE proof came to.
@@ -86,6 +99,17 @@ pub struct Received<'a> {
     /// Every field line, names lowercase.
     pub headers: &'a [(String, String)],
     pub body: &'a [u8],
+}
+
+impl Caller {
+    /// The proof a refusal of this caller is answered as.
+    pub fn proof_kind(&self) -> Proof {
+        if self.proof == "wpt" {
+            Proof::Wpt
+        } else {
+            Proof::HttpSignature
+        }
+    }
 }
 
 impl Received<'_> {
@@ -121,9 +145,14 @@ pub struct Verifier {
     /// Why `own` is absent while `wimse.identity` is set.
     own_error: Option<String>,
     anchors: Mutex<Option<(Instant, u64, Arc<Anchors>)>>,
-    /// Each trust domain's WIC verifier, from its `ca_file`.
+    /// Each trust domain's WIC verifier, from its `ca_file`, and the PEM
+    /// it was built from — the same bytes the TLS acceptors take
+    /// ([`Verifier::ca_pems`]), read once: a bundle that rotated under one
+    /// and not the other would let a certificate through the handshake
+    /// that this check no longer recognises.
     #[cfg(feature = "a2a")]
     wics: Vec<(String, WicVerifier)>,
+    ca_pems: Vec<Vec<u8>>,
 }
 
 impl std::fmt::Debug for Verifier {
@@ -150,8 +179,9 @@ impl Verifier {
             },
             None => (None, None),
         };
+        let ca_pems = read_cas(cfg)?;
         #[cfg(feature = "a2a")]
-        let wics = wic_verifiers(cfg)?;
+        let wics = wic_verifiers(cfg, &ca_pems)?;
         let v = Verifier {
             cfg: cfg.clone(),
             replay: Arc::clone(REPLAY.get_or_init(Arc::default)),
@@ -160,6 +190,7 @@ impl Verifier {
             anchors: Mutex::new(None),
             #[cfg(feature = "a2a")]
             wics,
+            ca_pems,
         };
         // A JWK set that does not read is the operator's to hear at start.
         v.anchors()?;
@@ -221,17 +252,43 @@ impl Verifier {
             .collect()
     }
 
-    /// The trust domains' `ca_file`s, for the TLS acceptor.
-    pub fn ca_files(&self) -> Vec<String> {
-        self.cfg
-            .trust_domains
-            .iter()
-            .filter_map(|t| t.ca_file.clone())
-            .collect()
+    /// The trust domains' `ca_file` bundles (PEM) as read at start, for
+    /// the TLS acceptors: the bytes [`Verifier::workload_of_cert`] judges
+    /// by. Restart-only, like the rest of `wimse:`.
+    pub fn ca_pems(&self) -> &[Vec<u8>] {
+        &self.ca_pems
     }
 
-    /// Verify `r`'s WIMSE proof.
+    /// Verify `r`'s WIMSE proof, and take its nonce or `jti` into the
+    /// replay cache.
     pub fn check(&self, r: &Received<'_>) -> Checked {
+        match self.check_unclaimed(r) {
+            Checked::Verified(c) => match self.claim(&c) {
+                Ok(()) => Checked::Verified(c),
+                Err(why) => Checked::Refused {
+                    proof: c.proof_kind(),
+                    why,
+                },
+            },
+            other => other,
+        }
+    }
+
+    /// Take a verified caller's proof into the replay cache: refused when
+    /// it was presented before, or when its workload holds as many
+    /// unexpired proofs as it may. Separate from the check so a listener
+    /// can name the caller first, and a workload no rule names spends no
+    /// room in the cache.
+    pub fn claim(&self, c: &Caller) -> Result<(), String> {
+        let Some(r) = &c.replay else { return Ok(()) };
+        self.replay
+            .take(r.kind, &c.workload, &r.value, r.until, super::now_s())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Verify `r`'s WIMSE proof, leaving its replay entry to
+    /// [`Verifier::claim`]: a caller of this must claim it before acting.
+    pub fn check_unclaimed(&self, r: &Received<'_>) -> Checked {
         let authorizations: Vec<&str> = r
             .headers
             .iter()
@@ -311,20 +368,20 @@ impl Verifier {
         let (wit, v) = httpsig::authenticate_selected(&req, sel, &anchors, &policy)
             .map_err(|e| e.to_string())?;
         let id = wit.id.normalized().to_string();
-        self.replay
-            .take(
-                replay::Proof::Signature,
-                &id,
-                &v.nonce,
-                v.expires + policy.skew,
-                now,
-            )
-            .map_err(|e| e.to_string())?;
+        let until = v
+            .expires
+            .min(v.created.saturating_add(policy.max_lifetime))
+            .saturating_add(policy.skew);
         Ok(Caller {
             workload: id,
             trust_domain: wit.trust_domain.clone(),
             proof: "http-signature",
-            sign_response: v.sign_response.then_some(v.nonce),
+            sign_response: v.sign_response.then(|| v.nonce.clone()),
+            replay: Some(Claim {
+                kind: replay::Proof::Signature,
+                value: v.nonce,
+                until,
+            }),
         })
     }
 
@@ -363,14 +420,20 @@ impl Verifier {
         )
         .map_err(|e| e.to_string())?;
         let id = wit.id.normalized().to_string();
-        self.replay
-            .take(replay::Proof::Wpt, &id, &v.jti, v.exp + skew, now)
-            .map_err(|e| e.to_string())?;
+        let until = v
+            .exp
+            .min(now.saturating_add(super::MAX_PROOF_LIFETIME_S))
+            .saturating_add(skew);
         Ok(Caller {
             workload: id,
             trust_domain: wit.trust_domain.clone(),
             proof: "wpt",
             sign_response: None,
+            replay: Some(Claim {
+                kind: replay::Proof::Wpt,
+                value: v.jti,
+                until,
+            }),
         })
     }
 
@@ -418,46 +481,85 @@ impl Verifier {
         .map_err(Unsigned::NoIdentity)
     }
 
-    /// A client certificate chain's workload, when its leaf chains to a
-    /// trust domain's `ca_file` (mutual-tls -03): `None` when it chains to
-    /// none (the listener's other certificate rules apply); `Err` when it
-    /// does but breaks the profile's rules.
+    /// A client certificate chain's workload (mutual-tls -03), judged
+    /// against the trust domains' `ca_file`s now:
+    /// - `None` when no trust domain's CA is its issuer: it is no Workload
+    ///   Identity Certificate, and the listener's other rules apply (the
+    ///   handshake admitted it, so it chains to `a2a.tls.client_ca`);
+    /// - `Err` when one is but it does not verify now (expired since the
+    ///   handshake on a kept-alive connection, say), or breaks the
+    ///   profile's rules: refused, and never judged by the ordinary
+    ///   certificate rules;
+    /// - the workload otherwise. The trust domain is the one its single
+    ///   URI SAN names, and only that domain's CA is asked.
     #[cfg(feature = "a2a")]
     pub fn workload_of_cert(&self, chain: &[Vec<u8>]) -> Option<Result<Caller, String>> {
-        use tokio_rustls::rustls::pki_types::{CertificateDer, UnixTime};
+        self.workload_of_cert_at(chain, tokio_rustls::rustls::pki_types::UnixTime::now())
+    }
+
+    /// [`Verifier::workload_of_cert`] at `now`.
+    #[cfg(feature = "a2a")]
+    pub(crate) fn workload_of_cert_at(
+        &self,
+        chain: &[Vec<u8>],
+        now: tokio_rustls::rustls::pki_types::UnixTime,
+    ) -> Option<Result<Caller, String>> {
+        use tokio_rustls::rustls::pki_types::CertificateDer;
+        use tokio_rustls::rustls::{CertificateError, Error};
         let (leaf, rest) = chain.split_first()?;
         let end = CertificateDer::from(leaf.as_slice());
         let inter: Vec<CertificateDer<'_>> = rest
             .iter()
             .map(|c| CertificateDer::from(c.as_slice()))
             .collect();
-        let (domain, _) = self
+        let verdicts: Vec<(&str, Result<(), Error>)> = self
             .wics
             .iter()
-            .find(|(_, v)| v.verify_client_cert(&end, &inter, UnixTime::now()).is_ok())?;
-        let uris = crate::net::x509::parse(leaf).uris;
+            .map(|(d, v)| {
+                (
+                    d.as_str(),
+                    v.verify_client_cert(&end, &inter, now).map(|_| ()),
+                )
+            })
+            .collect();
+        let unknown = |e: &Error| {
+            matches!(
+                e,
+                Error::InvalidCertificate(CertificateError::UnknownIssuer)
+            )
+        };
+        if verdicts.iter().all(|(_, r)| r.as_ref().is_err_and(unknown)) {
+            return None;
+        }
+        let id = crate::net::x509::parse(leaf);
         Some((|| {
-            let [uri] = uris.as_slice() else {
+            if id.uri_count != 1 {
                 return Err(format!(
                     "a Workload Identity Certificate has exactly one URI SAN, this one {}",
-                    uris.len()
-                ));
-            };
-            let id = super::identifier::WorkloadId::parse(uri).map_err(|e| e.to_string())?;
-            let td =
-                super::identifier::normalize_trust_domain(domain).map_err(|e| e.to_string())?;
-            if id.trust_domain() != td {
-                return Err(format!(
-                    "the certificate chains to {td}'s CA and names {}",
-                    id.trust_domain()
+                    id.uri_count
                 ));
             }
-            Ok(Caller {
-                workload: id.normalized().to_string(),
-                trust_domain: td,
-                proof: "mtls",
-                sign_response: None,
-            })
+            let uri = &id.uris[0];
+            let wid = super::identifier::WorkloadId::parse(uri).map_err(|e| e.to_string())?;
+            let td = wid.trust_domain();
+            let mine = verdicts
+                .iter()
+                .find(|(d, _)| super::identifier::normalize_trust_domain(d).is_ok_and(|n| n == td));
+            match mine {
+                Some((_, Ok(()))) => Ok(Caller {
+                    workload: wid.normalized().to_string(),
+                    trust_domain: td.to_string(),
+                    proof: "mtls",
+                    sign_response: None,
+                    replay: None,
+                }),
+                Some((_, Err(e))) => Err(format!(
+                    "the certificate names {td} and does not verify to its CA: {e}"
+                )),
+                None => Err(format!(
+                    "the certificate names {td}, which has no ca_file here"
+                )),
+            }
         })())
     }
 
@@ -487,29 +589,46 @@ impl Verifier {
 #[cfg(feature = "a2a")]
 type WicVerifier = Arc<dyn tokio_rustls::rustls::server::danger::ClientCertVerifier>;
 
-/// Each trust domain's verifier of its Workload Identity Certificates.
+/// Each trust domain's `ca_file`, read once, in `trust_domains` order
+/// (those with one).
+fn read_cas(cfg: &Wimse) -> Result<Vec<Vec<u8>>, String> {
+    cfg.trust_domains
+        .iter()
+        .filter_map(|td| td.ca_file.as_ref().map(|ca| (td, ca)))
+        .map(|(td, ca)| {
+            std::fs::read(ca)
+                .map_err(|e| format!("wimse.trust_domains {}: ca_file {ca}: {e}", td.name))
+        })
+        .collect()
+}
+
+/// Each trust domain's verifier of its Workload Identity Certificates,
+/// from `pems` ([`read_cas`]'s, in the same order).
 #[cfg(feature = "a2a")]
-fn wic_verifiers(cfg: &Wimse) -> Result<Vec<(String, WicVerifier)>, String> {
+fn wic_verifiers(cfg: &Wimse, pems: &[Vec<u8>]) -> Result<Vec<(String, WicVerifier)>, String> {
     use tokio_rustls::rustls;
     use tokio_rustls::rustls::pki_types::pem::PemObject;
     let mut out = Vec::new();
-    for td in &cfg.trust_domains {
-        let Some(ca) = &td.ca_file else { continue };
-        let pem = std::fs::read(ca)
-            .map_err(|e| format!("wimse.trust_domains {}: ca_file {ca}: {e}", td.name))?;
+    let with_ca = cfg.trust_domains.iter().filter(|t| t.ca_file.is_some());
+    for (td, pem) in with_ca.zip(pems) {
+        let bad = |e: &dyn std::fmt::Display| {
+            format!(
+                "wimse.trust_domains {}: ca_file {}: {e}",
+                td.name,
+                td.ca_file.as_deref().unwrap_or_default()
+            )
+        };
         let mut roots = rustls::RootCertStore::empty();
-        for c in rustls::pki_types::CertificateDer::pem_slice_iter(&pem) {
-            let c = c.map_err(|e| format!("wimse.trust_domains {}: ca_file {ca}: {e}", td.name))?;
-            roots
-                .add(c)
-                .map_err(|e| format!("wimse.trust_domains {}: ca_file {ca}: {e}", td.name))?;
+        for c in rustls::pki_types::CertificateDer::pem_slice_iter(pem) {
+            let c = c.map_err(|e| bad(&e))?;
+            roots.add(c).map_err(|e| bad(&e))?;
         }
         let v = rustls::server::WebPkiClientVerifier::builder_with_provider(
             Arc::new(roots),
             Arc::new(rustls::crypto::ring::default_provider()),
         )
         .build()
-        .map_err(|e| format!("wimse.trust_domains {}: ca_file {ca}: {e}", td.name))?;
+        .map_err(|e| bad(&e))?;
         out.push((td.name.clone(), v));
     }
     Ok(out)

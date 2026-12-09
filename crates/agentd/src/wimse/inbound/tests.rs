@@ -81,9 +81,13 @@ impl World {
         sign_response: bool,
     ) -> Arc<dyn RequestSigner> {
         let (pem, key) = ed_pem();
-        let n = format!("{}", crate::wimse::now_s() as i128 + ttl as i128);
-        let w = self.dir.path().join(format!("c-{n}-{}.wit", sub.len()));
-        let k = self.dir.path().join(format!("c-{n}-{}.key", sub.len()));
+        // Each caller its own files: two of the same subject length made
+        // in one second shared a path, and the second signer could read
+        // the first's identity (a flaky `every_broken_proof_is_refused`).
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let w = self.dir.path().join(format!("c-{n}.wit"));
+        let k = self.dir.path().join(format!("c-{n}.key"));
         std::fs::write(&w, wit_now(iss, sub, &key, ttl)).unwrap();
         std::fs::write(&k, pem).unwrap();
         crate::wimse::outbound::signer(
@@ -403,4 +407,90 @@ fn a_huge_signature_input_is_refused_at_once() {
         t.elapsed()
     );
     assert!(why(c).contains("Signature-Input"));
+}
+
+#[cfg(feature = "a2a")]
+fn fixture(name: &str) -> Vec<u8> {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../net/tests/fixtures")
+        .join(name);
+    let pem = std::fs::read(p).unwrap();
+    use tokio_rustls::rustls::pki_types::pem::PemObject;
+    tokio_rustls::rustls::pki_types::CertificateDer::pem_slice_iter(&pem)
+        .next()
+        .unwrap()
+        .unwrap()
+        .to_vec()
+}
+
+#[cfg(feature = "a2a")]
+fn with_cas(domains: &[(&str, &str)]) -> Arc<Verifier> {
+    let w = World::new();
+    let base = env!("CARGO_MANIFEST_DIR");
+    let mut section = w.section.clone();
+    section.trust_domains = domains
+        .iter()
+        .map(|(name, ca)| TrustDomain {
+            name: (*name).into(),
+            keys: section.trust_domains[0].keys.clone(),
+            ca_file: Some(format!("{base}/../net/tests/fixtures/{ca}")),
+        })
+        .collect();
+    let v = Verifier::new(&section).unwrap().unwrap();
+    drop(w);
+    v
+}
+
+/// Finding 2: a Workload Identity Certificate that no longer verifies (it
+/// expired after the handshake on a kept-alive connection) was "no WIC",
+/// and fell through to the ordinary certificate rules — the operator, with
+/// none written. It is refused; a certificate from another CA still falls
+/// through.
+#[cfg(feature = "a2a")]
+#[test]
+fn a_wic_that_no_longer_verifies_is_refused_not_passed_on() {
+    use tokio_rustls::rustls::pki_types::UnixTime;
+    let v = with_cas(&[("td.example", "wimse-ca.pem")]);
+    let wic = vec![fixture("wic.pem")];
+    let now = UnixTime::now();
+    let c = v.workload_of_cert_at(&wic, now).unwrap().unwrap();
+    assert_eq!(c.workload, "spiffe://td.example/agents/tls");
+    // Past its notAfter (2051).
+    let later = UnixTime::since_unix_epoch(std::time::Duration::from_secs(4_102_444_800));
+    let e = v.workload_of_cert_at(&wic, later).unwrap().unwrap_err();
+    assert!(e.contains("does not verify"), "{e}");
+    // A client_ca certificate is no WIC: the ordinary rules judge it.
+    assert!(
+        v.workload_of_cert_at(&[fixture("client.pem")], now)
+            .is_none()
+    );
+    // The bytes the acceptors take are the ones judged by.
+    assert_eq!(v.ca_pems().len(), 1);
+}
+
+/// Finding 6c: the trust domain is the one the URI SAN names, and only
+/// its CA is asked — not the first domain whose CA happens to verify.
+#[cfg(feature = "a2a")]
+#[test]
+fn a_wic_is_judged_by_the_domain_it_names() {
+    let v = with_cas(&[
+        ("other.example", "wimse-ca.pem"),
+        ("td.example", "wimse-ca.pem"),
+    ]);
+    let c = v.workload_of_cert(&[fixture("wic.pem")]).unwrap().unwrap();
+    assert_eq!(c.trust_domain, "td.example");
+    // Named by a domain whose CA did not issue it: refused.
+    let v = with_cas(&[("td.example", "ca.pem"), ("other.example", "wimse-ca.pem")]);
+    let e = v
+        .workload_of_cert(&[fixture("wic.pem")])
+        .unwrap()
+        .unwrap_err();
+    assert!(e.contains("td.example"), "{e}");
+    // Two URI SANs: refused.
+    let v = with_cas(&[("td.example", "wimse-ca.pem")]);
+    assert!(
+        v.workload_of_cert(&[fixture("wic-two-uris.pem")])
+            .unwrap()
+            .is_err()
+    );
 }

@@ -23,6 +23,9 @@ pub struct PeerIdentity {
     /// The Subject Alternative Names: dNSName / URI / rfc822 as-is, iPAddress
     /// formatted. A SPIFFE ID rides here as a `spiffe://…` URI SAN.
     pub sans: Vec<String>,
+    /// The URI SANs alone, in order: a Workload Identity Certificate
+    /// carries exactly one, its Workload Identifier (WIMSE mutual-tls).
+    pub uris: Vec<String>,
     /// The DER of the SubjectPublicKeyInfo: what a certificate's key is
     /// pinned by (its SHA-256, as RFC 7469 pins one), whatever else a
     /// reissue changes. Empty when the certificate does not parse.
@@ -74,7 +77,13 @@ pub fn parse(cert_der: &[u8]) -> PeerIdentity {
     }
     // extensions is the `[3]` (tag 0xA3) field, after subjectPublicKeyInfo.
     if let Some((_, ext3)) = fields.iter().skip(base + 5).find(|(t, _)| *t == 0xA3) {
-        out.sans = sans(ext3);
+        let all = sans_tagged(ext3);
+        out.uris = all
+            .iter()
+            .filter(|(t, _)| *t == 0x86)
+            .map(|(_, v)| v.clone())
+            .collect();
+        out.sans = all.into_iter().map(|(_, v)| v).collect();
     }
     out
 }
@@ -107,7 +116,13 @@ fn subject_cn(name_der: &[u8]) -> Option<String> {
 
 /// The SANs from the `[3]` extensions field: find the SAN extension's OCTET
 /// STRING, which wraps `SEQUENCE OF GeneralName`; lift the string/IP forms.
+#[cfg(test)]
 fn sans(ext3_der: &[u8]) -> Vec<String> {
+    sans_tagged(ext3_der).into_iter().map(|(_, v)| v).collect()
+}
+
+/// The SANs with their GeneralName tags.
+fn sans_tagged(ext3_der: &[u8]) -> Vec<(u8, String)> {
     let mut out = Vec::new();
     // [3] EXPLICIT wraps one SEQUENCE OF Extension.
     let Some(exts_seq) = Der::new(ext3_der).seq() else {
@@ -146,7 +161,7 @@ fn sans(ext3_der: &[u8]) -> Vec<String> {
                 _ => None,
             };
             if let Some(e) = entry {
-                out.push(e);
+                out.push((gt, e));
                 if out.len() >= MAX_SANS {
                     return out;
                 }

@@ -329,12 +329,14 @@ struct ReloadSource {
     cert: PathBuf,
     key: PathBuf,
     client_ca: Option<PathBuf>,
+    /// CAs whose certificates are taken when presented but never required.
+    optional_cas: Vec<PathBuf>,
     state: Mutex<ReloadState>,
 }
 
 struct ReloadState {
     checked_at: Instant,
-    mtimes: (Stamp, Stamp, Option<Stamp>),
+    mtimes: (Stamp, Stamp, Option<Stamp>, Vec<Stamp>),
     generation: u64,
     last_error: Option<String>,
 }
@@ -358,19 +360,41 @@ fn build_server_config(
     identity: ServerIdentity,
     client_ca_pem: Option<&[u8]>,
 ) -> io::Result<Arc<ServerConfig>> {
+    build_server_config_with(identity, client_ca_pem, &[])
+}
+
+/// [`build_server_config`], with `optional` CA bundles whose certificates
+/// are verified when a client presents one but not asked of every client:
+/// with no `client_ca_pem`, a client may present none.
+fn build_server_config_with(
+    identity: ServerIdentity,
+    client_ca_pem: Option<&[u8]>,
+    optional: &[Vec<u8>],
+) -> io::Result<Arc<ServerConfig>> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = ServerConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .expect("ring provides TLS 1.2 + 1.3");
-    let builder = match client_ca_pem {
-        Some(ca) => {
-            let roots = roots_from_pem(ca)?;
-            let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
-                .build()
-                .map_err(|e| io::Error::other(format!("tls: bad client CA: {e}")))?;
-            builder.with_client_cert_verifier(verifier)
+    let builder = if client_ca_pem.is_none() && optional.is_empty() {
+        builder.with_no_client_auth()
+    } else {
+        let mut roots = match client_ca_pem {
+            Some(ca) => roots_from_pem(ca)?,
+            None => rustls::RootCertStore::empty(),
+        };
+        for pem in optional {
+            for c in roots_from_pem(pem)?.roots {
+                roots.roots.push(c);
+            }
         }
-        None => builder.with_no_client_auth(),
+        let mut b = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider);
+        if client_ca_pem.is_none() {
+            b = b.allow_unauthenticated();
+        }
+        let verifier = b
+            .build()
+            .map_err(|e| io::Error::other(format!("tls: bad client CA: {e}")))?;
+        builder.with_client_cert_verifier(verifier)
     };
     let config = builder
         .with_single_cert(identity.certs, identity.key)
@@ -420,10 +444,35 @@ impl TlsAcceptor {
         key: &Path,
         client_ca: Option<&Path>,
     ) -> io::Result<TlsAcceptor> {
+        Self::from_paths_with(cert, key, client_ca, &[])
+    }
+
+    /// [`Self::from_paths`], also taking — never requiring — client
+    /// certificates that chain to the CA bundles at `optional_cas` (a
+    /// WIMSE trust domain's, for its Workload Identity Certificates). They
+    /// are re-read with the rest.
+    pub fn from_paths_with(
+        cert: &Path,
+        key: &Path,
+        client_ca: Option<&Path>,
+        optional_cas: &[&Path],
+    ) -> io::Result<TlsAcceptor> {
         let identity = ServerIdentity::from_pem(&std::fs::read(cert)?, &std::fs::read(key)?)?;
         let ca_pem = client_ca.map(std::fs::read).transpose()?;
-        let config = build_server_config(identity, ca_pem.as_deref())?;
-        let mtimes = (mtime(cert)?, mtime(key)?, client_ca.map(mtime).transpose()?);
+        let optional: Vec<Vec<u8>> = optional_cas
+            .iter()
+            .map(std::fs::read)
+            .collect::<io::Result<_>>()?;
+        let config = build_server_config_with(identity, ca_pem.as_deref(), &optional)?;
+        let mtimes = (
+            mtime(cert)?,
+            mtime(key)?,
+            client_ca.map(mtime).transpose()?,
+            optional_cas
+                .iter()
+                .map(|p| mtime(p))
+                .collect::<io::Result<Vec<_>>>()?,
+        );
         Ok(TlsAcceptor {
             config: Mutex::new(config),
             client_auth: client_ca.is_some(),
@@ -431,6 +480,7 @@ impl TlsAcceptor {
                 cert: cert.to_path_buf(),
                 key: key.to_path_buf(),
                 client_ca: client_ca.map(Path::to_path_buf),
+                optional_cas: optional_cas.iter().map(|p| p.to_path_buf()).collect(),
                 state: Mutex::new(ReloadState {
                     checked_at: Instant::now(),
                     mtimes,
@@ -489,6 +539,10 @@ impl TlsAcceptor {
                 mtime(&src.cert)?,
                 mtime(&src.key)?,
                 src.client_ca.as_deref().map(mtime).transpose()?,
+                src.optional_cas
+                    .iter()
+                    .map(|p| mtime(p))
+                    .collect::<io::Result<Vec<_>>>()?,
             ))
         })();
         let mtimes = match stat {
@@ -505,7 +559,12 @@ impl TlsAcceptor {
             let identity =
                 ServerIdentity::from_pem(&std::fs::read(&src.cert)?, &std::fs::read(&src.key)?)?;
             let ca_pem = src.client_ca.as_deref().map(std::fs::read).transpose()?;
-            build_server_config(identity, ca_pem.as_deref())
+            let optional: Vec<Vec<u8>> = src
+                .optional_cas
+                .iter()
+                .map(std::fs::read)
+                .collect::<io::Result<_>>()?;
+            build_server_config_with(identity, ca_pem.as_deref(), &optional)
         })();
         match rebuilt {
             Ok(config) => {

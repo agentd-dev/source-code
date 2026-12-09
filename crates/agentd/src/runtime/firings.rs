@@ -141,6 +141,7 @@ impl Runtime {
                     sid: None,
                     trace: ev.trace.as_ref(),
                     link: None,
+                    workload: None,
                 });
                 // A loop fires again when its run ends; a firing that
                 // started none waits its interval — or a minute — and fires
@@ -351,6 +352,7 @@ impl Runtime {
             sid: None,
             trace: self.caller_trace(caller).as_ref(),
             link: None,
+            workload: None,
         });
         Some(ToolOutcome::Ready(
             Value::String(format!(
@@ -926,6 +928,7 @@ impl Runtime {
             sid: None,
             trace: self.caller_trace(&caller).as_ref(),
             link: None,
+            workload: None,
         });
         if let Target::Step(run, step) = &target {
             let (run, step) = (run.clone(), step.clone());
@@ -988,6 +991,7 @@ impl Runtime {
                     sid: Some(&to),
                     trace: None,
                     link: None,
+                    workload: None,
                 });
                 session = Some(to);
             }

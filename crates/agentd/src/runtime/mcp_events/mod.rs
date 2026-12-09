@@ -2114,6 +2114,7 @@ impl Runtime {
             sid: None,
             trace: None,
             link: None,
+            workload: None,
         });
         self.log.info(event, line);
     }

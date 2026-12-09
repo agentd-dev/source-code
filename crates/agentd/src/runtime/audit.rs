@@ -38,6 +38,9 @@ pub(crate) struct AuditEvent<'a> {
     /// parent — the request that answered a gate or continued a task:
     /// recorded as `link`, its `traceparent`.
     pub link: Option<&'a crate::obs::trace::TraceContext>,
+    /// The verified workload the principal is (RFC 0060 §5): its
+    /// identifier and trust domain.
+    pub workload: Option<(&'a str, &'a str)>,
 }
 
 /// The record `ev` is, as every sink and the chain keep it: `trace` is the
@@ -63,6 +66,10 @@ pub(crate) fn record_of(
     }
     if let Some(link) = ev.link {
         record["link"] = json!(link.traceparent());
+    }
+    if let Some((workload, trust_domain)) = ev.workload {
+        record["workload"] = json!(workload);
+        record["trust_domain"] = json!(trust_domain);
     }
     record
 }
@@ -227,6 +234,7 @@ impl Runtime {
                 sid: principal.session.as_deref(),
                 trace,
                 link,
+                workload: principal.workload(),
             },
             mirror_to_feed(method, op, outcome),
             true,

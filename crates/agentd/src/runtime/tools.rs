@@ -1533,6 +1533,7 @@ impl Runtime {
                     sid: None,
                     trace: self.caller_trace(caller).as_ref(),
                     link: None,
+                    workload: None,
                 });
                 // Shadow mode says plainly that the call was HELD, never
                 // returning a synthetic success. A schema-conformant fake is
@@ -1741,6 +1742,7 @@ impl Runtime {
             sid: None,
             trace: trace.as_ref(),
             link: None,
+            workload: None,
         });
         if !approved {
             let msg = format!(

@@ -828,6 +828,24 @@ pub fn run_with(loaded: &Loaded, args: &[String], env: &[(String, String)], opts
     };
     #[cfg(all(feature = "a2a", feature = "oauth"))]
     let inbound = crate::a2a::inbound::Inbound::build(&settings, &log);
+    // WIMSE (RFC 0060): every identity source of this process reports to
+    // the log — and so the `_runtime` stream — and the listeners' verifier
+    // reads the trust domains' keys now, so one that does not read refuses
+    // the start.
+    #[cfg(feature = "wimse")]
+    let wimse = {
+        crate::wimse::set_observer(identity_observer(log.clone()));
+        match crate::wimse::inbound::Verifier::new(&settings.wimse) {
+            Ok(v) => v,
+            Err(e) => {
+                log.error(
+                    "proc.exit",
+                    json!({"code": crate::exit::USAGE, "err": format!("wimse: {e}")}),
+                );
+                return crate::exit::USAGE;
+            }
+        }
+    };
     // The spend policy, the wallets and the ledger (RFC 0049): a wallet key
     // that does not open to its address refuses the start, and a payment
     // still out when the last life stopped is unknown from here on.
@@ -874,6 +892,8 @@ pub fn run_with(loaded: &Loaded, args: &[String], env: &[(String, String)], opts
         payment_rejections: Default::default(),
         #[cfg(all(feature = "a2a", feature = "oauth"))]
         inbound,
+        #[cfg(feature = "wimse")]
+        wimse,
         #[cfg(feature = "xaa")]
         consents: BTreeMap::new(),
         #[cfg(feature = "xaa")]
@@ -1151,6 +1171,7 @@ pub fn run_with(loaded: &Loaded, args: &[String], env: &[(String, String)], opts
             sid: None,
             trace: None,
             link: None,
+            workload: None,
         });
     }
     // A payment the last life left out is `unknown` from here on: its
@@ -1619,6 +1640,8 @@ pub fn run_with(loaded: &Loaded, args: &[String], env: &[(String, String)], opts
             #[cfg(feature = "oauth")]
             inbound,
             resource_metadata,
+            #[cfg(feature = "wimse")]
+            rt.wimse.clone(),
         ) {
             Ok(serving) => {
                 rt.a2a_feed = serving.feed.clone();
@@ -1694,6 +1717,8 @@ pub fn run_with(loaded: &Loaded, args: &[String], env: &[(String, String)], opts
             rt.a2a_serving.as_ref().and_then(|s| s.sessions.clone()),
             #[cfg(feature = "oauth")]
             rt.a2a_serving.as_ref().map(|s| s.bridge.clone()),
+            #[cfg(feature = "wimse")]
+            rt.wimse.clone(),
         ) {
             // Held so a reload can rebuild the routes into the live handler.
             Ok(h) => rt.webhook_handler = Some(h),
@@ -3432,4 +3457,33 @@ mod manifest_tests {
             ])
         );
     }
+}
+
+/// The log lines — and so the `_runtime` events — a WIMSE identity source's
+/// reports become (RFC 0060 §6): the workload and its expiry, never a
+/// token or a key.
+#[cfg(feature = "wimse")]
+fn identity_observer(log: crate::obs::log::Logger) -> crate::wimse::identity::Observer {
+    use crate::wimse::identity::Event;
+    std::sync::Arc::new(move |e: &Event| match e {
+        Event::Reloaded {
+            id,
+            exp,
+            generation,
+        } => log.info(
+            "wimse.identity.reloaded",
+            json!({"workload": id, "expires": exp, "generation": generation}),
+        ),
+        Event::Expired { id, exp } => log.warn(
+            "wimse.identity.expired",
+            json!({"workload": id, "expired": exp}),
+        ),
+        Event::Refused(why) => log.warn("wimse.identity.refused", json!({"reason": why})),
+        Event::Unimplemented(what) => {
+            log.warn("wimse.identity.unimplemented", json!({"stream": what}))
+        }
+        Event::Bundles { domains } => {
+            log.info("wimse.bundles.updated", json!({"trust_domains": domains}))
+        }
+    })
 }

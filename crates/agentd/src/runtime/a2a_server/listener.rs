@@ -124,6 +124,7 @@ pub(crate) fn spawn_a2a_listener(
     callback: Option<String>,
     #[cfg(feature = "oauth")] inbound: Option<Arc<crate::a2a::inbound::Inbound>>,
     resource_metadata: Option<crate::a2a::serve::ResourceMetadata>,
+    #[cfg(feature = "wimse")] wimse: Option<Arc<crate::wimse::inbound::Verifier>>,
 ) -> Result<A2aServing, String> {
     use std::path::Path;
     let listen = a2a.listen.as_deref().ok_or("a2a.listen is not set")?;
@@ -157,10 +158,21 @@ pub(crate) fn spawn_a2a_listener(
             .key
             .as_deref()
             .ok_or("a2a.tls.key is required for https")?;
-        let acceptor = crate::net::tls::TlsAcceptor::from_paths(
+        // A WIMSE trust domain's `ca_file` (RFC 0060 §5, mTLS): its
+        // Workload Identity Certificates are taken when presented, never
+        // asked of every caller.
+        #[cfg(feature = "wimse")]
+        #[cfg(feature = "wimse")]
+        let cas: Vec<String> = wimse.as_ref().map(|v| v.ca_files()).unwrap_or_default();
+        #[cfg(feature = "wimse")]
+        let wics: Vec<&Path> = cas.iter().map(Path::new).collect();
+        #[cfg(not(feature = "wimse"))]
+        let wics: Vec<&Path> = Vec::new();
+        let acceptor = crate::net::tls::TlsAcceptor::from_paths_with(
             Path::new(cert),
             Path::new(key),
             a2a.tls.client_ca.as_deref().map(Path::new),
+            &wics,
         )
         .map_err(|e| format!("a2a tls: {e}"))?;
         // The ACCESSOR, not its current value: `server_config()` re-stats the
@@ -261,6 +273,8 @@ pub(crate) fn spawn_a2a_listener(
             callback,
             resource_metadata,
             agui: a2a.agui.enabled.then(|| a2a.agui.path.clone()),
+            #[cfg(feature = "wimse")]
+            wimse,
         },
         Arc::clone(&bridge),
         feed.clone(),
@@ -351,6 +365,8 @@ mod tests {
             None,
             #[cfg(feature = "oauth")]
             None,
+            None,
+            #[cfg(feature = "wimse")]
             None,
         )
         .unwrap()

@@ -20,6 +20,14 @@ pub struct PeerId {
     pub sans: Vec<String>,
     /// The SHA-256 of the certificate's SubjectPublicKeyInfo, hex.
     pub spki_sha256: Option<String>,
+    /// The presented chain, leaf first (DER): what a WIMSE trust domain's
+    /// CA is checked against (mutual-tls -03).
+    pub chain: Vec<Vec<u8>>,
+    /// The caller a verified WIMSE proof — or a Workload Identity
+    /// Certificate — names (RFC 0060 §5), set by the listener's WIMSE
+    /// layer before any handler reads the request.
+    #[cfg(feature = "wimse")]
+    pub wimse: Option<crate::wimse::inbound::Caller>,
 }
 
 pub(super) fn peer_identity(conn: &tokio_rustls::rustls::ServerConnection) -> PeerId {
@@ -38,6 +46,9 @@ pub(super) fn peer_identity(conn: &tokio_rustls::rustls::ServerConnection) -> Pe
         subject: id.subject_cn,
         sans: id.sans,
         spki_sha256: (!id.spki.is_empty()).then(|| crate::sha::sha256_hex(&id.spki)),
+        chain: chain.iter().map(|c| c.as_ref().to_vec()).collect(),
+        #[cfg(feature = "wimse")]
+        wimse: None,
     }
 }
 
@@ -114,6 +125,17 @@ pub(super) fn evidence_of(headers: &HeaderMap, peer_id: &PeerId, peer: &Peer) ->
             _ => None,
         },
         token: None,
+        #[cfg(feature = "wimse")]
+        workload: peer_id
+            .wimse
+            .as_ref()
+            .map(|c| crate::a2a::principals::Workload {
+                id: c.workload.clone(),
+                trust_domain: c.trust_domain.clone(),
+                proof: c.proof.to_string(),
+            }),
+        #[cfg(not(feature = "wimse"))]
+        workload: None,
     }
 }
 
@@ -349,6 +371,7 @@ mod tests {
             subject: Some("alice".into()),
             sans: vec![],
             spki_sha256: None,
+            ..PeerId::default()
         };
         let ev = evidence_of(&HeaderMap::new(), &cert, &local());
         assert_eq!(ev.cert.unwrap().subject.as_deref(), Some("alice"));

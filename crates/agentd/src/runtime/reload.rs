@@ -70,6 +70,7 @@ impl Runtime {
             sid: None,
             trace: None,
             link: None,
+            workload: None,
         });
         match outcome {
             Ok(changed) => {

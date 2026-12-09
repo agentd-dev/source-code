@@ -99,6 +99,8 @@ mod feed;
 mod identity;
 /// Per-source failure limits and per-principal admission.
 pub(crate) mod limits;
+#[cfg(feature = "wimse")]
+mod wimse;
 
 use card::{card, card_preflight};
 use cors::preflight;
@@ -150,6 +152,11 @@ pub struct Opts {
     /// Where the AG-UI door is served (`a2a.agui.path`), while
     /// `a2a.agui.enabled` (RFC 0059 §4.1). Mounted only then.
     pub agui: Option<String>,
+    /// The WIMSE verifier (RFC 0060 §5), when `wimse:` names trust domains
+    /// or an identity: every request's proof is checked before anything
+    /// else reads it, and an answer is signed when asked for.
+    #[cfg(feature = "wimse")]
+    pub wimse: Option<Arc<crate::wimse::inbound::Verifier>>,
 }
 
 /// The listener's RFC 9728 protected-resource metadata: where it is served,
@@ -243,6 +250,11 @@ struct App {
     callback: Option<String>,
     resource_metadata: Option<ResourceMetadata>,
     agui: Option<String>,
+    #[cfg(feature = "wimse")]
+    wimse: Option<Arc<crate::wimse::inbound::Verifier>>,
+    /// `https` or `http`: what a signature's `@scheme` is checked against.
+    #[cfg_attr(not(feature = "wimse"), allow(dead_code))]
+    scheme: &'static str,
     log: Logger,
 }
 
@@ -406,6 +418,9 @@ impl App {
             callback: opts.callback,
             resource_metadata: opts.resource_metadata,
             agui: opts.agui,
+            #[cfg(feature = "wimse")]
+            wimse: opts.wimse,
+            scheme: if opts.tls.is_some() { "https" } else { "http" },
             log,
         }
     }
@@ -525,6 +540,14 @@ fn router(app: Arc<App>) -> Router {
             );
         }
     }
+    // Every route behind the WIMSE check (RFC 0060 §5): nothing is read
+    // before a presented proof is verified, and an answer a caller asked
+    // to be signed is signed or refused.
+    #[cfg(feature = "wimse")]
+    let r = r.layer(axum::middleware::from_fn_with_state(
+        Arc::clone(&app),
+        wimse::layer,
+    ));
     r.with_state(app)
 }
 
@@ -1083,6 +1106,8 @@ mod tests {
             callback: None,
             resource_metadata: None,
             agui: None,
+            #[cfg(feature = "wimse")]
+            wimse: None,
         };
         let mut app = App::new(
             A2aBridge::new(tx, resolver),
@@ -2422,6 +2447,8 @@ mod tests {
                 callback: None,
                 resource_metadata: None,
                 agui: None,
+                #[cfg(feature = "wimse")]
+                wimse: None,
             },
             A2aBridge::new(tx, resolver),
             None,

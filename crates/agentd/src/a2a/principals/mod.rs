@@ -20,7 +20,7 @@ pub mod typed;
 pub use addressee::Addressee;
 pub use resolve::{
     CertId, Evidence, Resolution, Resolver, SESSION_TOKEN_PREFIX, SessionCheck, SessionVerifier,
-    TokenId, Via, declared_principals,
+    TokenId, Via, Workload, declared_principals,
 };
 
 /// A resolved caller.
@@ -85,6 +85,16 @@ impl Principal {
             .as_ref()
             .filter(|t| t.source == typed::Source::Instance)
             .map(|t| t.stable_id.as_str())
+    }
+
+    /// The verified workload this principal is (RFC 0060 §5): its
+    /// Workload Identifier and trust domain — `caller.workload` and
+    /// `caller.trust_domain`.
+    pub fn workload(&self) -> Option<(&str, &str)> {
+        self.typed
+            .as_ref()
+            .filter(|t| t.source == typed::Source::Wimse)
+            .map(|t| (t.stable_id.as_str(), t.issuer.as_str()))
     }
 
     pub fn is_operator(&self) -> bool {

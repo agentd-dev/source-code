@@ -1656,6 +1656,7 @@ impl Runtime {
             sid: None,
             trace,
             link: None,
+            workload: None,
         });
     }
 
@@ -1678,6 +1679,7 @@ impl Runtime {
             sid: None,
             trace,
             link: None,
+            workload: None,
         })
     }
 }

@@ -54,6 +54,12 @@ pub const TASK_ANNOTATIONS_EXTENSION: &str = "https://agentd.dev/a2a/ext/task-an
 /// project's, exactly as its spec writes it, the one name it accepts.
 pub const STRUCTURED_INPUT_EXTENSION: &str =
     "https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1";
+/// WIMSE workload authentication (RFC 0060): which proofs the listener
+/// verifies — the `http-signature` profile no A2A security scheme can name
+/// among them — and the trust domains whose workloads may present them. A
+/// profile of the transport: no method, no message structure, never
+/// required.
+pub const WIMSE_EXTENSION: &str = "https://agentd.dev/a2a/ext/wimse";
 /// The protocol binding a unix-socket interface declares on the card: JSON-RPC,
 /// but over a path no `https://` URL can name.
 pub const UNIX_BINDING: &str = "https://agentd.dev/a2a/binding/jsonrpc-unix";
@@ -77,6 +83,7 @@ pub enum Ext {
     TaskAnnotations,
     StructuredInput,
     A2ui,
+    Wimse,
 }
 
 impl Ext {
@@ -89,6 +96,7 @@ impl Ext {
         Ext::TaskAnnotations,
         Ext::StructuredInput,
         Ext::A2ui,
+        Ext::Wimse,
     ];
 
     /// The extensions agentd defines and agentd.dev publishes — a spec
@@ -100,6 +108,7 @@ impl Ext {
         Ext::Operator,
         Ext::Events,
         Ext::TaskAnnotations,
+        Ext::Wimse,
     ];
 
     /// The extension's URI. One exhaustive match, so a variant cannot be
@@ -112,6 +121,7 @@ impl Ext {
             Ext::TaskAnnotations => TASK_ANNOTATIONS_EXTENSION,
             Ext::StructuredInput => STRUCTURED_INPUT_EXTENSION,
             Ext::A2ui => crate::a2ui::EXTENSION,
+            Ext::Wimse => WIMSE_EXTENSION,
         }
     }
 
@@ -130,7 +140,8 @@ impl Ext {
                 route,
                 Route::Spec(SpecMethod::SendMessage | SpecMethod::SendStreamingMessage)
             ),
-            Ext::Operator | Ext::Events => false,
+            // WIMSE is the transport's: verified before any method is.
+            Ext::Operator | Ext::Events | Ext::Wimse => false,
             // Every answer that carries a Task: the sends, the task reads and
             // the cancel, a task stream, the feed's `task` events and the
             // Task an operator method that does work answers with. A Task's
@@ -230,6 +241,24 @@ impl Ext {
                     "acceptsInlineCatalogs": false,
                 },
             }),
+            // The proofs and the trust domains are the instance's
+            // (`declarations` fills them in from `wimse:`).
+            Ext::Wimse => json!({
+                "uri": uri,
+                "description": "WIMSE workload authentication: a Workload Identity Token from a \
+                                trust domain listed here, with a proof of possession — the \
+                                http-signature profile (RFC 9421 signatures tagged \
+                                wimse-workload-to-workload) or a Workload Proof Token \
+                                (Authorization: WPT) — or a Workload Identity Certificate over \
+                                mutual TLS. A caller that sets wimse-sign-response gets a signed \
+                                answer.",
+                "params": {
+                    "schema": schema_of(uri),
+                    "proofs": [],
+                    "trustDomains": [],
+                    "signedResponses": false,
+                },
+            }),
         }
     }
 
@@ -300,10 +329,17 @@ pub struct Declaration {
 /// restart-only, so whether the listener holds a feed is the answer the card
 /// gives too.
 pub fn declared_when(events: bool) -> Vec<Declaration> {
+    declared_with(events, false)
+}
+
+/// [`declared_when`], and the wimse extension while the instance accepts
+/// WIMSE callers (`wimse`).
+pub fn declared_with(events: bool, wimse: bool) -> Vec<Declaration> {
     Ext::ALL
         .iter()
         .copied()
         .filter(|e| *e != Ext::Events || events)
+        .filter(|e| *e != Ext::Wimse || wimse)
         .map(|ext| Declaration {
             ext,
             required: false,
@@ -317,7 +353,13 @@ pub fn declared_when(events: bool) -> Vec<Declaration> {
 /// not advertise it — and the `--capabilities` manifest must say the same
 /// thing, since a controller reads one and a peer reads the other.
 pub fn declared_for(s: &Settings) -> Vec<Declaration> {
-    declared_when(s.a2a.events.enabled)
+    declared_with(s.a2a.events.enabled, accepts_wimse(s))
+}
+
+/// Whether this instance accepts WIMSE callers: a build with WIMSE, and a
+/// trust domain to verify them against.
+pub fn accepts_wimse(s: &Settings) -> bool {
+    cfg!(feature = "wimse") && !s.wimse.trust_domains.is_empty()
 }
 
 /// The URIs [`declared_for`] names, as the manifest lists them.
@@ -337,6 +379,17 @@ pub fn declarations(s: &Settings) -> Vec<Value> {
             if d.ext == Ext::A2ui {
                 v["params"]["supportedCatalogIds"] = json!(s.a2ui.loaded.ids());
                 v["params"]["acceptsInlineCatalogs"] = json!(s.a2ui.inline_catalogs);
+            }
+            if d.ext == Ext::Wimse {
+                v["params"]["proofs"] = json!(s.wimse.proofs);
+                v["params"]["trustDomains"] = json!(
+                    s.wimse
+                        .trust_domains
+                        .iter()
+                        .map(|t| &t.name)
+                        .collect::<Vec<_>>()
+                );
+                v["params"]["signedResponses"] = json!(s.wimse.identity.is_some());
             }
             // proto3 JSON leaves a `false` out, and the card is canonicalised
             // through the SDK's type, so only a required one says so.
@@ -395,6 +448,7 @@ impl Ext {
             Ext::Operator => super::ops::operator_schema_bundle(),
             Ext::Events => super::events::schema_bundle(),
             Ext::TaskAnnotations => task_annotations_bundle(),
+            Ext::Wimse => wimse_bundle(),
             // Specified and published upstream, at its URI: agentd serves no
             // bundle for it, and [`Ext::of_name`] never names it.
             Ext::StructuredInput | Ext::A2ui => Value::Null,
@@ -451,6 +505,40 @@ pub fn registry() -> Value {
         })
     });
     Value::Array(extensions.chain(bindings).collect())
+}
+
+/// The wimse extension's schema bundle: the `params` of its declaration.
+pub fn wimse_bundle() -> Value {
+    json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": schema_of(WIMSE_EXTENSION),
+        "title": "agentd wimse",
+        "description": format!(
+            "The params of the {WIMSE_EXTENSION} declaration in an agent card's \
+             capabilities.extensions: how a WIMSE workload authenticates to this agent."
+        ),
+        "type": "object",
+        "required": ["proofs", "trustDomains", "signedResponses"],
+        "properties": {
+            "schema": {"type": "string", "format": "uri"},
+            "proofs": {
+                "description": "the proofs of possession the listener verifies: http-signature (draft-ietf-wimse-http-signature) and wpt (draft-ietf-wimse-wpt)",
+                "type": "array",
+                "items": {"enum": ["http-signature", "wpt"]},
+                "uniqueItems": true,
+            },
+            "trustDomains": {
+                "description": "the trust domains whose Workload Identity Tokens (and Workload Identity Certificates) are accepted",
+                "type": "array",
+                "items": {"type": "string"},
+            },
+            "signedResponses": {
+                "description": "whether a caller that sends wimse-sign-response: true gets a signed answer; when false it is refused 501 wimse-signed-response-unsupported",
+                "type": "boolean",
+            },
+        },
+        "additionalProperties": false,
+    })
 }
 
 /// The task-annotations extension's schema bundle: the object a task carries

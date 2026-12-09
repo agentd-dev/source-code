@@ -344,6 +344,7 @@ impl Runtime {
                         sid: None,
                         trace: trace.as_ref(),
                         link: None,
+                        workload: None,
                     });
                     return ToolOutcome::Ready(
                         json!({"reply": text, "timed_out": false, "via": "accept"}),
@@ -634,6 +635,7 @@ impl Runtime {
             sid: None,
             trace: trace.as_ref(),
             link: None,
+            workload: None,
         });
         ToolOutcome::Deferred(PendingKind::Human {
             task: task_id,
@@ -780,6 +782,7 @@ impl Runtime {
                 sid,
                 trace: trace.as_ref(),
                 link,
+                workload: None,
             });
             return;
         }
@@ -807,6 +810,7 @@ impl Runtime {
             sid,
             trace: trace.as_ref(),
             link,
+            workload: None,
         });
         // A tool result must match `ask_human`'s DECLARED output shape,
         // `{reply, timed_out}` (see `registry/internal.rs`). Consumers read
@@ -1887,6 +1891,7 @@ impl Runtime {
             sid: None,
             trace: trace.as_ref(),
             link: None,
+            workload: None,
         });
         crate::obs::metrics::record_company_gate(&ask.company, &ask.kind, answer);
     }

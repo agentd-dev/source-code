@@ -441,6 +441,7 @@ impl Runtime {
                     sid: None,
                     trace: trace.as_ref(),
                     link: None,
+                    workload: None,
                 });
                 self.log.in_trace(trace.as_ref()).info(
                     "company.operation.approved",
@@ -486,6 +487,7 @@ impl Runtime {
                     sid: None,
                     trace: trace.as_ref(),
                     link: None,
+                    workload: None,
                 });
             }
             Step::Charge {
@@ -521,6 +523,7 @@ impl Runtime {
                     sid: None,
                     trace: trace.as_ref(),
                     link: None,
+                    workload: None,
                 });
             }
             Step::Done(result) => {
@@ -591,6 +594,7 @@ impl Runtime {
             sid: None,
             trace: t.trace.as_ref(),
             link: None,
+            workload: None,
         });
         if !confirmed {
             return;
@@ -710,6 +714,7 @@ impl Runtime {
             sid: None,
             trace: trace.as_ref(),
             link: None,
+            workload: None,
         });
     }
 
@@ -854,6 +859,7 @@ impl Runtime {
                 sid: principal.session.as_deref(),
                 trace: trace.as_ref(),
                 link: None,
+                workload: None,
             });
             return super::a2a_server::err_obj(
                 ::mcp::rpc::INVALID_PARAMS,
@@ -921,6 +927,7 @@ impl Runtime {
             sid: principal.session.as_deref(),
             trace: trace.as_ref(),
             link: None,
+            workload: None,
         });
         crate::obs::metrics::record_company_gate(&company, "operation", &decision);
         // The gate closes: the confirm, or the cancel, goes on without it.
@@ -1215,6 +1222,7 @@ impl Runtime {
                     sid: None,
                     trace: None,
                     link: None,
+                    workload: None,
                 });
                 let _ = f.ack.try_send(appended);
             }

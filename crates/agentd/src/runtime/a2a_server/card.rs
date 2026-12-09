@@ -215,6 +215,10 @@ fn agent_card_of(
     view: CardView<'_>,
     tokens: &[TokenScheme],
 ) -> Value {
+    let posture = ListenerAuth {
+        wpt: crate::runtime::surface::auth::accepts_wpt(settings),
+        ..posture
+    };
     let security = security_of(
         &posture,
         origin_of(advertised_url).as_deref(),

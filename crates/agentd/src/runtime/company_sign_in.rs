@@ -510,6 +510,7 @@ impl Runtime {
             sid: None,
             trace: None,
             link: None,
+            workload: None,
         });
     }
 
@@ -567,6 +568,7 @@ impl Runtime {
             sid: None,
             trace: None,
             link: None,
+            workload: None,
         });
         if track.gate.is_some() {
             crate::obs::metrics::record_company_gate(&company, "sign_in", outcome.word());
@@ -649,6 +651,7 @@ impl Runtime {
                 sid: principal.session.as_deref(),
                 trace: None,
                 link: None,
+                workload: None,
             });
             return super::a2a_server::err_obj(
                 ::mcp::rpc::INVALID_PARAMS,
@@ -865,6 +868,7 @@ impl Runtime {
             sid: None,
             trace: None,
             link: None,
+            workload: None,
         });
         match owed {
             Owed::Call(target) => match outcome {

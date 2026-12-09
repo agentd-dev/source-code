@@ -684,10 +684,158 @@ pub struct WebhookHandler {
     /// the listener.
     #[cfg(feature = "oauth")]
     bridge: Option<Arc<super::a2a_server::A2aBridge>>,
+    /// The WIMSE verifier (RFC 0060 §5), shared with the A2A listener.
+    #[cfg(feature = "wimse")]
+    wimse: Option<Arc<crate::wimse::inbound::Verifier>>,
+    /// `https` or `http`: what a signature's `@scheme` is checked against.
+    #[cfg_attr(not(feature = "wimse"), allow(dead_code))]
+    scheme: &'static str,
+}
+
+// A delivery's verified WIMSE caller, while it is handled.
+#[cfg(feature = "wimse")]
+thread_local! {
+    static WIMSE_CALLER: std::cell::RefCell<Option<crate::wimse::inbound::Caller>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 impl ::mcp::http_server::RawHandler for WebhookHandler {
+    /// Every delivery's WIMSE proof is verified before anything else reads
+    /// it (RFC 0060 §5): a refused one is answered without why; a verified
+    /// one is the delivery's `caller`, and its answer is signed when it
+    /// asked for that.
     fn handle(&self, req: &::mcp::http_server::RawRequest) -> ::mcp::http_server::RawResponse {
+        #[cfg(feature = "wimse")]
+        if let Some(v) = &self.wimse {
+            use crate::wimse::inbound::{Checked, Received};
+            let (path, query) = match req.target.split_once('?') {
+                Some((p, q)) => (p, Some(q)),
+                None => (req.target.as_str(), None),
+            };
+            let received = Received {
+                method: &req.method,
+                scheme: self.scheme,
+                authority: req.header("host").unwrap_or_default(),
+                path,
+                query,
+                headers: &req.headers,
+                body: &req.body,
+            };
+            let caller = match v.check(&received) {
+                Checked::Absent => None,
+                Checked::Verified(c) => Some(c),
+                Checked::Refused { proof, why } => {
+                    self.log.warn(
+                        "wimse.refused",
+                        crate::wimse::inbound::refused_line(proof, &why, &req.headers),
+                    );
+                    let (status, headers, body) = crate::wimse::inbound::refusal(proof);
+                    let mut r = ::mcp::http_server::RawResponse::json(
+                        status,
+                        if status == 401 {
+                            "Unauthorized"
+                        } else {
+                            "Bad Request"
+                        },
+                        body,
+                    );
+                    r.content_type = "application/problem+json";
+                    r.headers.extend(
+                        headers
+                            .into_iter()
+                            .filter(|(k, _)| *k != "content-type")
+                            .map(|(k, v)| {
+                                (
+                                    if k == "www-authenticate" {
+                                        "WWW-Authenticate"
+                                    } else {
+                                        k
+                                    },
+                                    v,
+                                )
+                            }),
+                    );
+                    return r;
+                }
+            };
+            WIMSE_CALLER.with(|c| *c.borrow_mut() = caller.clone());
+            let answer = self.handle_inner(req);
+            WIMSE_CALLER.with(|c| *c.borrow_mut() = None);
+            return match caller.filter(|c| c.sign_response.is_some()) {
+                Some(c) => sign_answer(v, &c, &received, answer, &self.log),
+                None => answer,
+            };
+        }
+        self.handle_inner(req)
+    }
+
+    /// An MCP Events delivery is at most 256 KiB [SEP "Delivery profile"],
+    /// refused `413` before it is read.
+    fn body_limit(&self, _method: &str, path: &str) -> usize {
+        #[cfg(feature = "mcp-events")]
+        if path.starts_with(crate::runtime::mcp_events::hook::PATH_PREFIX) {
+            return crate::runtime::mcp_events::hook::MAX_BODY;
+        }
+        let _ = path;
+        ::mcp::http_server::MAX_BODY
+    }
+}
+
+/// A webhook answer signed for a caller who asked (RFC 0060 §5), or the
+/// problem that says why it cannot be — never sent unsigned.
+#[cfg(feature = "wimse")]
+fn sign_answer(
+    v: &crate::wimse::inbound::Verifier,
+    c: &crate::wimse::inbound::Caller,
+    received: &crate::wimse::inbound::Received<'_>,
+    mut answer: ::mcp::http_server::RawResponse,
+    log: &Logger,
+) -> ::mcp::http_server::RawResponse {
+    let mut lines = vec![("content-type".to_string(), answer.content_type.to_string())];
+    lines.extend(
+        answer
+            .headers
+            .iter()
+            .map(|(k, v)| (k.to_ascii_lowercase(), v.clone())),
+    );
+    match v.sign_answer(c, received, answer.status, &lines, Some(&answer.body)) {
+        Ok(added) => {
+            for (k, val) in added {
+                let name = match k.to_ascii_lowercase().as_str() {
+                    "content-digest" => "Content-Digest",
+                    "signature-input" => "Signature-Input",
+                    "signature" => "Signature",
+                    "workload-identity-token" => "Workload-Identity-Token",
+                    _ => continue,
+                };
+                answer.headers.push((name, val));
+            }
+            answer
+        }
+        Err(why) => {
+            log.warn(
+                "wimse.response.unsigned",
+                json!({"workload": c.workload, "reason": format!("{why:?}")}),
+            );
+            let (status, _, body) = crate::wimse::inbound::unsigned(&why);
+            let mut r = ::mcp::http_server::RawResponse::json(status, "Error", body);
+            r.content_type = "application/problem+json";
+            r
+        }
+    }
+}
+
+/// The verified WIMSE caller of the delivery being handled, on this thread.
+#[cfg(feature = "wimse")]
+fn wimse_caller() -> Option<crate::wimse::inbound::Caller> {
+    WIMSE_CALLER.with(|c| c.borrow().clone())
+}
+
+impl WebhookHandler {
+    fn handle_inner(
+        &self,
+        req: &::mcp::http_server::RawRequest,
+    ) -> ::mcp::http_server::RawResponse {
         use ::mcp::http_server::RawResponse as R;
         let path = req.path().to_string();
         // An MCP Events webhook binding's route: its own verification, no
@@ -749,17 +897,6 @@ impl ::mcp::http_server::RawHandler for WebhookHandler {
             });
         }
         R::text(404, "Not Found", b"no webhook at this path".to_vec())
-    }
-
-    /// An MCP Events delivery is at most 256 KiB [SEP "Delivery profile"],
-    /// refused `413` before it is read.
-    fn body_limit(&self, _method: &str, path: &str) -> usize {
-        #[cfg(feature = "mcp-events")]
-        if path.starts_with(crate::runtime::mcp_events::hook::PATH_PREFIX) {
-            return crate::runtime::mcp_events::hook::MAX_BODY;
-        }
-        let _ = path;
-        ::mcp::http_server::MAX_BODY
     }
 }
 
@@ -1092,11 +1229,41 @@ impl WebhookHandler {
             .as_ref()
             .and_then(|h| req.header(h))
             .map(str::to_string);
-        let (authority, token_key) = match signed {
+        #[cfg_attr(not(feature = "wimse"), allow(unused_mut))]
+        let (mut authority, token_key) = match signed {
             Some((p, sid, key)) => (Some((p, sid)), key),
             None => (None, None),
         };
-        let payload = self.payload(req, path);
+        #[cfg_attr(not(feature = "wimse"), allow(unused_mut))]
+        let mut payload = self.payload(req, path);
+        // A verified WIMSE caller (RFC 0060 §6): the run knows which
+        // workload asked — `caller.workload`, `caller.trust_domain` — and,
+        // where a `workload` rule names it, acts as that principal.
+        #[cfg(feature = "wimse")]
+        if let Some(c) = wimse_caller() {
+            let named = self.bridge.as_ref().and_then(|b| {
+                let w = crate::a2a::principals::Workload {
+                    id: c.workload.clone(),
+                    trust_domain: c.trust_domain.clone(),
+                    proof: c.proof.to_string(),
+                };
+                match b.resolver().workload_principal(&w, &Default::default()) {
+                    crate::a2a::principals::Resolution::Named(p, _) => Some(p.id),
+                    _ => None,
+                }
+            });
+            payload["caller"] = json!({
+                "workload": c.workload,
+                "trust_domain": c.trust_domain,
+                "proof": c.proof,
+                "principal": named,
+            });
+            if authority.is_none()
+                && let Some(p) = named
+            {
+                authority = Some((p, None));
+            }
+        }
         let (workflow, node, respond_sync) = (
             route.workflow.clone(),
             route.node.clone(),
@@ -1436,6 +1603,7 @@ pub(crate) fn spawn_webhook_listener(
     #[cfg(feature = "oauth")] inbound: Option<Arc<crate::a2a::inbound::Inbound>>,
     #[cfg(feature = "oauth")] sessions: Option<Arc<crate::a2a::oauth::Sessions>>,
     #[cfg(feature = "oauth")] bridge: Option<Arc<super::a2a_server::A2aBridge>>,
+    #[cfg(feature = "wimse")] wimse: Option<Arc<crate::wimse::inbound::Verifier>>,
 ) -> Result<Arc<WebhookHandler>, String> {
     use std::path::Path;
     let webhooks = &settings.webhooks;
@@ -1497,6 +1665,9 @@ pub(crate) fn spawn_webhook_listener(
         sessions,
         #[cfg(feature = "oauth")]
         bridge,
+        #[cfg(feature = "wimse")]
+        wimse,
+        scheme: if tls_scheme { "https" } else { "http" },
     });
     ::mcp::http_server::spawn_accept_raw(
         listener,

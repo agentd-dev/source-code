@@ -612,6 +612,10 @@ pub struct Runtime {
     /// share (RFC 0044 §5.9), when `a2a.inbound_tokens` names an issuer.
     #[cfg(all(feature = "a2a", feature = "oauth"))]
     pub(crate) inbound: Option<Arc<crate::a2a::inbound::Inbound>>,
+    /// The WIMSE verifier the A2A listener and the webhook surface share
+    /// (RFC 0060 §5), when `wimse:` names trust domains or an identity.
+    #[cfg(feature = "wimse")]
+    pub(crate) wimse: Option<Arc<crate::wimse::inbound::Verifier>>,
     /// The person's open consent gates, by id.
     #[cfg(feature = "xaa")]
     pub(crate) consents: BTreeMap<String, super::delegated::ConsentGate>,
@@ -2707,6 +2711,12 @@ impl Runtime {
         // What each allowance has left this period (RFC 0057 §6).
         if !self.settings.security.payments.allowances.is_empty() {
             doc["payments"] = self.allowances_value();
+        }
+        // This workload's WIMSE identity and the trust domains it accepts
+        // (RFC 0060 §6): which identifier, until when, or why none.
+        #[cfg(feature = "wimse")]
+        if let Some(v) = &self.wimse {
+            doc["wimse"] = v.status();
         }
         doc
     }

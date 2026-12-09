@@ -340,6 +340,7 @@ pub const EVENT_FAMILIES: &[&str] = &[
     "wait",
     "webhook",
     "webhooks",
+    "wimse",
     "workflow",
 ];
 

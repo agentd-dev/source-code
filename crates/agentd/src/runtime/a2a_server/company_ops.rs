@@ -112,6 +112,7 @@ pub(super) fn handle(
                 sid: principal.session.as_deref(),
                 trace: None,
                 link: None,
+                workload: None,
             });
             let result = reset.map_err(|e| bad(format!("{op}: {e}")))?;
             rt.company_redial(name);

@@ -69,6 +69,18 @@ pub struct Evidence {
     /// caller it names, or why it names nobody. `None` when the listener
     /// takes no inbound tokens or the bearer is no JWT.
     pub token: Option<Result<TokenId, String>>,
+    /// The workload a verified WIMSE proof or Workload Identity
+    /// Certificate names (RFC 0060 §5).
+    pub workload: Option<Workload>,
+}
+
+/// A verified workload: its identifier, its trust domain, and the proof.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Workload {
+    pub id: String,
+    pub trust_domain: String,
+    /// `http-signature`, `wpt` or `mtls`.
+    pub proof: String,
 }
 
 /// A caller an inbound access token names, as the listener's verifier
@@ -110,6 +122,8 @@ pub enum Via {
     Instance,
     /// An inbound access token from one of `a2a.inbound_tokens`.
     Token,
+    /// A verified WIMSE proof or Workload Identity Certificate (RFC 0060).
+    Workload,
 }
 
 /// Who a request is.
@@ -292,6 +306,14 @@ impl Resolver {
             }
             return Resolution::Named(operator(), Via::Unix);
         }
+        // A verified workload (RFC 0060 §5) is decided by the `workload`
+        // rules alone: the first whose pattern admits it, and whose other
+        // matchers — a certificate's fields, a bearer secret — the request
+        // also meets. One no rule names has no role here: a WIT proves who
+        // a workload is, not that it may call.
+        if let Some(w) = &ev.workload {
+            return self.workload_principal(w, ev);
+        }
         // 1. A bearer decides whenever it is presented to a listener that can
         // check one. A failed bearer is a failed request: falling through to
         // the certificate or the loopback default would make "present any
@@ -313,6 +335,11 @@ impl Resolver {
                     if let Some(secret) = &c.bearer_secret
                         && crate::sha::ct_eq(secret.as_bytes(), token.as_bytes())
                     {
+                        // A workload rule's bearer admits nobody without
+                        // the workload's proof beside it.
+                        if c.matcher.workload.is_some() {
+                            return Resolution::Unauthenticated { presented: true };
+                        }
                         // A rule that also names certificate fields admits the
                         // bearer only beside a certificate they match.
                         let cert_ok = (c.matcher.san.is_none() && c.matcher.sub.is_none())
@@ -376,6 +403,65 @@ impl Resolver {
         }
         // 5.
         Resolution::Unauthenticated { presented: false }
+    }
+
+    /// The principal a verified workload is (RFC 0060 §5): named by the
+    /// first `workload` rule whose pattern admits its identifier and whose
+    /// other matchers the request meets — the rule's `id`, else the
+    /// identifier, under the rule's role — or nobody with a role here.
+    pub fn workload_principal(&self, w: &Workload, ev: &Evidence) -> Resolution {
+        for c in &self.rules {
+            let Some(pattern) = &c.matcher.workload else {
+                continue;
+            };
+            if !workload_matches(pattern, &w.id) {
+                continue;
+            }
+            let m = &c.matcher;
+            let cert_ok = (m.san.is_none() && m.sub.is_none() && m.spki.is_none())
+                || ev
+                    .cert
+                    .as_ref()
+                    .is_some_and(|cert| c.cert_fields_match(cert));
+            let bearer_ok = c.bearer_secret.as_ref().is_none_or(|s| {
+                ev.bearer
+                    .as_deref()
+                    .is_some_and(|b| crate::sha::ct_eq(s.as_bytes(), b.as_bytes()))
+            });
+            if !(cert_ok && bearer_ok) {
+                continue;
+            }
+            let role_name = match c.role {
+                Role::Anonymous => return Resolution::NoRole,
+                Role::Operator => "operator",
+                Role::User => "user",
+                Role::Agent => "agent",
+            };
+            let id = match &c.id {
+                Some(d) => format!("{role_name}:{d}"),
+                None => format!("{role_name}:{}", w.id),
+            };
+            return Resolution::Named(
+                Principal {
+                    id,
+                    role: c.role,
+                    grants: c.grants.clone(),
+                    rate: c.rate.clone(),
+                    budget: c.budget.clone(),
+                    labels: c.labels.clone(),
+                    session: None,
+                    typed: Some(PrincipalRef {
+                        source: Source::Wimse,
+                        issuer: w.trust_domain.clone(),
+                        tenant: None,
+                        stable_id: w.id.clone(),
+                        client: None,
+                    }),
+                },
+                Via::Workload,
+            );
+        }
+        Resolution::NoRole
     }
 
     /// The principal an inbound token names (RFC 0044 §5.9): by the first
@@ -472,6 +558,15 @@ impl Resolver {
                 .iter()
                 .find(|c| c.matcher.uid.is_some() && c.matcher.uid == ev.uid)
                 .filter(|c| c.id.is_some()),
+            Via::Workload => {
+                let w = ev.workload.as_ref()?;
+                self.rules.iter().find(|c| {
+                    c.matcher
+                        .workload
+                        .as_deref()
+                        .is_some_and(|p| workload_matches(p, &w.id))
+                })
+            }
             Via::Session | Via::Implicit | Via::Instance => None,
         }?;
         rule.blocking_wait
@@ -656,6 +751,23 @@ fn operator() -> Principal {
 /// the declared-id charset nor a device-approval name's, so a certificate whose
 /// CN happens to equal a declared id (`deploy-bot`) can never spell
 /// `user:deploy-bot` and inherit that principal's work.
+/// Whether a `workload` pattern admits the identifier `id`: its trust
+/// domain whole and literal, its path by glob (identifier §7.6).
+#[cfg(feature = "wimse")]
+fn workload_matches(pattern: &str, id: &str) -> bool {
+    use crate::wimse::identifier::{Pattern, WorkloadId};
+    match (Pattern::parse(pattern), WorkloadId::parse(id)) {
+        (Ok(p), Ok(id)) => p.matches(&id),
+        _ => false,
+    }
+}
+
+/// Without WIMSE no workload is ever verified.
+#[cfg(not(feature = "wimse"))]
+fn workload_matches(_pattern: &str, _id: &str) -> bool {
+    false
+}
+
 fn principal_id(role: Role, declared: Option<&str>, cert: Option<&CertId>) -> Option<String> {
     let role_name = match role {
         Role::Operator => return Some("operator".into()),

@@ -65,6 +65,7 @@ const OWNED_NAMES: &[&str] = &[
     "command",
     "events",
     "task-annotations",
+    "wimse",
     "interface",
     "jsonrpc-unix",
     "launch",

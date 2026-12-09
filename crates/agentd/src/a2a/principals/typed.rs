@@ -42,6 +42,9 @@ pub enum Source {
     /// An instance child this daemon spawned, over the channel it handed
     /// the child at spawn: `stable_id` is the child's handle.
     Instance,
+    /// A verified WIMSE workload (RFC 0060): `issuer` is its trust domain,
+    /// `stable_id` its Workload Identifier.
+    Wimse,
 }
 
 impl Source {
@@ -56,6 +59,7 @@ impl Source {
             Source::Operator => "operator",
             Source::Autonomous => "autonomous",
             Source::Instance => "instance",
+            Source::Wimse => "wimse",
         }
     }
 }
@@ -185,6 +189,7 @@ impl PrincipalRef {
             Source::Operator => format!("operator:{}", self.stable_id),
             Source::Autonomous => self.stable_id.clone(),
             Source::Instance => format!("instance:{}", self.stable_id),
+            Source::Wimse => format!("workload:{}", self.stable_id),
         }
     }
 }

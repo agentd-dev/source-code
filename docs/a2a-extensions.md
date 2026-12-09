@@ -19,6 +19,7 @@ also the address of its normative specification.
 | [`https://agentd.dev/a2a/ext/task-annotations`](https://agentd.dev/a2a/ext/task-annotations) | profile | always | every answer that carries a Task | agentd's facts about a task, in `Task.metadata` |
 | [`https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1`](https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1) | profile | always | every answer that carries a Task | A2A Structured Input: a gate's answer schema and its answer as tagged DataParts ([below](#structured-input)) |
 | [`https://a2ui.org/a2a-extension/a2ui/v1.0`](https://a2ui.org/a2a-extension/a2ui/v1.0) | profile | always | every answer that carries a Task | A2UI 1.0 surfaces on status messages, and the renderer's actions back ([below](#a2ui)) |
+| [`https://agentd.dev/a2a/ext/wimse`](https://agentd.dev/a2a/ext/wimse) | data-only | while `wimse.trust_domains` names a domain (the `wimse` feature) | no method: the transport verifies it first | the WIMSE proofs the listener verifies — the http-signature profile no A2A scheme names — and the trust domains it accepts |
 
 One custom protocol binding is named by an interface on the card rather than
 activated:
@@ -60,6 +61,7 @@ Each URI is both an identifier and an address.
 | [`https://agentd.dev/a2a/ext/operator/schema.json`](https://agentd.dev/a2a/ext/operator/schema.json) | a call of an operator method, each method's params and result |
 | [`https://agentd.dev/a2a/ext/events/schema.json`](https://agentd.dev/a2a/ext/events/schema.json) | the method's params, each frame, each event kind's `data` |
 | [`https://agentd.dev/a2a/ext/task-annotations/schema.json`](https://agentd.dev/a2a/ext/task-annotations/schema.json) | the object under `metadata[<URI>]` |
+| [`https://agentd.dev/a2a/ext/wimse/schema.json`](https://agentd.dev/a2a/ext/wimse/schema.json) | the `params` of its declaration on the card |
 
 The binary prints the same registry and bundles, with no configuration and
 no network:

@@ -11822,14 +11822,16 @@ pub fn validate(loaded: &Loaded) -> Diagnostics {
                     "a2a.principals[{i}]: match needs one of san | sub | spki | bearer_ref | any | uid | token_iss | workload"
                 ),
             );
-        } else if m.workload.is_some() && set > 1 {
-            // A workload rule admits a verified WIT (RFC 0060); beside a
-            // certificate, token or bearer matcher it would be one rule
-            // admitting by two different proofs.
+        } else if m.workload.is_some() && (m.token_iss.is_some() || m.uid.is_some()) {
+            // A workload rule admits a verified WIMSE caller (RFC 0060 §5),
+            // and AND-s with the certificate fields and a bearer secret the
+            // same request can also carry. An inbound token's rules and a
+            // unix peer's are decided before it and apart from it: beside
+            // them it would never be consulted.
             err(
                 &mut d,
                 format!(
-                    "a2a.principals[{i}]: `workload` matches a verified WIT, so it is the rule's only matcher — write two rules"
+                    "a2a.principals[{i}]: `workload` combines with san | sub | spki | bearer_ref, not with token_iss or uid — write two rules"
                 ),
             );
         } else if m.any && set > 1 {

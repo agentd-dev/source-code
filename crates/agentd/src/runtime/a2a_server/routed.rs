@@ -71,6 +71,11 @@ pub(super) fn match_input(
     let mut caller = claims.clone();
     caller.insert("principal".into(), json!(principal.id));
     caller.insert("labels".into(), json!(principal.labels));
+    // A verified WIMSE caller (RFC 0060 §6): which workload asked.
+    if let Some((workload, trust_domain)) = principal.workload() {
+        caller.insert("workload".into(), json!(workload));
+        caller.insert("trust_domain".into(), json!(trust_domain));
+    }
     json!({
         "message": message,
         "text": text,

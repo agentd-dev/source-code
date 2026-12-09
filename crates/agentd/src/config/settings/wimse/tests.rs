@@ -335,6 +335,41 @@ fn a_workload_principal_is_a_valid_pattern() {
     }
 }
 
+#[cfg(feature = "wimse")]
+#[test]
+fn a_workload_rule_ands_with_certificate_and_bearer_matchers_only() {
+    let p = |m: Value| json!({"a2a": {"principals": [{"id": "p", "role": "agent", "match": m}]}});
+    // The whole configuration's checks, where the matcher rules live.
+    let errors = |doc: Value| -> Vec<String> {
+        let loaded = crate::config::settings::Loaded {
+            settings: settings(doc.clone()),
+            trace: Default::default(),
+            doc: doc.clone(),
+            file_doc: doc,
+            files: Vec::new(),
+            warnings: Vec::new(),
+        };
+        crate::config::settings::validate(&loaded).errors
+    };
+    let w = "spiffe://prod.example.com/agents/*";
+    for ok in [
+        json!({"workload": w, "san": "*.example.com"}),
+        json!({"workload": w, "spki": "ab".repeat(32)}),
+    ] {
+        let errs = errors(p(ok.clone()));
+        assert!(!has(&errs, "`workload` combines"), "{ok}: {errs:?}");
+    }
+    for bad in [
+        json!({"workload": w, "token_iss": "https://idp.example"}),
+        json!({"workload": w, "uid": 0}),
+    ] {
+        let errs = errors(p(bad.clone()));
+        assert!(has(&errs, "`workload` combines"), "{bad}: {errs:?}");
+    }
+    let errs = errors(p(json!({"workload": w, "any": true})));
+    assert!(has(&errs, "rule's only matcher"), "{errs:?}");
+}
+
 #[test]
 fn a_document_chooses_neither_the_identity_files_nor_the_audience() {
     let frag = json!({

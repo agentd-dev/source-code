@@ -349,5 +349,6 @@ fn audit(rt: &Runtime, principal: &Principal, action: &str, target: Value) {
         sid: principal.session.as_deref(),
         trace: None,
         link: None,
+        workload: None,
     });
 }

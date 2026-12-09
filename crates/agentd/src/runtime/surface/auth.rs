@@ -52,13 +52,18 @@ pub struct ListenerAuth {
     pub any_rule: bool,
     /// A caller must present something to be anybody.
     pub required: bool,
+    /// A WIMSE Workload Proof Token is verified (`Authorization: WPT`, RFC
+    /// 0060 §5): `wimse.trust_domains` names a domain and `wimse.proofs`
+    /// takes `wpt`. Set by the card, which reads the `wimse` section.
+    pub wpt: bool,
 }
 
 impl ListenerAuth {
     /// Whether the listener declares any authentication scheme a caller could
     /// present. A unix socket declares none: its authenticator is the kernel.
     pub fn declares_any(&self) -> bool {
-        !self.unix && (self.bearer || self.mtls || self.device || self.login || self.tokens)
+        !self.unix
+            && (self.bearer || self.mtls || self.device || self.login || self.tokens || self.wpt)
     }
 
     /// Whether the listener issues sessions — the device grant, the IdP
@@ -115,7 +120,19 @@ pub fn listener_auth_of(a2a: &A2a) -> ListenerAuth {
         implicit_operator,
         any_rule,
         required: !(implicit_operator || any_rule),
+        wpt: false,
     }
+}
+
+/// Whether the listener verifies a WIMSE Workload Proof Token (RFC 0060 §5):
+/// only a build with WIMSE, over TCP, with a trust domain to verify against.
+pub fn accepts_wpt(s: &Settings) -> bool {
+    cfg!(feature = "wimse")
+        && !s.wimse.trust_domains.is_empty()
+        && s.wimse
+            .proofs
+            .contains(&crate::config::settings::wimse::Proof::Wpt)
+        && !matches!(s.a2a.listen.as_deref().map(Listen::of), Some(Listen::Unix))
 }
 
 /// `a2a.listen`, split into what the posture and the URLs need. Parsed
@@ -334,6 +351,24 @@ pub fn security_of(
             }),
         );
     }
+    // A WIMSE workload presents its WIT and a WPT bound to the request
+    // (draft-ietf-wimse-wpt); the `http-signature` profile is the wimse
+    // extension's to declare, since no A2A scheme names it.
+    if posture.wpt {
+        schemes.insert(
+            "wpt".to_string(),
+            SecurityScheme::HttpAuth(HttpAuthSecurityScheme {
+                scheme: "WPT".into(),
+                description: Some(
+                    "A WIMSE Workload Proof Token (`Authorization: WPT`) beside the workload's \
+                     Workload Identity Token, from a trust domain this agent's wimse extension \
+                     names"
+                        .into(),
+                ),
+                bearer_format: None,
+            }),
+        );
+    }
     if posture.mtls {
         schemes.insert(
             "mtls".to_string(),
@@ -375,6 +410,9 @@ pub fn security_of(
         }
         for t in tokens {
             r.push(all_of(&["mtls", &t.name]));
+        }
+        if posture.wpt {
+            r.push(all_of(&["mtls", "wpt"]));
         }
         r
     } else {

@@ -694,6 +694,7 @@ impl Runtime {
                 sid: None,
                 trace: self.caller_trace(caller).as_ref(),
                 link: None,
+                workload: None,
             });
             return Some(format!(
                 "{what}: refused (mode_mixing): {server} is an agent-mode server tagged sensitive or egress, and this work acts with {principal}'s delegated grant — agentd's own credential there is hidden from it unless the person's template lists {server} in agent_mode_servers"
@@ -710,6 +711,7 @@ impl Runtime {
             sid: None,
             trace: self.caller_trace(caller).as_ref(),
             link: None,
+            workload: None,
         });
         None
     }
@@ -1220,6 +1222,7 @@ impl Runtime {
             sid: None,
             trace: None,
             link: None,
+            workload: None,
         });
         Some(ToolOutcome::Ready(
             Value::String(format!(
@@ -1573,6 +1576,7 @@ impl Runtime {
             sid: None,
             trace: None,
             link: None,
+            workload: None,
         });
     }
 
@@ -1594,6 +1598,7 @@ impl Runtime {
             sid: None,
             trace: None,
             link: None,
+            workload: None,
         });
     }
 
@@ -1615,6 +1620,7 @@ impl Runtime {
             sid: None,
             trace: None,
             link: None,
+            workload: None,
         });
     }
 
@@ -2045,6 +2051,7 @@ impl Runtime {
                 sid: None,
                 trace: None,
                 link: None,
+                workload: None,
             }),
             Note::Catalogue { server, tools } => {
                 let count = tools.len();
@@ -2237,6 +2244,7 @@ impl Runtime {
                         sid: None,
                         trace: None,
                         link: None,
+                        workload: None,
                     };
                     super::audit::chain_record(
                         c,

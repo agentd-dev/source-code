@@ -88,6 +88,14 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   own output schema refuses, so the model got an error instead of its
   instruction. The key is now left out.
 
+- **Fix: preflight's `status` is this agent's own runs only.** The preflight
+  prompt named its intents without defining them, so a capable model filed
+  "which drafts wait for my review?" as `status`, which is answered from the
+  agent's own counts ("Status: 0 runs, 5 conversations") with no turn. The
+  intents are now defined in one table the chat prompt and the decision
+  model share, `status` narrowed to the agent's own runs, tasks or budget;
+  and a `status` that names a tool it needs is answered by a turn.
+
 ## v1.32.0 — the agent asks in a shape, and draws its own interface
 
 - **Security: one request could crash the daemon.** serde_json 1.0.157, for

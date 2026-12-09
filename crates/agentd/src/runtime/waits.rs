@@ -1987,6 +1987,8 @@ impl Runtime {
         #[allow(unused_mut)]
         let mut headers = crate::mcp::auth::resolve_headers(&spec.headers)
             .map_err(|e| format!("{what}: peer headers: {e}"))?;
+        #[allow(unused_mut)]
+        let mut per_request: Option<(String, crate::mcp::a2a_client::PerRequest)> = None;
         // A peer `auth:` block resolves at dial time, to a body-INDEPENDENT
         // bearer (static / oauth2 device-login / spiffe jwt) baked into the
         // static headers: the A2A SDK's client signs nothing per request, so
@@ -2004,7 +2006,26 @@ impl Runtime {
             // A peer's credential is cached under `a2a:<name>`, the target
             // `agentd --login a2a:<name>` writes.
             let target = format!("a2a:{}", peer.name);
-            if let Some(signer) = crate::auth::device::signer_for(&aspec, &target, timeout)
+            // A WIMSE peer gets a WPT made for each request (RFC 0060 §4):
+            // the official A2A client offers no hook over the request it
+            // sends, so no signature and no signed answer.
+            if aspec.kind == "wimse" {
+                #[cfg(feature = "wimse")]
+                {
+                    let spec = aspec
+                        .wimse
+                        .as_ref()
+                        .ok_or_else(|| format!("{what}: peer auth: auth.kind wimse unresolved"))?;
+                    let make = crate::wimse::outbound::per_request(spec, &target, &peer.endpoint)
+                        .map_err(|e| format!("{what}: peer auth: {e}"))?;
+                    per_request = Some((format!("wimse:{target}"), make));
+                }
+                #[cfg(not(feature = "wimse"))]
+                return Err(format!(
+                    "{what}: a2a peer '{}': auth kind `wimse` needs a build with --features wimse",
+                    peer.name
+                ));
+            } else if let Some(signer) = crate::auth::device::signer_for(&aspec, &target, timeout)
                 .map_err(|e| format!("{what}: peer auth: {e}"))?
             {
                 // A credential it cannot produce fails this dial, unsent.
@@ -2017,6 +2038,7 @@ impl Runtime {
         #[allow(unused_mut)]
         let mut auth = crate::mcp::a2a_client::PeerAuth {
             headers,
+            per_request,
             ..Default::default()
         };
         #[cfg(feature = "tls")]

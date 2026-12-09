@@ -586,6 +586,7 @@ pub fn call_extension(
         headers.extend(t.headers());
     }
     headers.extend(auth.headers.iter().cloned());
+    headers.extend(auth.fresh()?);
     framed::to_peer(&ep, &auth, &headers, method, params, deadline)
         .map_err(framed::Failure::into_message)
 }
@@ -701,6 +702,24 @@ pub struct PeerAuth {
     /// read, the send, each poll — so an agentd peer continues the caller's
     /// trace. Not a credential: a card is never cached under it.
     pub trace: Option<crate::obs::trace::TraceContext>,
+    /// Headers made afresh for every request — a WIMSE WPT, which proves
+    /// one request (RFC 0060 §4) — and what they are made of, for the card
+    /// cache's key. `Err` fails the request, unsent.
+    pub per_request: Option<(String, PerRequest)>,
+}
+
+/// Headers made afresh for each request.
+pub type PerRequest =
+    std::sync::Arc<dyn Fn() -> Result<Vec<(String, String)>, String> + Send + Sync>;
+
+impl PeerAuth {
+    /// The headers made for one request.
+    fn fresh(&self) -> Result<Vec<(String, String)>, String> {
+        match &self.per_request {
+            Some((_, make)) => make(),
+            None => Ok(Vec::new()),
+        }
+    }
 }
 
 /// A one-in-flight-request-at-a-time A2A caller: `call(method, params)` → the
@@ -1060,7 +1079,7 @@ impl HttpConn {
     /// extensions it activates (those the peer requires, those the work
     /// offers, plus `marked` — the ones the message itself is marked with),
     /// the hop's W3C trace context, and the peer credential.
-    fn request_headers(&self, marked: &[String]) -> Vec<(String, String)> {
+    fn request_headers(&self, marked: &[String]) -> Result<Vec<(String, String)>, String> {
         let mut out = Vec::new();
         let mut active: Vec<&str> = self.required.iter().map(String::as_str).collect();
         for uri in self.offered.iter().chain(marked) {
@@ -1075,7 +1094,8 @@ impl HttpConn {
             out.extend(t.headers());
         }
         out.extend(self.auth.headers.iter().cloned());
-        out
+        out.extend(self.auth.fresh()?);
+        Ok(out)
     }
 
     /// The `reqwest` client one request goes out on: agentd's TLS
@@ -1135,7 +1155,7 @@ impl HttpConn {
         quiet: Option<Duration>,
     ) -> Result<(A2AClient<JsonRpcTransport>, Watch), String> {
         let (http, watch) = self.http(quiet)?;
-        let present: Arc<dyn CallInterceptor> = Arc::new(Present(self.request_headers(marked)));
+        let present: Arc<dyn CallInterceptor> = Arc::new(Present(self.request_headers(marked)?));
         let client = A2AClient::new(JsonRpcTransport::new(http, self.ep.rpc_url()))
             .with_interceptors(vec![present]);
         Ok((client, watch))
@@ -1229,6 +1249,10 @@ impl HttpConn {
             credential.push_str(v);
             credential.push('\n');
         }
+        if let Some((made_of, _)) = &self.auth.per_request {
+            credential.push_str(made_of);
+            credential.push('\n');
+        }
         Some(format!(
             "{} {}",
             self.ep.origin(),
@@ -1285,7 +1309,7 @@ impl HttpConn {
             ("A2A-Version".to_string(), A2A_PROTOCOL_VERSION.to_string()),
             ("Accept".to_string(), "application/json".to_string()),
         ];
-        headers.extend(self.request_headers(&[]));
+        headers.extend(self.request_headers(&[]).ok()?);
         let url = self.ep.card_url();
         let (body, cache_control) = block(rt, async move {
             let read = async move {

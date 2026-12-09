@@ -272,7 +272,10 @@ impl PaidPeer {
     /// have been acted on; an HTTP 4xx or any other JSON-RPC error is the
     /// peer refusing it.
     fn send(&mut self, params: Value, deadline: Instant) -> Result<Value, Reached> {
-        let headers = self.conn.request_headers(&a2a::extensions_of(&params));
+        let headers = self
+            .conn
+            .request_headers(&a2a::extensions_of(&params))
+            .map_err(Reached::Unsent)?;
         framed::to_peer(
             &self.conn.ep,
             &self.conn.auth,

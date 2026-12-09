@@ -47,6 +47,8 @@ pub struct PeerId {
     /// The leaf certificate's SANs (DNS / URI / IP); a SPIFFE X.509-SVID's
     /// `spiffe://…` arrives here as a URI SAN.
     pub sans: Vec<String>,
+    /// The presented chain, leaf first (DER).
+    pub chain: Vec<Vec<u8>>,
 }
 
 /// How accepted TCP connections are wrapped: plaintext (loopback dev) or TLS
@@ -79,6 +81,7 @@ fn peer_id(stream: &net::tls::ServerTlsStream) -> PeerId {
             cert: true,
             subject: id.subject_cn,
             sans: id.sans,
+            chain: net::tls::peer_chain(stream),
         },
         None => PeerId::default(),
     }
@@ -112,6 +115,10 @@ pub struct RawRequest {
     pub peer_subject: Option<String>,
     /// The verified mTLS leaf SANs (DNS / URI / IP); empty without a client cert.
     pub peer_sans: Vec<String>,
+    /// The verified client certificate chain, leaf first (DER); empty
+    /// without one. What a WIMSE Workload Identity Certificate is checked
+    /// against.
+    pub peer_chain: Vec<Vec<u8>>,
 }
 
 impl RawRequest {
@@ -274,6 +281,7 @@ fn serve_conn_raw<S: Read + Write + Send + 'static>(
         peer_cert: peer.cert,
         peer_subject: peer.subject,
         peer_sans: peer.sans,
+        peer_chain: peer.chain,
     };
     let resp = handler.handle(&raw);
     let _ = write_raw(reader.get_mut(), &resp);

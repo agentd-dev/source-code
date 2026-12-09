@@ -852,6 +852,60 @@ fn a_workload_identity_certificate_is_a_workload_and_two_uri_sans_are_refused() 
     );
 }
 
+#[test]
+fn a_workload_identity_certificate_fires_a_webhook_as_its_workload() {
+    let issuer = Issuer::new(TD);
+    let dir = dir_for(&issuer, None);
+    let cfg = format!(
+        "{COMMON}\
+webhooks:
+  listen: https://127.0.0.1:PORT
+  tls: {{cert: \"{cert}\", key: \"{key}\"}}
+workflows:
+  - name: hook
+    steps:
+      h: {{kind: webhook, path: /hooks/tls, methods: [POST], respond: sync}}
+      f: {{kind: finish, depends_on: [h], status: completed, output: \"from {{{{steps.h.output.caller.workload}}}} by {{{{steps.h.output.caller.proof}}}}\"}}
+wimse:
+  trust_domains: [{{name: {TD}, keys: \"{jwks}\", ca_file: \"{ca}\"}}]
+  audiences: [\"{AUD}\"]
+",
+        cert = fixture("server.pem"),
+        key = fixture("server.key"),
+        jwks = p(dir.path(), "td.jwks"),
+        ca = fixture("wimse-ca.pem"),
+    );
+    let (d, port) = Daemon::start(dir, &cfg);
+    let addr = format!("127.0.0.1:{port}");
+    let ca = std::fs::read(fixture("ca.pem")).unwrap();
+    let call = |cert: &str| {
+        let id = agentd::net::tls::ClientIdentity::from_pem(
+            &std::fs::read(fixture(&format!("{cert}.pem"))).unwrap(),
+            &std::fs::read(fixture(&format!("{cert}.key"))).unwrap(),
+        )
+        .unwrap();
+        let s =
+            agentd::net::tls::connect_with_ca(plain(&addr), "localhost", &ca, Some(&id)).unwrap();
+        exchange(s, &format!("localhost:{port}"), "/hooks/tls", &[], b"{}")
+    };
+    let a = call("wic");
+    assert_eq!(a.status, 200, "{a:?}\n{}", d.read());
+    assert!(
+        a.text()
+            .contains("from spiffe://td.example/agents/tls by mtls"),
+        "{a:?}"
+    );
+    let a = call("wic-two-uris");
+    assert_eq!(a.status, 401, "{a:?}");
+    assert!(
+        d.events("wimse.refused")
+            .iter()
+            .any(|r| r["proof"] == "mtls"),
+        "{}",
+        d.read()
+    );
+}
+
 // ---------------------------------------------------------------------
 // The SPIFFE Workload API.
 

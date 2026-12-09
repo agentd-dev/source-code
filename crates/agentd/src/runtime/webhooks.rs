@@ -721,8 +721,28 @@ impl ::mcp::http_server::RawHandler for WebhookHandler {
                 headers: &req.headers,
                 body: &req.body,
             };
+            // A Workload Identity Certificate (mutual-tls -03): a client
+            // certificate that chains to a trust domain's `ca_file`.
+            let wic = match (!req.peer_chain.is_empty())
+                .then(|| v.workload_of_cert(&req.peer_chain))
+                .flatten()
+            {
+                None => None,
+                Some(Ok(c)) => Some(c),
+                Some(Err(why)) => {
+                    self.log.warn(
+                        "wimse.refused",
+                        json!({"proof": "mtls", "reason": why, "claimed": null}),
+                    );
+                    return ::mcp::http_server::RawResponse::text(
+                        401,
+                        "Unauthorized",
+                        b"the client certificate is refused".to_vec(),
+                    );
+                }
+            };
             let caller = match v.check(&received) {
-                Checked::Absent => None,
+                Checked::Absent => wic,
                 Checked::Verified(c) => Some(c),
                 Checked::Refused { proof, why } => {
                     self.log.warn(
@@ -1630,10 +1650,19 @@ pub(crate) fn spawn_webhook_listener(
             .key
             .as_deref()
             .ok_or("webhooks.tls.key is required for https")?;
-        let tls = crate::net::tls::TlsAcceptor::from_paths(
+        // A WIMSE trust domain's CA (`ca_file`): a Workload Identity
+        // Certificate chains to it, without making a client certificate
+        // required of everyone.
+        #[cfg(feature = "wimse")]
+        let cas: Vec<String> = wimse.as_ref().map(|v| v.ca_files()).unwrap_or_default();
+        #[cfg(not(feature = "wimse"))]
+        let cas: Vec<String> = Vec::new();
+        let wics: Vec<&Path> = cas.iter().map(Path::new).collect();
+        let tls = crate::net::tls::TlsAcceptor::from_paths_with(
             Path::new(cert),
             Path::new(key),
             webhooks.tls.client_ca.as_deref().map(Path::new),
+            &wics,
         )
         .map_err(|e| format!("webhooks tls: {e}"))?;
         ::mcp::http_server::HttpAcceptor::Tls(tls)

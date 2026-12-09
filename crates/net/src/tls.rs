@@ -621,6 +621,17 @@ pub fn peer_presented_cert(stream: &ServerTlsStream) -> bool {
     stream.conn.peer_certificates().is_some()
 }
 
+/// The peer's verified certificate chain as presented, leaf first (DER):
+/// what a Workload Identity Certificate is checked against (WIMSE
+/// mutual-tls). Empty when it presented none.
+pub fn peer_chain(stream: &ServerTlsStream) -> Vec<Vec<u8>> {
+    stream
+        .conn
+        .peer_certificates()
+        .map(|c| c.iter().map(|d| d.as_ref().to_vec()).collect())
+        .unwrap_or_default()
+}
+
 /// The **verified** peer's identity fields (subject CN + SANs) from its mTLS leaf
 /// certificate, so a policy can match the caller to a named principal. `None`
 /// when no client cert was presented; rustls has already verified the chain, so

@@ -5,7 +5,7 @@
 | URI | `https://agentd.dev/a2a/ext/wimse` |
 | Schema | [`https://agentd.dev/a2a/ext/wimse/schema.json`](https://agentd.dev/a2a/ext/wimse/schema.json) (JSON Schema draft 2020-12) |
 | Kind | A2A profile extension: a declaration on the card, no method, no change to a core structure |
-| Required | never |
+| Required | only when an HTTP Message Signature is the listener's only way in |
 | Applies to | no method: the proofs are verified by the transport before any method is read |
 
 This page is the normative specification of the URI above. It is served at
@@ -33,6 +33,11 @@ agent accepts. This extension says both.
 
 The card declares the extension while the instance has a trust domain to
 verify callers against (`wimse.trust_domains`).
+
+The declaration is marked `required` when the listener accepts
+`http-signature`, no `wpt`, and no other scheme the card can name. Then a
+client that cannot sign has no way in, and the card says so instead of
+declaring no requirement at all.
 
 ## Proofs
 
@@ -75,8 +80,11 @@ with the agent's own WIT and key. The signature covers `@status`,
 target (`;req`). Its `wimse-req-nonce` parameter echoes the request's nonce.
 The caller is never sent an unsigned success:
 
-- a streamed answer (`SendStreamingMessage`, `SubscribeToTask`, a run at the
-  AG-UI door) is refused `400`
-  `…#wimse-signed-response-unavailable`;
+- a request that is not answered whole is refused `400`
+  `…#wimse-signed-response-unavailable` before it runs. Only the unary A2A
+  methods and the operator extension's methods are answered whole; a
+  stream (`SendStreamingMessage`, `SubscribeToTask`,
+  `agentd.events/SubscribeToEvents`), a JSON-RPC batch, an unknown method
+  and a run at the AG-UI door are not;
 - an agent with no identity of its own (`signedResponses: false`) refuses
   `501` `…#wimse-signed-response-unsupported`.

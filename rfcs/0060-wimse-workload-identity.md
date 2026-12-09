@@ -290,7 +290,8 @@ every call carries the metadata `workload.spiffe.io: true`. The socket is
 each message replaces the identity or the bundles; a broken stream is
 re-opened with backoff, keeping the last good values until their `exp`.
 `Unimplemented` (no WIT profile) is reported once, plainly. With several
-SVIDs, `spiffe_id` then `hint` picks one; ambiguity is refused at start.
+SVIDs, `spiffe_id` then `hint` picks one; ambiguity is refused at start
+(as built: with no selector the first, the default SVID, is taken; §11).
 The unofficial `spiffe` crate (an individual's; no WIT support) is not
 used.
 
@@ -377,10 +378,37 @@ ML-DSA is refused with a reason (no implementation in `ring`).
   `expires` and a WPT's `exp` are each accepted up to `max_skew` past. The
   test vector N-09b (draft-miao-…-test-vectors-00), expired by one second,
   is refused only with a skew of zero.
-- **A stream asking for a signed answer is refused before it runs.** §5.7
-  answers it `400 wimse-signed-response-unavailable`. As built, this
-  happens before the request does anything (`SendStreamingMessage`,
-  `SubscribeToTask`, a run at the AG-UI door), not after a stream starts.
+- **A request not answered whole is refused before it runs.** §5.7
+  answers a stream `400 wimse-signed-response-unavailable`. As built, this
+  happens before the request does anything, and it goes by an allow-list:
+  only the unary A2A methods and the operator extension's methods are
+  answered whole. A stream (`SendStreamingMessage`, `SubscribeToTask`,
+  `agentd.events/SubscribeToEvents`), a JSON-RPC batch, an unknown method
+  and a run at the AG-UI door are refused.
+- **A workload certificate is judged only as one.** A client certificate
+  that a trust domain's CA issued is never matched by ordinary `san`, `sub`
+  or `spki` rules. If it fails the WIMSE rules, or no longer verifies, the
+  request gets `401`. The URI SAN's trust domain picks the one CA the chain
+  is checked against. `ca_file` is read once at start and used by both the
+  TLS handshake and that check, so it is restart-only, like the rest of
+  `wimse:`.
+- **The replay cache is bounded per workload.** A proof is kept until it
+  expires, and never longer than its largest allowed lifetime plus
+  `max_skew`. Each workload holds at most 4096. Once the whole cache is
+  full, a workload over its fair share is refused, and no one else is. On
+  the A2A listener a proof is claimed only after a `workload` rule names
+  the workload. Header fields are bounded (8 KB, 64 members) before they
+  are parsed.
+- **A WIT-SVID is picked by default.** With several WIT-SVIDs and no
+  `spiffe_id` or `hint`, the first one is taken. That is the Workload API's
+  default SVID.
+- **A signature-only listener requires the extension.** When an HTTP
+  Message Signature is the only way in, the card marks the wimse extension
+  `required`, since no A2A security scheme can say so.
+- **Answer signatures are checked at any status.** A signed error answer
+  is verified as a success would be. Pinning which peer workload must sign
+  an answer (an `auth.peer_workload` pattern) is not built: the answer is
+  checked against the trust domains the peer's section names.
 - **Webhooks check Workload Identity Certificates too.** The webhook
   listener's TLS takes the trust domains' `ca_file` as the A2A listener's
   does, and a raw handler now gets the client's chain to check.

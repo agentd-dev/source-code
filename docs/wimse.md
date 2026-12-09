@@ -103,9 +103,10 @@ wimse:
 agentd holds two streams open, `FetchWITSVID` and `FetchWITBundles`. Each
 message replaces the identity or the trust bundles. A broken stream is opened
 again with backoff, and the last good values are kept until they expire.
-With several WIT-SVIDs, `spiffe_id` and then `hint` pick one. If that still
-leaves more than one, startup refuses. `socket` is `unix:///abs/path` or
-`tcp://ip:port`.
+With several WIT-SVIDs, agentd takes the first, which is the Workload API's
+default SVID, and `wimse.identity.reloaded` names it. To pick another, set
+`spiffe_id`, `hint` or both. A selector that matches more than one SVID, or
+none, is refused. `socket` is `unix:///abs/path` or `tcp://ip:port`.
 
 The WIT profile of the Workload API is *incubating* in the SPIFFE
 specification. SPIRE serves it from 1.16 behind the experimental
@@ -183,7 +184,8 @@ On each request:
 
 **The answer.** With `sign_response`, an answer with no signature, or a bad
 one, fails the call. Without it, an unsigned answer is accepted and a signed
-one is still checked. `sign_response` is for calls answered whole. A streamed
+one is still checked. A signature on an error answer is checked too; only a
+success must be signed. `sign_response` is for calls answered whole. A streamed
 answer (an MCP server's SSE stream) has no `Content-Digest` to sign, so a peer
 refuses it (`wimse-signed-response-unavailable`), and agentd reports that
 plainly.
@@ -269,7 +271,16 @@ in `wimse.proofs` is refused.
   WIT, and `tth` and `oth` the headers they bind. An `oth` entry agentd does
   not know refuses the request.
 - **Replay.** A signature's nonce, or a WPT's `jti`, is remembered for each
-  workload for the proof's lifetime. Seen again, the request is refused.
+  workload until the proof expires, and never longer than its largest
+  allowed lifetime plus `max_skew`. Seen again, the request is refused. On
+  the A2A listener a proof is remembered only once a `workload` rule names
+  the workload, so a workload with no role takes no room. Each workload may
+  hold at most 4096 proofs at a time. When the whole cache (65,536) is full,
+  a workload over its fair share is refused, so one busy or hostile workload
+  locks out only itself.
+- **Size.** `Signature-Input`, `Signature` and `Content-Digest` are each
+  refused past 8 KB, or past 64 members or parameters, before they are
+  parsed.
 
 ### Refusals
 
@@ -291,9 +302,12 @@ with agentd's own WIT and key. The signature covers `@status`,
 method, path and query (`;req`). `wimse-req-nonce` echoes the request's
 nonce. A caller that asked is never sent an unsigned success:
 
-- A request that would be answered with a stream is refused before it runs,
-  with `400 …#wimse-signed-response-unavailable`: `SendStreamingMessage`,
-  `SubscribeToTask`, or a run at the AG-UI door.
+- A request that is not answered whole is refused before it runs, with
+  `400 …#wimse-signed-response-unavailable`. Only the unary A2A methods and
+  the operator extension's methods are answered whole. So
+  `SendStreamingMessage`, `SubscribeToTask`,
+  `agentd.events/SubscribeToEvents`, a JSON-RPC batch, an unknown method
+  and a run at the AG-UI door are all refused.
 - An agentd with no `wimse.identity` refuses with
   `501 …#wimse-signed-response-unsupported`.
 
@@ -302,12 +316,20 @@ nonce. A caller that asked is never sent an unsigned success:
 A trust domain's `ca_file` is added to the listener's TLS. A client
 certificate is then not required of every caller, but one that chains to
 that CA is held to the WIMSE mutual-TLS rules. It must have exactly one URI
-SAN, a valid identifier, and that identifier's own trust domain must be the
-one whose CA it chains to. Such a caller is a workload, matched by `workload`
-rules like a WIT. A certificate that breaks the rules gets `401`. A
-certificate from any other CA is checked and matched as before, by `san`,
-`sub` and `spki`. This holds on the A2A listener and on the webhook
-listener alike.
+SAN and a valid identifier. The identifier's trust domain picks the CA it is
+checked against, and the chain must verify to that CA. Such a caller is a
+workload, matched by `workload` rules like a WIT.
+
+A certificate issued by a trust domain's CA is only ever judged as a
+workload certificate. If it breaks a rule, or no longer verifies (it has
+expired, say), the request gets `401`. It is never matched by `san`, `sub`
+or `spki` rules instead. Only a certificate from `a2a.tls.client_ca` is
+matched by those rules.
+
+`ca_file` is read once, at start, and used for both the handshake and that
+check. Changing it needs a restart, like the rest of `wimse:`. This holds on
+the A2A listener and on the webhook listener alike. On the webhook listener
+the request's bearer and certificate are passed to the `workload` rules too.
 
 ## Who a workload is
 
@@ -416,7 +438,9 @@ how to reach it as a workload:
 
 - an `HTTPAuthSecurityScheme` with `scheme: WPT`, when `wpt` is accepted;
 - the extension
-  [`https://agentd.dev/a2a/ext/wimse`](ext/wimse.md), never required. It
+  [`https://agentd.dev/a2a/ext/wimse`](ext/wimse.md). It is required only
+  when an HTTP Message Signature is the listener's only way in, since no
+  A2A security scheme can say so. It
   declares the proofs accepted, the trust domains, and whether signed answers
   are available. A2A's security schemes cannot name an RFC 9421 signature,
   and this extension fills that gap.

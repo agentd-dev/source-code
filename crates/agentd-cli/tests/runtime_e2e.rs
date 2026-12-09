@@ -352,6 +352,38 @@ fn a_conversation_turn_runs_preflight_skills_and_knowledge_context() {
     );
 }
 
+/// A `status` that names a tool it needs is a question about what the tool
+/// knows: "which drafts wait for my review?" was answered with this agent's
+/// run count. Its turn answers it.
+#[test]
+fn a_status_that_needs_a_tool_is_answered_by_a_turn() {
+    let mock = common::spawn_mock_mcp("mock://noop", false);
+    let llm = spawn_mock_llm(&serde_json::json!({
+        "turns": [{"content": "two drafts wait for you"}],
+        "match": [
+            {"when_contains": "PREFLIGHT", "content": {"intent": "status", "needs_plan": false, "risk": "low", "tools_needed": ["desk_pending"]}, "delay_ms": 0}
+        ]
+    }));
+    let cfg = conversation_config(&llm.uri, &mock.uri(), "");
+    let inbox = write_inbox(&serde_json::json!([
+        {"kind": "a2a_message", "principal": "user:bob", "payload": {"context_id": "c9", "text": "which drafts wait for my review?"}}
+    ]));
+    let out = run_agentd(&cfg, &[("AGENTD_TEST_INBOX_FILE", &inbox)]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stderr:\n{stderr}");
+    let replies = events(&stderr, "turn.reply");
+    assert!(
+        replies.iter().all(|r| r["deterministic"] != true),
+        "a tool-needing status was answered with a run count: {stderr}"
+    );
+    assert!(
+        replies
+            .iter()
+            .any(|r| r["text"] == "two drafts wait for you"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn a_status_intent_is_answered_deterministically_and_the_root_can_delegate() {
     let mock = common::spawn_mock_mcp("mock://noop", false);

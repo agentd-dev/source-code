@@ -56,6 +56,30 @@ pub(crate) struct TurnLaunch {
     pub trace: Option<TraceContext>,
 }
 
+/// Preflight's intents and what each means, for the chat prompt and the
+/// decision model alike. `status` is narrow on purpose: it is answered from
+/// this agent's own counts without a model turn, so a question about
+/// anything else must not land there.
+const PREFLIGHT_INTENTS: &[(&str, &str)] = &[
+    ("chat", "a remark or small talk that needs no action"),
+    (
+        "question",
+        "a question to answer — about anything in the world or anything the agent's tools can look up, \
+however it is worded",
+    ),
+    (
+        "status",
+        "the asker wants THIS agent's own runs, tasks or budget, and nothing else",
+    ),
+    ("command", "an instruction to run one specific operation"),
+    ("task", "work that takes several steps or tools"),
+    (
+        "steer",
+        "a correction or change of direction for work in progress",
+    ),
+    ("clarify", "too ambiguous to act on without asking"),
+];
+
 impl Runtime {
     // ---- prompt building -------------------------------------------------------
 
@@ -769,11 +793,16 @@ answers the message — from the routes below"
             )
         };
         let system = format!(
-            "PREFLIGHT. You triage an incoming message for {} before it is answered. Classify the intent \
-(chat | question | status | command | task | steer | clarify), decide whether a short working plan is needed \
+            "PREFLIGHT. You triage an incoming message for {} before it is answered. Classify the intent, one of:\n{}\n\
+Decide whether a short working plan is needed \
 (needs_plan + plan items), list clarifying questions if the request is ambiguous, rate the risk, {last_task}. \
 Reply with ONLY one JSON object matching the schema.{route_block}\n\nWorkflows: {}\n{}\n{}",
             self.instance,
+            PREFLIGHT_INTENTS
+                .iter()
+                .map(|(k, v)| format!("- {k}: {v}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
             workflows.join(", "),
             catalogue,
             plan_block
@@ -1022,8 +1051,13 @@ Reply with ONLY one JSON object matching the schema.{route_block}\n\nWorkflows: 
                 }
                 // Short-circuits: `status` is answered deterministically; `clarify`
                 // asks back without acting.
+                // A `status` that names a tool it needs is a question about
+                // something the tool knows, not about this agent's runs: the
+                // turn answers it (a status reply here answered "what is
+                // waiting for my review?" with a run count).
+                let tools_needed = v["tools_needed"].as_array().is_some_and(|t| !t.is_empty());
                 match intent.as_str() {
-                    "status" => {
+                    "status" if !tools_needed => {
                         // The asker's own view, and a count of only that.
                         let status = self.status_for(job.principal.as_deref());
                         let text = super::reactor::status_summary(&status);
@@ -2066,18 +2100,7 @@ fn preflight_questions(
             "intent".to_string(),
             Question::Choice {
                 instructions: "What does the message ask of the agent?".into(),
-                options: options(&[
-                    ("chat", "a remark or small talk that needs no action"),
-                    ("question", "a question to answer from what is known"),
-                    ("status", "a request for the agent's own status or progress"),
-                    ("command", "an instruction to run one specific operation"),
-                    ("task", "work that takes several steps or tools"),
-                    (
-                        "steer",
-                        "a correction or change of direction for work in progress",
-                    ),
-                    ("clarify", "too ambiguous to act on without asking"),
-                ]),
+                options: options(PREFLIGHT_INTENTS),
             },
         ),
         (

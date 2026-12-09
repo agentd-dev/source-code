@@ -88,9 +88,12 @@ fn pick_takes_the_one_the_selector_names() {
             .spiffe_id,
         a.spiffe_id
     );
-    // Two and no selector: ambiguous.
-    let e = pick(&both, &Selector::default()).unwrap_err();
-    assert!(e.contains("ambiguous"), "{e}");
+    // Two and no selector: the first, the Workload API's default SVID
+    // (finding 6g: this was refused).
+    assert_eq!(
+        pick(&both, &Selector::default()).unwrap().spiffe_id,
+        a.spiffe_id
+    );
     // By SPIFFE ID, compared normalised.
     let sel = Selector {
         spiffe_id: Some("spiffe://TD.example/b".into()),
@@ -206,21 +209,20 @@ fn a_refused_identity_keeps_the_last_good_one() {
 }
 
 #[test]
-fn the_selector_picks_and_ambiguity_is_refused() {
+fn the_selector_picks_and_the_default_is_the_first() {
     let d = dir();
     let mock = MockWorkloadApi::unix(&d.path().join("agent.sock")).unwrap();
     mock.set_svids(vec![
         svid("spiffe://td.example/a", "internal", "a", false),
         svid("spiffe://td.example/b", "external", "b", false),
     ]);
-    // No selector: ambiguous, and no identity.
+    // No selector: the first, the Workload API's default SVID.
     let api = WorkloadApi::start(mock.socket(), Selector::default(), false, None).unwrap();
-    let e = api.wait_ready(WAIT).unwrap_err();
-    assert!(e.contains("ambiguous"), "{e}");
-    assert!(matches!(
-        api.current(NOW),
-        Err(IdentityError::NotLoaded(why)) if why.contains("ambiguous")
-    ));
+    api.wait_ready(WAIT).unwrap();
+    assert_eq!(
+        api.current(NOW).unwrap().id.to_string(),
+        "spiffe://td.example/a"
+    );
     drop(api);
     // By SPIFFE ID, which is also sent with the request.
     let sel = Selector {

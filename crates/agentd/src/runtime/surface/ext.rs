@@ -316,7 +316,10 @@ pub struct Declaration {
     pub ext: Ext,
     /// A client that does not activate a required extension is refused with
     /// `-32008` on every method it applies to. None of agentd's is: each is
-    /// something a client may ignore and still converse.
+    /// something a client may ignore and still converse. (The card alone
+    /// marks the wimse extension `required` when a WIMSE signature is the
+    /// listener's only way in; it applies to no method, so nothing is
+    /// refused by it — the transport's proof check is the gate.)
     pub required: bool,
 }
 

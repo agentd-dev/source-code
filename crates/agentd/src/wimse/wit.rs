@@ -147,7 +147,7 @@ impl Anchors {
 }
 
 /// A verified Workload Identity Token.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Wit {
     /// The token as received: the `Workload-Identity-Token` value, and
     /// what `wth` hashes. Never logged.
@@ -163,6 +163,24 @@ pub struct Wit {
     pub nbf: Option<u64>,
     pub jti: Option<String>,
     pub iss: Option<String>,
+}
+
+impl std::fmt::Debug for Wit {
+    /// Everything but the token itself, which is a credential's half and
+    /// never formatted.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Wit")
+            .field("raw", &"<redacted>")
+            .field("id", &self.id)
+            .field("trust_domain", &self.trust_domain)
+            .field("cnf", &self.cnf)
+            .field("exp", &self.exp)
+            .field("iat", &self.iat)
+            .field("nbf", &self.nbf)
+            .field("jti", &self.jti)
+            .field("iss", &self.iss)
+            .finish()
+    }
 }
 
 /// The parts of a WIT read without checking its signature: agentd's own,
@@ -553,5 +571,20 @@ pub(crate) mod tests {
         let w = read_unverified(&t).unwrap();
         assert_eq!(w.id.normalized(), "wimse://td.example/me");
         assert!(w.cnf.same_key(cnf.public()));
+    }
+
+    /// Finding 6j: a verified WIT's `Debug` printed the token.
+    #[test]
+    fn the_debug_form_of_a_wit_holds_no_token() {
+        let (iss, a) = issuer("td.example", Alg::Es256);
+        let cnf = crate::wimse::jose::tests::key(Alg::Es256);
+        let t = mint(&iss, "wimse://td.example/me", &cnf);
+        let w = verify(&t, &a, 1_795_000_000, 60).unwrap();
+        let d = format!("{w:?}");
+        assert!(
+            !d.contains(&t) && !d.contains(t.split('.').nth(1).unwrap()),
+            "{d}"
+        );
+        assert!(d.contains("wimse://td.example/me"), "{d}");
     }
 }

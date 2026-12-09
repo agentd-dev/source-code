@@ -182,8 +182,13 @@ impl PublicKey {
         {
             return Err(format!("the JWK's use is {u}, not sig"));
         }
-        if jwk.get("d").is_some() {
-            return Err("a public JWK carries no private member d".into());
+        // EC and OKP keep the private key in `d`; RSA also in its CRT
+        // members (RFC 7518 §6.3.2). A public JWK carries none of them.
+        if let Some(m) = ["d", "p", "q", "dp", "dq", "qi", "oth"]
+            .into_iter()
+            .find(|m| jwk.get(m).is_some())
+        {
+            return Err(format!("a public JWK carries no private member {m}"));
         }
         if !alg.fits(jwk) {
             return Err(format!(
@@ -720,6 +725,23 @@ pub(crate) mod tests {
         assert!(SigningKey::parse(RSA_JWK, Alg::Rs256).is_ok());
         assert!(SigningKey::parse(RSA_PEM, Alg::Rs256).is_ok());
         assert!(SigningKey::parse("garbage", Alg::Rs256).is_err());
+    }
+
+    /// Finding 6h: an RSA JWK's private key also lives in its CRT
+    /// members; a "public" RSA JWK carrying any of them was taken.
+    #[test]
+    fn a_public_rsa_jwk_with_a_private_member_is_refused() {
+        let private: Value = serde_json::from_str(RSA_JWK).unwrap();
+        let mut public = json!({"kty": "RSA", "n": private["n"], "e": private["e"]});
+        assert!(PublicKey::from_jwk(&public, Alg::Ps256).is_ok());
+        for m in ["p", "q", "dp", "dq", "qi"] {
+            public[m] = private[m].clone();
+            let e = PublicKey::from_jwk(&public, Alg::Ps256).unwrap_err();
+            assert!(e.contains(m), "{m}: {e}");
+            public.as_object_mut().unwrap().remove(m);
+        }
+        public["oth"] = json!([]);
+        assert!(PublicKey::from_jwk(&public, Alg::Ps256).is_err());
     }
 
     #[test]

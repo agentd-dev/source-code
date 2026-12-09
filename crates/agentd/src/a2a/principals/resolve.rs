@@ -410,27 +410,7 @@ impl Resolver {
     /// other matchers the request meets — the rule's `id`, else the
     /// identifier, under the rule's role — or nobody with a role here.
     pub fn workload_principal(&self, w: &Workload, ev: &Evidence) -> Resolution {
-        for c in &self.rules {
-            let Some(pattern) = &c.matcher.workload else {
-                continue;
-            };
-            if !workload_matches(pattern, &w.id) {
-                continue;
-            }
-            let m = &c.matcher;
-            let cert_ok = (m.san.is_none() && m.sub.is_none() && m.spki.is_none())
-                || ev
-                    .cert
-                    .as_ref()
-                    .is_some_and(|cert| c.cert_fields_match(cert));
-            let bearer_ok = c.bearer_secret.as_ref().is_none_or(|s| {
-                ev.bearer
-                    .as_deref()
-                    .is_some_and(|b| crate::sha::ct_eq(s.as_bytes(), b.as_bytes()))
-            });
-            if !(cert_ok && bearer_ok) {
-                continue;
-            }
+        if let Some(c) = self.workload_rule(w, ev) {
             let role_name = match c.role {
                 Role::Anonymous => return Resolution::NoRole,
                 Role::Operator => "operator",
@@ -462,6 +442,29 @@ impl Resolver {
             );
         }
         Resolution::NoRole
+    }
+
+    /// The rule that names workload `w`: the first whose pattern admits
+    /// its identifier and whose other matchers — a certificate's fields, a
+    /// bearer secret — `ev` also meets.
+    fn workload_rule(&self, w: &Workload, ev: &Evidence) -> Option<&Compiled> {
+        self.rules.iter().find(|c| {
+            let m = &c.matcher;
+            let Some(pattern) = &m.workload else {
+                return false;
+            };
+            let cert_ok = (m.san.is_none() && m.sub.is_none() && m.spki.is_none())
+                || ev
+                    .cert
+                    .as_ref()
+                    .is_some_and(|cert| c.cert_fields_match(cert));
+            let bearer_ok = c.bearer_secret.as_ref().is_none_or(|s| {
+                ev.bearer
+                    .as_deref()
+                    .is_some_and(|b| crate::sha::ct_eq(s.as_bytes(), b.as_bytes()))
+            });
+            workload_matches(pattern, &w.id) && cert_ok && bearer_ok
+        })
     }
 
     /// The principal an inbound token names (RFC 0044 §5.9): by the first
@@ -558,15 +561,8 @@ impl Resolver {
                 .iter()
                 .find(|c| c.matcher.uid.is_some() && c.matcher.uid == ev.uid)
                 .filter(|c| c.id.is_some()),
-            Via::Workload => {
-                let w = ev.workload.as_ref()?;
-                self.rules.iter().find(|c| {
-                    c.matcher
-                        .workload
-                        .as_deref()
-                        .is_some_and(|p| workload_matches(p, &w.id))
-                })
-            }
+            // The rule that named it, its other matchers included.
+            Via::Workload => self.workload_rule(ev.workload.as_ref()?, ev),
             Via::Session | Via::Implicit | Via::Instance => None,
         }?;
         rule.blocking_wait
@@ -875,6 +871,44 @@ mod tests {
                 SessionCheck::Invalid
             }
         }
+    }
+
+    /// Finding 6b: a workload's `blocking_wait` is its naming rule's. Two
+    /// rules admit the same workload, the first only beside a certificate
+    /// SAN the request lacks: the second names it, and its wait applies —
+    /// not the first's, which a pattern match alone picked.
+    #[cfg(feature = "wimse")]
+    #[test]
+    fn a_workloads_blocking_wait_is_the_rule_that_named_it() {
+        let settings = a2a(json!({
+            "listen": "https://127.0.0.1:0",
+            "tls": {"client_ca": "ca.pem"},
+            "principals": [
+                {"match": {"workload": "spiffe://td/*", "san": "gw.example"}, "role": "agent",
+                 "id": "via-gw", "blocking_wait": "5s"},
+                {"match": {"workload": "spiffe://td/*"}, "role": "agent", "id": "direct",
+                 "blocking_wait": "9s"}
+            ]
+        }));
+        let r = Resolver::build(&settings, &secrets).unwrap();
+        let ev = Evidence {
+            workload: Some(Workload {
+                id: "spiffe://td/billing".into(),
+                trust_domain: "td".into(),
+                proof: "wpt".into(),
+            }),
+            ..ev(None, cert(&["other.example"], None))
+        };
+        let got = r.resolve(&ev, false, None);
+        let (id, via) = named(&got);
+        assert_eq!((id, via), ("agent:direct", Via::Workload));
+        let Resolution::Named(p, _) = &got else {
+            unreachable!()
+        };
+        assert_eq!(
+            r.blocking_wait_of(&ev, p, via),
+            Some(std::time::Duration::from_secs(9))
+        );
     }
 
     /// A certificate rule naming a key admits that key alone, whatever else

@@ -84,9 +84,12 @@ pub(super) fn card_served(
     workflows: &BTreeMap<String, Arc<Workflow>>,
     view: CardView<'_>,
 ) -> Value {
-    let posture = serving
-        .map(|s| s.bridge.resolver().posture())
-        .unwrap_or_else(|| listener_auth_of(&settings.a2a));
+    let posture = crate::runtime::surface::auth::with_wimse(
+        serving
+            .map(|s| s.bridge.resolver().posture())
+            .unwrap_or_else(|| listener_auth_of(&settings.a2a)),
+        settings,
+    );
     let url = serving
         .map(|s| s.advertised_url.clone())
         .or_else(|| crate::runtime::surface::auth::configured_url(settings))
@@ -215,10 +218,7 @@ fn agent_card_of(
     view: CardView<'_>,
     tokens: &[TokenScheme],
 ) -> Value {
-    let posture = ListenerAuth {
-        wpt: crate::runtime::surface::auth::accepts_wpt(settings),
-        ..posture
-    };
+    let posture = crate::runtime::surface::auth::with_wimse(posture, settings);
     let security = security_of(
         &posture,
         origin_of(advertised_url).as_deref(),
@@ -237,6 +237,16 @@ fn agent_card_of(
         "tags": ["conversation"],
     })];
     let mut extensions = declarations(settings);
+    // With a WIMSE signature the only way in, no A2A scheme can say so: the
+    // wimse extension is then required — what a caller must speak to be
+    // anybody here — rather than the card advertising no requirement.
+    if posture.signature && security.is_none() {
+        for ext in &mut extensions {
+            if ext["uri"] == crate::runtime::surface::WIMSE_EXTENSION {
+                ext["required"] = json!(true);
+            }
+        }
+    }
     if let CardView::Extended(caller) = view {
         skills.extend(
             workflows
@@ -989,6 +999,44 @@ mod tests {
     /// The card used to declare no scheme at all while the listener demanded
     /// a bearer, a client certificate or a session token, and advertised an
     /// extended card on a listener where nobody could authenticate to read one.
+    /// Finding 6f: a listener whose only way in is a WIMSE signature
+    /// declared no requirement at all — the card read as open to anyone.
+    /// It now requires the wimse extension; with WPT too, the WPT scheme
+    /// says it and the extension stays optional.
+    #[cfg(feature = "wimse")]
+    #[test]
+    fn a_signature_only_listener_requires_the_wimse_extension() {
+        let mut s = settings(json!({"listen": "https://0.0.0.0:8443", "url": "https://a.example"}));
+        s.wimse = serde_json::from_value(json!({
+            "trust_domains": [{"name": "td.example", "keys": "td.jwks"}],
+            "audiences": ["https://a.example"],
+            "proofs": ["http-signature"],
+        }))
+        .unwrap();
+        let wimse = |c: &Value| {
+            c["capabilities"]["extensions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["uri"] == crate::runtime::surface::WIMSE_EXTENSION)
+                .cloned()
+                .unwrap()
+        };
+        let c = card(&s, &no_workflows(), CardView::Public);
+        assert_eq!(wimse(&c)["required"], json!(true), "{c}");
+        assert_fixpoint(&c, "signature only");
+        assert!(
+            crate::runtime::surface::auth::with_wimse(listener_auth_of(&s.a2a), &s).declares_any()
+        );
+        s.wimse.proofs = vec![
+            crate::config::settings::wimse::Proof::HttpSignature,
+            crate::config::settings::wimse::Proof::Wpt,
+        ];
+        let c = card(&s, &no_workflows(), CardView::Public);
+        assert!(wimse(&c).get("required").is_none(), "{c}");
+        assert!(c["securitySchemes"].get("wpt").is_some(), "{c}");
+    }
+
     #[test]
     fn card_security_matrix() {
         let mut rows = crate::runtime::surface::auth::tests::postures();

@@ -22,8 +22,9 @@
 //! SPIRE before 1.16, or without `enable_wit_svids`) is reported once,
 //! plainly, and asked again at the longest backoff.
 //!
-//! With several WIT-SVIDs, `spiffe_id` then `hint` picks one; more than one
-//! left is ambiguous and refused, as is none.
+//! With several WIT-SVIDs and no selector, the first is taken (the Workload
+//! API's default SVID); `spiffe_id` then `hint` pick another, and a
+//! selector that leaves more than one, or none, is refused.
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
@@ -162,6 +163,9 @@ pub fn pick<'a>(svids: &'a [WitSvid], sel: &Selector) -> Result<&'a WitSvid, Str
         .collect();
     match left.as_slice() {
         [one] => Ok(one),
+        // No selector: the first is the default SVID, as the SPIFFE
+        // Workload API has it (`wimse.identity.reloaded` names which).
+        [first, ..] if sel.spiffe_id.is_none() && sel.hint.is_none() => Ok(first),
         [] => Err(format!(
             "the Workload API offered {} WIT-SVID(s) and none is {}",
             svids.len(),

@@ -56,6 +56,9 @@ pub struct ListenerAuth {
     /// 0060 §5): `wimse.trust_domains` names a domain and `wimse.proofs`
     /// takes `wpt`. Set by the card, which reads the `wimse` section.
     pub wpt: bool,
+    /// A WIMSE HTTP Message Signature is verified (RFC 0060 §5): no A2A
+    /// scheme names it, so the wimse extension declares it. Set like `wpt`.
+    pub signature: bool,
 }
 
 impl ListenerAuth {
@@ -63,7 +66,13 @@ impl ListenerAuth {
     /// present. A unix socket declares none: its authenticator is the kernel.
     pub fn declares_any(&self) -> bool {
         !self.unix
-            && (self.bearer || self.mtls || self.device || self.login || self.tokens || self.wpt)
+            && (self.bearer
+                || self.mtls
+                || self.device
+                || self.login
+                || self.tokens
+                || self.wpt
+                || self.signature)
     }
 
     /// Whether the listener issues sessions — the device grant, the IdP
@@ -121,7 +130,29 @@ pub fn listener_auth_of(a2a: &A2a) -> ListenerAuth {
         any_rule,
         required: !(implicit_operator || any_rule),
         wpt: false,
+        signature: false,
     }
+}
+
+/// `posture` with what the `wimse` section adds: the WIMSE proofs the
+/// listener verifies, which `a2a` alone cannot say.
+pub fn with_wimse(posture: ListenerAuth, s: &Settings) -> ListenerAuth {
+    ListenerAuth {
+        wpt: accepts_wpt(s),
+        signature: accepts_signature(s),
+        ..posture
+    }
+}
+
+/// Whether the listener verifies a WIMSE HTTP Message Signature: as
+/// [`accepts_wpt`], for `http-signature`.
+pub fn accepts_signature(s: &Settings) -> bool {
+    cfg!(feature = "wimse")
+        && !s.wimse.trust_domains.is_empty()
+        && s.wimse
+            .proofs
+            .contains(&crate::config::settings::wimse::Proof::HttpSignature)
+        && !matches!(s.a2a.listen.as_deref().map(Listen::of), Some(Listen::Unix))
 }
 
 /// Whether the listener verifies a WIMSE Workload Proof Token (RFC 0060 §5):

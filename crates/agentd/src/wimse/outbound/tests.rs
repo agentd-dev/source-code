@@ -377,3 +377,33 @@ fn the_debug_form_names_no_secret() {
     let d = format!("{s:?}");
     assert!(d.contains("mcp:svc") && !d.contains("BEGIN"), "{d}");
 }
+
+/// Finding 6e: any status but a success was accepted without a look at
+/// its signature. A present signature is checked whatever the status; an
+/// unsigned error answer is still fine.
+#[test]
+fn an_error_answer_with_a_bad_signature_is_refused() {
+    let w = world(Proof::HttpSignature, true, 3600);
+    let s = signer(&w.spec, "mcp:svc").unwrap();
+    let added = s.sign_outgoing(&outgoing(&[])).unwrap();
+    let sent = owned(&[], &added);
+    let refs: Vec<(&str, &str)> = sent.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let req = outgoing(&refs);
+    let body = br#"{"error":"nope"}"#;
+    // Signed as a 200, presented as a 500: the signature covers @status.
+    let good = signed_answer(&w, &sent, body, None);
+    let at = |h: &[(String, String)], b: &[u8]| {
+        s.check_answer(
+            &req,
+            &Incoming {
+                status: 500,
+                headers: h,
+                body: Some(b),
+            },
+        )
+    };
+    assert!(at(&good, body).is_err());
+    assert!(at(&good, b"{\"tampered\":1}").is_err());
+    let plain = vec![("content-type".to_string(), "application/json".to_string())];
+    at(&plain, body).unwrap();
+}

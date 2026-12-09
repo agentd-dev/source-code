@@ -205,22 +205,24 @@ impl WimseSigner {
     /// Check an answer to `sent` (http-signature §3.3).
     pub fn check(&self, sent: &Outgoing<'_>, answer: &Incoming<'_>) -> Result<(), String> {
         let asked = self.spec.proof == Proof::HttpSignature && self.spec.sign_response;
-        if !(200..300).contains(&answer.status) {
-            if answer
+        let success = (200..300).contains(&answer.status);
+        if !success
+            && answer
                 .body
                 .is_some_and(|b| String::from_utf8_lossy(b).contains(SIGNED_RESPONSE_UNAVAILABLE))
-            {
-                return Err(format!(
-                    "{}: the peer cannot sign this answer ({SIGNED_RESPONSE_UNAVAILABLE}): a streamed answer carries no Content-Digest — sign_response is for calls answered whole",
-                    self.target
-                ));
-            }
-            return Ok(());
+        {
+            return Err(format!(
+                "{}: the peer cannot sign this answer ({SIGNED_RESPONSE_UNAVAILABLE}): a streamed answer carries no Content-Digest — sign_response is for calls answered whole",
+                self.target
+            ));
         }
+        // A present signature is verified whatever the status: an error
+        // answer signed wrongly is as forged as a success. Only a success
+        // must be signed when one was asked for.
         let selected = httpsig::select(answer.headers)
             .map_err(|e| format!("{}: the answer's signature: {e}", self.target))?;
         if selected.is_none() {
-            return if asked {
+            return if asked && success {
                 Err(format!(
                     "{}: the answer is not signed, and sign_response asks that it is",
                     self.target

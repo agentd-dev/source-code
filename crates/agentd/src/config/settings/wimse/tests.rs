@@ -370,6 +370,31 @@ fn a_workload_rule_ands_with_certificate_and_bearer_matchers_only() {
     assert!(has(&errs, "rule's only matcher"), "{errs:?}");
 }
 
+/// A trust domain is client authentication on a public listener, as an
+/// inbound-token issuer is: a caller with no proof is nobody.
+#[test]
+fn a_trust_domain_authenticates_a_public_listener() {
+    let errors = |doc: Value| -> Vec<String> {
+        let loaded = crate::config::settings::Loaded {
+            settings: settings(doc.clone()),
+            trace: Default::default(),
+            doc: doc.clone(),
+            file_doc: doc,
+            files: Vec::new(),
+            warnings: Vec::new(),
+        };
+        crate::config::settings::validate(&loaded).errors
+    };
+    let a2a = json!({"listen": "https://0.0.0.0:8443", "url": "https://agent.example:8443",
+        "tls": {"cert": "c.pem", "key": "k.pem"}});
+    let errs = errors(json!({"a2a": a2a}));
+    assert!(has(&errs, "needs client auth"), "{errs:?}");
+    let errs = errors(json!({"a2a": a2a, "wimse": {
+        "trust_domains": [{"name": "prod.example.com", "keys": "/etc/wimse/prod.jwks"}],
+        "audiences": ["https://agent.example:8443"]}}));
+    assert!(!has(&errs, "needs client auth"), "{errs:?}");
+}
+
 #[test]
 fn a_document_chooses_neither_the_identity_files_nor_the_audience() {
     let frag = json!({

@@ -29,7 +29,7 @@ agentd -c app.yaml --validate-config
 ```text
 {"event":"config.invalid","msg":"store.kind is none but the instance is long-lived (serves A2A / webhooks / a goal watchdog / has a loop|schedule|subscribe|signal|event|stream|correlate|a2a|webhook start node) — configure a durable store (store.kind: file | mcp | http), or drop store.kind to get the local file store by default"}
 {"event":"config.invalid","msg":"a2a.listen is https:// but a2a.tls.cert / a2a.tls.key are not set"}
-{"event":"config.invalid","msg":"a2a.listen on a non-loopback address needs client auth: a2a.bearer, a2a.inbound_tokens or a2a.tls.client_ca (mTLS — then EVERY caller needs a client certificate, bearer-only included)"}
+{"event":"config.invalid","msg":"a2a.listen on a non-loopback address needs client auth: a2a.bearer, a2a.inbound_tokens, wimse.trust_domains or a2a.tls.client_ca (mTLS — then EVERY caller needs a client certificate, bearer-only included)"}
 {"event":"config.invalid","msg":"a2a.cors.origins: \"https://ops.example.com/\": an origin has no path, query or fragment (want scheme://host[:port])"}
 {"event":"config.invalid","msg":"config file: intelligence.token carries an inline credential; use {{secret:NAME}} / {{secret-file:PATH}} (or set it from env/flag)"}
 ```

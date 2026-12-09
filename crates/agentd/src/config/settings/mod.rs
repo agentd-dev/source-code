@@ -11501,13 +11501,16 @@ pub fn validate(loaded: &Loaded) -> Diagnostics {
                     );
                 }
                 // Inbound tokens authenticate every caller they name (RFC
-                // 0058 §4.3): an issuer is client authentication too.
+                // 0058 §4.3): an issuer is client authentication too. So is
+                // a WIMSE trust domain (RFC 0060 §5): its workloads prove
+                // who they are, and a caller with no proof is nobody.
                 if !loopback
                     && s.a2a.tls.client_ca.is_none()
                     && s.a2a.bearer.is_none()
                     && s.a2a.inbound_tokens.is_empty()
+                    && s.wimse.trust_domains.is_empty()
                 {
-                    err(&mut d, "a2a.listen on a non-loopback address needs client auth: a2a.bearer, a2a.inbound_tokens or a2a.tls.client_ca (mTLS — then EVERY caller needs a client certificate, bearer-only included)".into());
+                    err(&mut d, "a2a.listen on a non-loopback address needs client auth: a2a.bearer, a2a.inbound_tokens, wimse.trust_domains or a2a.tls.client_ca (mTLS — then EVERY caller needs a client certificate, bearer-only included)".into());
                 }
                 // A wildcard names no address anybody can dial. What the card
                 // and the OAuth issuer publish is `a2a.url`, and guessing it

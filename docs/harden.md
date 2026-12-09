@@ -402,8 +402,8 @@ principals:
     quotas: { rate: "20/1m" }
 ```
 
-The load enforces the edges: a non-loopback bind needs `a2a.bearer` or
-`a2a.tls.client_ca`, plaintext is loopback-only, a wildcard bind needs
+The load enforces the edges: a non-loopback bind needs `a2a.bearer`,
+`a2a.inbound_tokens`, `wimse.trust_domains` or `a2a.tls.client_ca`, plaintext is loopback-only, a wildcard bind needs
 `a2a.url`, the device grant needs an operator credential to approve with, and
 a certificate rule needs `client_ca`. The traps:
 

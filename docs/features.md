@@ -25,7 +25,7 @@ a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,m
 
 `companies`, `xaa` and `x402` joined the list in v1.21.0; the releases
 before it are built with the list without them. `wimse` joins it in the
-first release after v1.32.0.
+first release after v1.33.0.
 
 `mock-models` is the built-in mock model endpoint: `mock:final` and
 `mock:file:<playbook.json>` answer from a script instead of a provider, so you
@@ -179,12 +179,12 @@ The workspace publishes four crates to crates.io. A fifth, the conformance
 suite, is not published and links none of the others: it drives the binary
 from outside.
 
-| Crate | Library name | Version (v1.32.0) | Licence | Owns |
+| Crate | Library name | Version (v1.33.0) | Licence | Owns |
 |---|---|---|---|---|
-| `agentd-net` | `net` | 3.2.0 | AGPL-3.0-only | A blocking HTTP/1.1 and SSE client over any `Read + Write`, unix and TLS connects, the SSRF guard, X.509 field extraction. |
-| `agentd-mcp` | `mcp` | 5.2.0 | AGPL-3.0-only | A blocking MCP client over the official `rmcp` SDK, on agentd's own credentialed Streamable-HTTP socket, plus a raw HTTP listener. |
-| `agentd-core` | `agentd` | 1.32.0 | AGPL-3.0-only | The engine: supervisor, agent loop, workflows, tool registry, configuration, durable state, A2A server. |
-| `agentd-cli` | binary `agentd` | 1.32.0 | AGPL-3.0-only | The binary: argument handling, exit codes, and the `tui` and `ui` launchers. |
+| `agentd-net` | `net` | 4.0.0 | AGPL-3.0-only | A blocking HTTP/1.1 and SSE client over any `Read + Write`, unix and TLS connects, the SSRF guard, X.509 field extraction. |
+| `agentd-mcp` | `mcp` | 6.0.0 | AGPL-3.0-only | A blocking MCP client over the official `rmcp` SDK, on agentd's own credentialed Streamable-HTTP socket, plus a raw HTTP listener. |
+| `agentd-core` | `agentd` | 1.33.0 | AGPL-3.0-only | The engine: supervisor, agent loop, workflows, tool registry, configuration, durable state, A2A server. |
+| `agentd-cli` | binary `agentd` | 1.33.0 | AGPL-3.0-only | The binary: argument handling, exit codes, and the `tui` and `ui` launchers. |
 | `agentd-conformance` | `agentd_conformance` | 1.8.0 | AGPL-3.0-only | A black-box conformance suite. Not published. |
 
 Each crate's features map onto `agentd-core`'s: `agentd-cli`'s `a2a` turns on

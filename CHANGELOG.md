@@ -5,7 +5,7 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 [Keep a Changelog](https://keepachangelog.com); versions are the released git tags
 (`vX.Y.Z`) and the published image `ghcr.io/agentd-dev/agentd:X.Y.Z`.
 
-## Unreleased
+## v1.33.0 — the agent proves which workload it is
 
 - **WIMSE workload identity (RFC 0060), a preview in the release binaries.**
   agentd is a WIMSE workload as a caller and as a callee, under a new
@@ -62,7 +62,9 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 - `wimse` joins the release feature set, the image and the builder's
   release tier. Its crates are the gRPC stack `a2a` already brings, so the
   release graph does not grow.
-- `agentd-mcp`: a `RequestSigner` signs each request as sent and checks
+- `agentd-mcp` 6.0.0 and `agentd-net` 4.0.0 (breaking for code that builds
+  `HttpError`, `RawRequest` or `PeerIdentity` itself, or matches every
+  `HttpError`). `agentd-mcp`: a `RequestSigner` signs each request as sent and checks
   its answer (`Outgoing`, `Incoming`, `HttpError::Unverified`), and a raw
   handler gets the client's certificate chain (`RawRequest::peer_chain`).
   `agentd-net`: `tls::peer_chain`, `TlsAcceptor::from_paths_with` (extra

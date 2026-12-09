@@ -38,3 +38,4 @@ pub mod store;
 pub mod supervisor;
 pub mod tools;
 pub mod util;
+pub mod wimse;

@@ -120,3 +120,8 @@ fn every_family_is_a_test() {
         );
     }
 }
+
+#[test]
+fn wimse_conformance() {
+    run_family(Category::Wimse);
+}

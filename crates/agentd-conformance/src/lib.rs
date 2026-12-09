@@ -96,11 +96,16 @@ pub enum Category {
     /// `exact` transfer; a tool that charges over MCP; and an A2A peer that
     /// charges, paid on its task or told `payment-rejected`.
     Payments,
+    /// WIMSE workload authentication at the A2A listener (RFC 0060 §5): the
+    /// card's `WPT` scheme and wimse extension, a WIT and its proof mapped
+    /// to a `workload` principal, replays and broken proofs refused without
+    /// a word of why.
+    Wimse,
 }
 
 impl Category {
     /// Every family, in report order: the one list the docs are held to.
-    pub const ALL: [Category; 16] = [
+    pub const ALL: [Category; 17] = [
         Category::Supervisor,
         Category::Security,
         Category::Store,
@@ -117,6 +122,7 @@ impl Category {
         Category::Companies,
         Category::Ema,
         Category::Payments,
+        Category::Wimse,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -137,6 +143,7 @@ impl Category {
             Category::Companies => "companies",
             Category::Ema => "ema",
             Category::Payments => "payments",
+            Category::Wimse => "wimse",
         }
     }
 }
@@ -233,6 +240,7 @@ pub fn family(category: Category) -> Vec<Check> {
         Category::Companies => checks::companies::checks(),
         Category::Ema => checks::ema::checks(),
         Category::Payments => checks::payments::checks(),
+        Category::Wimse => checks::wimse::checks(),
     }
 }
 

@@ -23,7 +23,8 @@ client, agentd as a client of the MCP Tasks and Skills extensions, the
 fake Company agentd is tested against under the Personal Agent Protocol
 draft, agentd acting for an enrolled person through their IdP
 (Enterprise-Managed Authorization, ID-JAG), and agentd paying with x402 —
-over HTTP, MCP and A2A, on EVM and Solana — within ADR 0003's spend policy.
+over HTTP, MCP and A2A, on EVM and Solana — within ADR 0003's spend policy —
+and WIMSE workloads authenticating to the listener.
 Every check is
 registered in [`src/checks/`](crates/agentd-conformance/src/checks) as a
 `Check { id, category, desc, run }`, which both the test harness and the report
@@ -367,6 +368,15 @@ skip.
 | `payments/mcp-unknown-outcome-is-never-paid-again` | ADR 0003: "a payment whose outcome is unknown is never made a second time": a paid tool call that gets no answer within the step's timeout is unknown, and the step's retries call nothing |
 | `payments/a2a-pays-on-the-peers-task` | [X-A2A] "Clients send payment data using the A2A message metadata with task correlation": a peer's task that asks to be paid is answered on that task, a2a-x402 activated, with `payment-submitted` and the payload the peer's facilitator verifies, and the peer's receipt is the step's settlement |
 | `payments/a2a-payment-rejected-when-it-will-not-pay` | [A2A-X402 v0.2 §5.4] "The client rejects all PaymentRequirements options and responds to the server agent with a message setting the message metadata field x402.payment.status to payment-rejected": a peer asking past per_payment is answered on its task with `payment-rejected` and nothing else, and nothing is paid |
+
+### `wimse`
+
+| Check | What it proves |
+|---|---|
+| `wimse/card-declares-the-proofs` | a listener with a WIMSE trust domain declares an HTTP scheme `WPT` and the wimse extension, never required, naming the trust domain and both proofs |
+| `wimse/wpt-names-the-workload` | a WIT and a Workload Proof Token bound to it (`wth`) are the principal the `workload` rule matching its identifier names; the same WPT again (its `jti`) is refused 401 `WWW-Authenticate: WPT`, and a workload no rule names is given nothing |
+| `wimse/wpt-refusals-say-nothing` | a WPT for another audience, one beside an expired WIT, one beside a WIT from a trust domain the listener does not name, and one not bound to the WIT presented are each refused 401 `WWW-Authenticate: WPT` with the same answer |
+| `wimse/signature-refusal-is-a-problem` | a request signed under the wimse-workload-to-workload tag whose signature does not verify is refused 400 with the RFC 9457 problem `wimse-signature-invalid`, and a request carrying both proofs is refused too |
 
 ## Running it
 

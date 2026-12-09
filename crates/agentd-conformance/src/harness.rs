@@ -57,14 +57,16 @@ fn binary() -> &'static PathBuf {
         // the local command its check runs beside a delegation, as root;
         // `x402` agentd paying, which the `payments` family holds to x402
         // and ADR 0003 against its mock resource server; `cel` the `match`
-        // condition an `a2a` start routes a plain message by (RFC 0058 §6).
+        // condition an `a2a` start routes a plain message by (RFC 0058 §6);
+        // `wimse` the workload authentication the `wimse` family holds the
+        // listener to (RFC 0060 §5).
         let agentd = build_binary(
             &[
                 "build",
                 "-p",
                 "agentd-cli",
                 "--features",
-                "a2a,cron,cel,internal-mocks,oauth,companies,xaa,hot-reload,exec,x402",
+                "a2a,cron,cel,internal-mocks,oauth,companies,xaa,hot-reload,exec,x402,wimse",
             ],
             "agentd",
         );

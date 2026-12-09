@@ -120,6 +120,9 @@ pub enum Proof {
 }
 
 impl Proof {
+    /// Every proof agentd verifies and sends, in the order the card lists them.
+    pub const ALL: &[Proof] = &[Proof::HttpSignature, Proof::Wpt];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Proof::HttpSignature => "http-signature",

@@ -152,6 +152,21 @@ fn assert_complete(name: &str, bundle: &Value) {
                 );
             }
         }
+        "wimse" => {
+            use agentd::config::settings::wimse::Proof;
+            let proofs: Vec<&str> = Proof::ALL.iter().map(|p| p.as_str()).collect();
+            assert_eq!(
+                bundle["properties"]["proofs"]["items"]["enum"],
+                json!(proofs),
+                "wimse: the bundle names every proof"
+            );
+            for key in ["proofs", "trustDomains", "signedResponses"] {
+                assert!(
+                    bundle["required"].as_array().unwrap().contains(&json!(key)),
+                    "wimse: {key}"
+                );
+            }
+        }
         other => panic!("{other}: say what a complete bundle covers"),
     }
 }

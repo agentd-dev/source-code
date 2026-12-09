@@ -527,7 +527,7 @@ pub fn wimse_bundle() -> Value {
             "proofs": {
                 "description": "the proofs of possession the listener verifies: http-signature (draft-ietf-wimse-http-signature) and wpt (draft-ietf-wimse-wpt)",
                 "type": "array",
-                "items": {"enum": ["http-signature", "wpt"]},
+                "items": {"enum": crate::config::settings::wimse::Proof::ALL.iter().map(|p| p.as_str()).collect::<Vec<_>>()},
                 "uniqueItems": true,
             },
             "trustDomains": {

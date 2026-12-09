@@ -1,0 +1,6 @@
+{
+  "schema": "https://agentd.dev/a2a/ext/wimse/schema.json",
+  "proofs": ["http-signature", "wpt"],
+  "trustDomains": ["example.org"],
+  "signedResponses": true
+}

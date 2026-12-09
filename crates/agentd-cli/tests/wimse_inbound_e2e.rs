@@ -201,6 +201,9 @@ impl Workload {
 // ---------------------------------------------------------------------
 // HTTP, by hand.
 
+/// A request's header fields.
+type Fields = Vec<(String, String)>;
+
 struct Answer {
     status: u16,
     headers: Vec<(String, String)>,
@@ -559,7 +562,7 @@ fn each_proof_names_its_workload_and_every_broken_one_is_refused_alike() {
         600,
     );
     let expired = Workload::new(&issuer, CALLER, -600);
-    let mut broken: Vec<(&str, Vec<(String, String)>, Vec<u8>)> = Vec::new();
+    let mut broken: Vec<(&str, Fields, Vec<u8>)> = Vec::new();
     broken.push((
         "a WIT of a trust domain not listed",
         stranger.signed(&to, &ext, &body, AUD, false).0,

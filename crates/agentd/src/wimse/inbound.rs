@@ -123,10 +123,7 @@ pub struct Verifier {
     anchors: Mutex<Option<(Instant, u64, Arc<Anchors>)>>,
     /// Each trust domain's WIC verifier, from its `ca_file`.
     #[cfg(feature = "a2a")]
-    wics: Vec<(
-        String,
-        Arc<dyn tokio_rustls::rustls::server::danger::ClientCertVerifier>,
-    )>,
+    wics: Vec<(String, WicVerifier)>,
 }
 
 impl std::fmt::Debug for Verifier {
@@ -484,17 +481,13 @@ impl Verifier {
     }
 }
 
+/// A trust domain's check that a client certificate chains to its CA.
+#[cfg(feature = "a2a")]
+type WicVerifier = Arc<dyn tokio_rustls::rustls::server::danger::ClientCertVerifier>;
+
 /// Each trust domain's verifier of its Workload Identity Certificates.
 #[cfg(feature = "a2a")]
-fn wic_verifiers(
-    cfg: &Wimse,
-) -> Result<
-    Vec<(
-        String,
-        Arc<dyn tokio_rustls::rustls::server::danger::ClientCertVerifier>,
-    )>,
-    String,
-> {
+fn wic_verifiers(cfg: &Wimse) -> Result<Vec<(String, WicVerifier)>, String> {
     use tokio_rustls::rustls;
     use tokio_rustls::rustls::pki_types::pem::PemObject;
     let mut out = Vec::new();

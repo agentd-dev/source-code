@@ -2505,6 +2505,9 @@ impl Runtime {
                 .cancels
                 .load(std::sync::atomic::Ordering::SeqCst)
                 > 0;
+        // A `subagent.send` queued or on the wire to an instance child.
+        #[cfg(feature = "a2a")]
+        let busy = busy || self.instance_followers.sending() > 0;
         #[cfg(feature = "x402")]
         let busy = busy
             || self

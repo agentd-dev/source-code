@@ -1632,6 +1632,7 @@ impl Runtime {
                 endpoint,
                 hop,
                 log,
+                counted: None,
             };
             // One follower per child carries its sends and reads the answer
             // to the newest; past the cap a send still goes, unfollowed.
@@ -2435,6 +2436,9 @@ pub(crate) struct Outgoing {
     /// The span the send is, which the child's turn continues.
     pub hop: Option<crate::obs::trace::TraceContext>,
     pub log: crate::obs::log::Logger,
+    /// Counted in [`Followers::sending`] from when it is admitted until it
+    /// is dropped: sent, failed, or abandoned with its slot.
+    pub counted: Option<Sending>,
 }
 
 /// How a send was taken by [`Followers::admit`].
@@ -2472,7 +2476,23 @@ type Slots = std::collections::HashMap<String, std::collections::VecDeque<Box<Ou
 #[derive(Clone)]
 pub(crate) struct Followers {
     inner: std::sync::Arc<(std::sync::Mutex<Slots>, std::sync::Condvar)>,
+    /// Sends taken and not yet answered or failed — queued or on the wire.
+    /// While any is, the process is not idle: a job's last `subagent.send`
+    /// was lost when the job exited before its follower had sent it.
+    sending: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     pub max: usize,
+}
+
+/// One send counted in [`Followers::sending`] until it is dropped, however
+/// the send ends.
+#[cfg(feature = "a2a")]
+pub(crate) struct Sending(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+#[cfg(feature = "a2a")]
+impl Drop for Sending {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 #[cfg(feature = "a2a")]
@@ -2480,8 +2500,14 @@ impl Followers {
     pub(crate) fn new(max: usize) -> Followers {
         Followers {
             inner: Default::default(),
+            sending: Default::default(),
             max,
         }
+    }
+
+    /// How many sends are queued or on the wire.
+    pub(crate) fn sending(&self) -> usize {
+        self.sending.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn slots(&self) -> std::sync::MutexGuard<'_, Slots> {
@@ -2489,7 +2515,10 @@ impl Followers {
     }
 
     /// Take `out`, a send to `child`.
-    pub(crate) fn admit(&self, child: &str, out: Outgoing) -> Admit {
+    pub(crate) fn admit(&self, child: &str, mut out: Outgoing) -> Admit {
+        self.sending
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        out.counted = Some(Sending(std::sync::Arc::clone(&self.sending)));
         let mut slots = self.slots();
         if let Some(outbox) = slots.get_mut(child) {
             outbox.push_back(Box::new(out));
@@ -3182,7 +3211,33 @@ mod tests {
                 },
                 Level::Error,
             ),
+            counted: None,
         }
+    }
+
+    /// A send counts as in flight from when it is taken until it is gone —
+    /// sent, failed or abandoned with its slot — so a job does not exit
+    /// with a `subagent.send` still unsent.
+    #[cfg(feature = "a2a")]
+    #[test]
+    fn a_send_is_in_flight_until_it_is_gone() {
+        let f = Followers::new(1);
+        assert!(matches!(f.admit("a", outgoing(1)), Admit::Started));
+        assert!(matches!(f.admit("a", outgoing(2)), Admit::Joined));
+        let Admit::Full(unfollowed) = f.admit("b", outgoing(3)) else {
+            panic!("past the cap")
+        };
+        assert_eq!(f.sending(), 3);
+        drop(unfollowed);
+        assert_eq!(f.sending(), 2);
+        let Next::Send(first) = f.next("a", None) else {
+            panic!("send 1")
+        };
+        assert_eq!(f.sending(), 2, "taken off the queue, not yet sent");
+        drop(first);
+        assert_eq!(f.sending(), 1);
+        f.abandon("a");
+        assert_eq!(f.sending(), 0, "what waited went with its slot");
     }
 
     /// Any number of sends to one child are carried by one follower, in

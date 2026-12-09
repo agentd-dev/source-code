@@ -90,6 +90,12 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   own output schema refuses, so the model got an error instead of its
   instruction. The key is now left out.
 
+- **Fix: a job does not exit with a `subagent.send` unsent.** A send to an
+  instance child is queued for that child's follower thread; the idle check
+  did not count it, so a job whose last steps sent to a child could exit
+  before the message left. A send now keeps the process busy until it is
+  sent, fails or is abandoned.
+
 - **Fix: preflight's `status` is this agent's own runs only.** The preflight
   prompt named its intents without defining them, so a capable model filed
   "which drafts wait for my review?" as `status`, which is answered from the

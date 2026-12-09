@@ -385,3 +385,22 @@ fn refusals_say_nothing_of_why() {
     assert_eq!(unsigned(&Unsigned::Streamed).0, 400);
     assert_eq!(unsigned(&Unsigned::NoIdentity(String::new())).0, 501);
 }
+
+/// Finding 1: anyone may send a `Signature-Input`, and it is read before
+/// any WIT is checked. A 400 KB one of many members took 24 s of a tokio
+/// worker; it is now refused before it is parsed.
+#[test]
+fn a_huge_signature_input_is_refused_at_once() {
+    let w = World::new();
+    let v = w.verifier();
+    let members: Vec<String> = (0..40_000).map(|i| format!("s{i}=(\"@method\")")).collect();
+    let h = vec![("signature-input".to_string(), members.join(", "))];
+    let t = std::time::Instant::now();
+    let c = v.check(&received(&h, BODY));
+    assert!(
+        t.elapsed() < std::time::Duration::from_millis(100),
+        "{:?}",
+        t.elapsed()
+    );
+    assert!(why(c).contains("Signature-Input"));
+}

@@ -243,8 +243,10 @@ impl Verifier {
                 .split_once(char::is_whitespace)
                 .is_some_and(|(s, _)| s.eq_ignore_ascii_case("WPT"))
         });
+        // Parsed once, here, and bounded (`sf::MAX_FIELD_BYTES`): this runs
+        // for anyone who sends a `Signature-Input`, before any WIT check.
         let signature = match httpsig::select(r.headers) {
-            Ok(s) => s.is_some(),
+            Ok(s) => s,
             // Two tagged signatures, or fields that do not parse while a
             // WIMSE signature may be among them.
             Err(e) => {
@@ -256,16 +258,16 @@ impl Verifier {
         };
         let refused = |proof, why: String| Checked::Refused { proof, why };
         match (signature, wpt) {
-            (false, false) => Checked::Absent,
-            (true, true) => refused(
+            (None, false) => Checked::Absent,
+            (Some(_), true) => refused(
                 Proof::HttpSignature,
                 "both a WIMSE signature and a WPT".into(),
             ),
-            (true, false) => match self.signature(r) {
+            (Some(sel), false) => match self.signature(r, sel) {
                 Ok(c) => Checked::Verified(c),
                 Err(why) => refused(Proof::HttpSignature, why),
             },
-            (false, true) => {
+            (None, true) => {
                 if authorizations.len() != 1 {
                     return refused(Proof::Wpt, "more than one Authorization".into());
                 }
@@ -288,7 +290,7 @@ impl Verifier {
         }
     }
 
-    fn signature(&self, r: &Received<'_>) -> Result<Caller, String> {
+    fn signature(&self, r: &Received<'_>, sel: httpsig::Selected) -> Result<Caller, String> {
         if !self.accepts(Proof::HttpSignature) {
             return Err("http-signature is not among wimse.proofs".into());
         }
@@ -306,8 +308,8 @@ impl Verifier {
             headers: r.headers,
             body: r.body,
         };
-        let (wit, v) =
-            httpsig::authenticate_request(&req, &anchors, &policy).map_err(|e| e.to_string())?;
+        let (wit, v) = httpsig::authenticate_selected(&req, sel, &anchors, &policy)
+            .map_err(|e| e.to_string())?;
         let id = wit.id.normalized().to_string();
         self.replay
             .take(

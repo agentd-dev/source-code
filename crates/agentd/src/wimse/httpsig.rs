@@ -798,6 +798,17 @@ pub fn verify_request(
     policy: &Policy<'_>,
 ) -> Result<VerifiedRequest, Reason> {
     let sel = select(req.headers)?.ok_or(Reason::NoSignature)?;
+    verify_selected(req, sel, wit, policy)
+}
+
+/// [`verify_request`] for the signature [`select`] already found, so the
+/// fields are parsed once.
+pub fn verify_selected(
+    req: &Request<'_>,
+    sel: Selected,
+    wit: &Wit,
+    policy: &Policy<'_>,
+) -> Result<VerifiedRequest, Reason> {
     match wit_header(req.headers)? {
         Some(w) if w == wit.raw => {}
         Some(_) => return Err(Reason::WitMismatch),
@@ -924,9 +935,20 @@ pub fn authenticate_request(
     anchors: &Anchors,
     policy: &Policy<'_>,
 ) -> Result<(Wit, VerifiedRequest), Reason> {
+    let sel = select(req.headers)?.ok_or(Reason::NoSignature)?;
+    authenticate_selected(req, sel, anchors, policy)
+}
+
+/// [`authenticate_request`] for the signature [`select`] already found.
+pub fn authenticate_selected(
+    req: &Request<'_>,
+    sel: Selected,
+    anchors: &Anchors,
+    policy: &Policy<'_>,
+) -> Result<(Wit, VerifiedRequest), Reason> {
     let raw = wit_header(req.headers)?.ok_or(Reason::NoWit)?;
     let wit = wit::verify(&raw, anchors, policy.now, policy.skew).map_err(Reason::Wit)?;
-    let v = verify_request(req, &wit, policy)?;
+    let v = verify_selected(req, sel, &wit, policy)?;
     Ok((wit, v))
 }
 

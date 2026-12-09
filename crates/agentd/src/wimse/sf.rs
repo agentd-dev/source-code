@@ -11,6 +11,15 @@
 
 use crate::b64;
 
+/// The longest field value parsed: a `Signature-Input`, `Signature` or
+/// `Content-Digest` agentd reads is refused whole past it, before a byte
+/// of it is parsed. One WIMSE signature's input is a few hundred bytes.
+pub const MAX_FIELD_BYTES: usize = 8 * 1024;
+
+/// The most members a Dictionary, parameters an item and items an Inner
+/// List may have; past any of them the field is refused whole.
+pub const MAX_MEMBERS: usize = 64;
+
 /// A bare item.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Bare {
@@ -93,7 +102,12 @@ impl P<'_> {
 
     fn params(&mut self) -> R<Params> {
         let mut out: Params = Vec::new();
+        let mut parsed = 0;
         while self.eat(b';') {
+            parsed += 1;
+            if parsed > MAX_MEMBERS {
+                return Err(format!("more than {MAX_MEMBERS} parameters"));
+            }
             self.sp();
             let k = self.key()?;
             let v = if self.eat(b'=') {
@@ -240,6 +254,9 @@ impl P<'_> {
                     let p = self.params()?;
                     return Ok(Member::InnerList(items, p));
                 }
+                if items.len() >= MAX_MEMBERS {
+                    return Err(format!("an inner list of more than {MAX_MEMBERS} items"));
+                }
                 let b = self.bare()?;
                 let p = self.params()?;
                 items.push((b, p));
@@ -279,6 +296,11 @@ fn tchar(c: u8) -> bool {
 /// Parse a Dictionary field value (field lines already combined with
 /// `, `).
 pub fn parse_dictionary(s: &str) -> R<Dictionary> {
+    if s.len() > MAX_FIELD_BYTES {
+        return Err(format!(
+            "a field value of more than {MAX_FIELD_BYTES} bytes"
+        ));
+    }
     let mut p = P {
         s: s.as_bytes(),
         i: 0,
@@ -288,7 +310,12 @@ pub fn parse_dictionary(s: &str) -> R<Dictionary> {
     if p.peek().is_none() {
         return Ok(out);
     }
+    let mut parsed = 0;
     loop {
+        parsed += 1;
+        if parsed > MAX_MEMBERS {
+            return Err(format!("a dictionary of more than {MAX_MEMBERS} members"));
+        }
         let k = p.key()?;
         let m = if p.eat(b'=') {
             p.item_or_inner()?
@@ -314,11 +341,28 @@ pub fn parse_dictionary(s: &str) -> R<Dictionary> {
     }
 }
 
+/// A Decimal as RFC 8941 §4.1.5 serialises it: no leading zeros in the
+/// integer part, the fraction's trailing zeros dropped but one digit kept,
+/// and no sign on zero.
+fn ser_decimal(d: &str) -> String {
+    let (neg, rest) = match d.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, d),
+    };
+    let (int, frac) = rest.split_once('.').unwrap_or((rest, "0"));
+    let int = int.trim_start_matches('0');
+    let int = if int.is_empty() { "0" } else { int };
+    let frac = frac.trim_end_matches('0');
+    let frac = if frac.is_empty() { "0" } else { frac };
+    let zero = int == "0" && frac == "0";
+    format!("{}{int}.{frac}", if neg && !zero { "-" } else { "" })
+}
+
 /// Serialise a bare item (RFC 8941 §4.1.3).
 pub fn ser_bare(b: &Bare) -> String {
     match b {
         Bare::Integer(i) => i.to_string(),
-        Bare::Decimal(d) => d.clone(),
+        Bare::Decimal(d) => ser_decimal(d),
         Bare::String(s) => {
             let mut out = String::with_capacity(s.len() + 2);
             out.push('"');
@@ -370,6 +414,53 @@ pub fn is_sf_string(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A field past the size bound, or a dictionary past the member bound,
+    /// is refused whole — and fast: deduplicating members was quadratic,
+    /// and 400 KB of them took the reviewer's bench 24 s.
+    #[test]
+    fn a_huge_or_crowded_field_is_refused_before_it_is_parsed() {
+        let many: Vec<String> = (0..40_000).map(|i| format!("k{i}=1")).collect();
+        let big = many.join(", ");
+        let t = std::time::Instant::now();
+        assert!(parse_dictionary(&big).is_err());
+        assert!(t.elapsed() < std::time::Duration::from_millis(50));
+        // Within the byte bound, members are counted too.
+        let crowded: Vec<String> = (0..MAX_MEMBERS + 1).map(|i| format!("k{i}=1")).collect();
+        assert!(
+            parse_dictionary(&crowded.join(","))
+                .unwrap_err()
+                .contains("members")
+        );
+        let ok: Vec<String> = (0..MAX_MEMBERS).map(|i| format!("k{i}=1")).collect();
+        assert_eq!(parse_dictionary(&ok.join(",")).unwrap().len(), MAX_MEMBERS);
+        // So are parameters and inner-list items.
+        let params: String = (0..MAX_MEMBERS + 1).map(|i| format!(";p{i}")).collect();
+        assert!(parse_dictionary(&format!("a=1{params}")).is_err());
+        let items: Vec<String> = (0..MAX_MEMBERS + 1).map(|i| format!("\"{i}\"")).collect();
+        assert!(parse_dictionary(&format!("a=({})", items.join(" "))).is_err());
+        // A repeated key, however often, is within the same bounds.
+        let dup = vec!["a=1"; MAX_MEMBERS + 1].join(",");
+        assert!(parse_dictionary(&dup).is_err());
+    }
+
+    #[test]
+    fn a_decimal_serialises_canonically() {
+        for (text, want) in [
+            ("1.500", "1.5"),
+            ("007.25", "7.25"),
+            ("0.0", "0.0"),
+            ("-0.000", "0.0"),
+            ("-12.010", "-12.01"),
+            ("3.1", "3.1"),
+        ] {
+            let d = parse_dictionary(&format!("a={text}")).unwrap();
+            let Member::Item(b, _) = &d[0].1 else {
+                panic!()
+            };
+            assert_eq!(ser_bare(b), want, "{text}");
+        }
+    }
 
     #[test]
     fn signature_input_parses_and_serialises_canonically() {

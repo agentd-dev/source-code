@@ -866,17 +866,22 @@ fn terminal_sign_in(slot: &Arc<LaunchSlot>, tty: &Tty) -> std::io::Result<()> {
 fn prompt_loop(slot: &LaunchSlot, rx: &Receiver<PromptEvent>, out: &mut impl Write) {
     let mut showing = false;
     let mut unseen = false;
-    while let Ok(first) = rx.recv() {
+    let mut eof = false;
+    while !eof && let Ok(first) = rx.recv() {
         let mut events = vec![first];
         if matches!(events[0], PromptEvent::Request) {
+            // A line typed during a burst does not end it — it can reach this
+            // loop after the burst's first request — so the one prompt still
+            // counts the whole burst. The end of input does, after the
+            // gathered prompt is shown.
             let gather_until = Instant::now() + PROMPT_COALESCE_MAX;
             while Instant::now() < gather_until {
                 match rx.recv_timeout(PROMPT_COALESCE) {
-                    Ok(PromptEvent::Request) => events.push(PromptEvent::Request),
-                    Ok(other) => {
-                        events.push(other);
+                    Ok(PromptEvent::Eof) => {
+                        eof = true;
                         break;
                     }
+                    Ok(ev) => events.push(ev),
                     Err(_) => break,
                 }
             }

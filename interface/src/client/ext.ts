@@ -63,6 +63,15 @@ export const STRUCTURED_INPUT_EXTENSION = 'https://github.com/a2aproject/experim
 export const TASK_ANNOTATIONS_EXTENSION = 'https://agentd.dev/a2a/ext/task-annotations';
 
 /**
+ * wimse — how a WIMSE workload authenticates to this agent: the proofs the
+ * listener verifies, the trust domains it accepts, whether it signs answers.
+ * A card declaration only; this client is a person's, not a workload's, so it
+ * never activates it.
+ * Spec: https://agentd.dev/a2a/ext/wimse
+ */
+export const WIMSE_EXTENSION = 'https://agentd.dev/a2a/ext/wimse';
+
+/**
  * The extensions this client implements. A card that marks any OTHER
  * extension `required` is refused: the client cannot honour what it does not
  * speak, and a required extension is a promise that it will.

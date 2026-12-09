@@ -318,6 +318,11 @@ Swap the two rules and the deployer silently becomes an agent. A certificate
 rule (`san` or `sub`) without `a2a.tls.client_ca` is refused at load, because
 the listener would never ask for a certificate.
 
+A caller with a WIMSE workload identity (a Workload Identity Token with a
+signature or a WPT, or a Workload Identity Certificate) is matched by
+`match: {workload: "spiffe://acme/billing/*"}` instead; see
+[Workload identity with WIMSE](wimse.md#who-a-workload-is).
+
 > **Warning.** A loopback listener with no credential configured treats every
 > local process that presents nothing as the operator, and says so at
 > startup. That is right for a laptop and wrong for a shared host. Any

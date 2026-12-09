@@ -572,7 +572,8 @@ consulted in a fixed order, and each kind decides only for itself: a
 unix-socket peer of the daemon's own uid is the operator; a presented bearer
 decides next, and one that matches nothing is `401`, never a fallback to what
 else the request carried; then a verified client certificate; then an `any`
-rule; then the implicit operator. Bearer secrets are compared in constant
+rule; then the implicit operator. A verified WIMSE workload is decided before
+the bearer, by `workload` rules alone ([Workload identity](#workload-identity)). Bearer secrets are compared in constant
 time. Session tokens, device codes and launch codes are 256 random bits, held
 only as their SHA-256 digest, in memory.
 
@@ -890,10 +891,46 @@ Anywhere a listener is reachable off the machine, the posture is **TLS plus
 the device grant, approved by an operator credential**: an `https://` bind
 with a certificate, `a2a.bearer` held by whoever approves, and every person
 signed in under a name they are accountable for. The load enforces the edges:
-a non-loopback bind needs `a2a.bearer` or `a2a.tls.client_ca`, plaintext is
-loopback-only, and a wildcard bind needs `a2a.url`. `client_ca` instead makes
+a non-loopback bind needs `a2a.bearer`, `a2a.inbound_tokens`,
+`wimse.trust_domains` or `a2a.tls.client_ca`, plaintext is loopback-only, and a wildcard bind needs `a2a.url`. `client_ca` instead makes
 a client certificate mandatory for every caller, bearer-only and browser
 clients included, which is why the device grant refuses to load beside it.
+
+### Workload identity
+
+A WIMSE caller ([Workload identity with WIMSE](wimse.md)) proves which
+workload it is with a Workload Identity Token (WIT) and a proof of possession
+of the WIT's key. The design answers these threats:
+
+- **A forged or foreign WIT.** Trust anchors are per trust domain and only
+  what the operator configured (or the Workload API sent for that domain). A
+  WIT is checked against the keys of the trust domain its own `sub` names and
+  no other, so one domain's issuer cannot speak for another's workloads.
+- **Key discovery from the token.** `iss` is not a hint, and `jku`, `jwk`,
+  `x5u` and `x5c` are never read: nothing is fetched because a token says so.
+  `crit` is refused, and so is `alg: none` and every symmetric algorithm.
+- **A stolen WIT.** A WIT alone authenticates nothing. Each request also
+  carries a signature or a WPT made with the WIT's private key, for this
+  method, path, query and body, and for an audience (`wimse.audiences`)
+  compared exactly, never taken from `Host`.
+- **Replay.** A signature lives at most five minutes and a WPT at most five
+  minutes ahead. Within that, each nonce or `jti` is taken once for each
+  workload, and a repeat is refused.
+- **Probing.** A refusal says only that the proof is invalid (`400`
+  `wimse-signature-invalid`, or `401` with `WWW-Authenticate: WPT`); the
+  reason is in the log, not the response.
+- **Identity is not authority.** A verified workload is named by
+  `match.workload` rules or by nobody: it gets no role from any other rule,
+  and it is never the implicit operator, even on a loopback bind with no
+  rules.
+- **The model never holds a credential.** agentd's own WIT and key, WPTs and
+  signatures never reach a model's context, a tool result, a log line or a
+  trace attribute. An instruction document can name neither the files the
+  identity is read from nor the audience it signs for.
+
+A client certificate that chains to a trust domain's `ca_file` is held to the
+WIMSE certificate rules (exactly one URI SAN, the identifier, in the domain
+whose CA issued it) on the A2A and webhook listeners alike.
 
 ## The exec runner
 

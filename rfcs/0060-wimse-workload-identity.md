@@ -1,6 +1,6 @@
 # RFC 0060: WIMSE — agentd as a workload with its own identity
 
-**Status:** Accepted 2026-12-09. The user took D1 (both proofs), D2 (everywhere), D3 (signed responses both ways) as recommended, and D5 (b): the WIT also comes from the SPIFFE Workload API. D4 was not asked (question limit) and is built as recommended (a).
+**Status:** P1–P4 built 2026-12-09; the guide is [`docs/wimse.md`](../docs/wimse.md). Where the build differs from this text, §11 says how and why. Accepted 2026-12-09: the user took D1 (both proofs), D2 (everywhere), D3 (signed responses both ways) as recommended, and D5 (b): the WIT also comes from the SPIFFE Workload API. D4 was not asked (question limit) and is built as recommended (a).
 **Author:** Andrii Tsok (drafted with Claude)
 **Date:** 2026-12-09
 **Builds on:** RFC 0031 (endpoint auth: `spiffe`, mTLS), RFC 0044 (inbound
@@ -353,3 +353,51 @@ ML-DSA is refused with a reason (no implementation in `ring`).
     responses; mTLS (D4); the card; the conformance family.
 - **P4** — docs (`docs/wimse.md`, configuration, security), agentd ↔
   agentd e2e over both proofs, a mock Workload API in tests, review.
+
+## 11. As built: where it differs from this text
+
+- **The `workload` matcher combines.** §3 shows `workload` alone. As built,
+  a rule's `workload` combines with `san`, `sub`, `spki` and `bearer_ref`:
+  the same request must then also bring a certificate or a bearer they
+  match. A rule's bearer presented without the workload's proof admits
+  nobody. `workload` is refused beside `token_iss` or `uid`, since those
+  callers are decided apart and the rule could never match. `any` stays
+  alone in its rule.
+- **A verified workload is decided by `workload` rules alone.** One that no
+  rule names has no role. It is never the implicit operator, even on a
+  loopback listener with no rules: a WIT proves who a workload is, not that
+  it may call. It is decided after the unix peer and before any bearer.
+- **A2A peers take `proof: wpt` only, with no `sign_response`.** §4 and D2
+  assumed every outbound kind could sign. The official A2A client
+  (`a2a-client-lf`) lets agentd add headers to a request, but does not show
+  it the URL and body it sends or the answer it gets. So an A2A peer gets a
+  WPT made per request, and the load refuses `http-signature` and
+  `sign_response` there, saying why. Nothing upstream was filed.
+- **`max_skew` also applies at expiry.** A WIT's `exp`, a signature's
+  `expires` and a WPT's `exp` are each accepted up to `max_skew` past. The
+  test vector N-09b (draft-miao-…-test-vectors-00), expired by one second,
+  is refused only with a skew of zero.
+- **A stream asking for a signed answer is refused before it runs.** §5.7
+  answers it `400 wimse-signed-response-unavailable`. As built, this
+  happens before the request does anything (`SendStreamingMessage`,
+  `SubscribeToTask`, a run at the AG-UI door), not after a stream starts.
+- **Webhooks check Workload Identity Certificates too.** The webhook
+  listener's TLS takes the trust domains' `ca_file` as the A2A listener's
+  does, and a raw handler now gets the client's chain to check.
+- **`caller.workload` is on the start's output, not the run's `caller`.** A
+  routed A2A message's `match` start and a webhook's start carry
+  `caller.workload` and `caller.trust_domain` in their output, where a
+  `when:` guard reads them as `steps.<start>.output.caller.workload`.
+  Policies match the principal a `workload` rule names
+  (`match.principal`), and the audit line carries both fields.
+- **A trust domain is client authentication.** A listener bound beyond
+  loopback needs some client authentication. `wimse.trust_domains`
+  satisfies that, as `a2a.inbound_tokens` does, because a caller with no
+  proof gets no role.
+- **Its own JOSE.** `wimse/` has its own JWS and RFC 9421 code on `ring`,
+  rather than `aauth/sig.rs` (an Ed25519 signer behind `aauth`) or the
+  A2A inbound JWS helpers (behind `a2a` + `oauth`), so that `wimse` stands
+  on its own feature.
+- **More events.** Beyond §6's three: `wimse.identity.refused`,
+  `wimse.identity.unimplemented`, `wimse.bundles.updated` and
+  `wimse.response.unsigned`.

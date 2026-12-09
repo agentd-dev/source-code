@@ -530,6 +530,7 @@ named by `auth.kind`.
 | `aws` | `region`, `service` (for example `bedrock`); for `source: sso`, `sso_start_url`, `account_id`, `role_name` | `source` (`env` default, `static`, `imds`, `irsa`, `sso`) |
 | `spiffe` | for `svid: jwt` (the default), `jwt_svid_file`; for `svid: x509`, `svid_file` + `key_file` | `audience` |
 | `forwarded` | `from` (an `a2a.inbound_tokens` issuer's `name`), `credential` (one of its `forward` names); on an MCP server, `tools_file` and a trifecta tag | `header` (default `Authorization`), `prefix` (default `Bearer `); on an MCP server, `trusted_output` |
+| `wimse` | `wimse.identity`, or the block's own `wit_file` + `key_file` | `proof` (`http-signature` default, or `wpt`), `audience` (default: the request's URL), `sign_response` (`http-signature` only); on an `a2a.peers[]` entry, `proof: wpt` and no `sign_response`. Needs `wimse`; see [`wimse`](#wimse) |
 
 `kind: forwarded` sends the credential the work's verified A2A caller
 forwarded (RFC 0058 §5), on `http.endpoints.<name>.auth` and
@@ -1450,7 +1451,7 @@ is [A2A API reference](a2a-reference.md).
 
 | Path | Type | Default | Class | What it does |
 |---|---|---|---|---|
-| `a2a.listen` | `https://host:port`, loopback `http://host:port`, or `unix:///path` | unset | restart · op | The listener. An `https://` listen needs `a2a.tls.cert` and `.key`. A non-loopback bind needs `a2a.bearer` or `a2a.tls.client_ca`. |
+| `a2a.listen` | `https://host:port`, loopback `http://host:port`, or `unix:///path` | unset | restart · op | The listener. An `https://` listen needs `a2a.tls.cert` and `.key`. A non-loopback bind needs `a2a.bearer`, `a2a.inbound_tokens`, `wimse.trust_domains` or `a2a.tls.client_ca`. |
 | `a2a.url` | origin | the bind address | restart · op | The origin callers reach the listener at, published as the card's interface URL and the OAuth issuer: `scheme://host[:port]`, lowercase, no default port, no path, `https` unless loopback. Required for a wildcard bind (`0.0.0.0`, `::`). |
 | `a2a.tls.cert`, `.key` | paths | — | restart · op | The listener's certificate and key. |
 | `a2a.tls.client_ca` | path | — | restart · op | Verify client certificates: every caller then needs one. |
@@ -1485,6 +1486,7 @@ live · op.
 | `a2a.principals[].match.uid` | int | — | The unix listener's peer, by the uid the kernel names (`SO_PEERCRED`): the per-person operator `operator:<id>`. Alone in its `match`, with `role: operator` and an `id`, on a `unix://` listener. Needs `xaa`. |
 | `a2a.principals[].match.spki` | 64 lowercase hex | — | A verified client certificate's key, the SHA-256 of its SubjectPublicKeyInfo: the rule admits that key alone, beside any `san` or `sub`. Needs `a2a.tls.client_ca`. With an `id` and `idp_subject`, a certificate principal that delegates; an operator one is `operator:<id>`. |
 | `a2a.principals[].match.token_iss` | issuer | — | An enterprise access token from this `a2a.inbound_tokens` issuer, or a signed invocation assertion from an `assertion` issuer; with `sub`, a glob over its subject. `role` `user` or `agent`, no `id` or `idp_subject`: the token names the person, `user:oidc:<iss>#<subject>` (`#<tenant>/<subject>` under `tenant_claim`; an assertion's `user:assertion:<iss>#<tenant>/<subject>`, or with no person the tenant, `agent:assertion:<iss>#<tenant>`). Without a rule, a token's caller is a `user`. The same rules name the person a webhook's `auth.jwt` token is. |
+| `a2a.principals[].match.workload` | identifier or pattern | — | A verified WIMSE workload ([`wimse`](#wimse)): its identifier, exact or with one `*` in the path (`spiffe://prod.example.com/billing/*`); scheme and trust domain literal. Combines with `san`, `sub`, `spki` and `bearer_ref`, which the same request must then also meet; not with `token_iss`, `uid` or `any`. Without `id`, the principal is `<role>:<identifier>`. Needs `wimse`. |
 | `a2a.principals[].idp_subject` | `{iss, sub}` | — | The one IdP identity this principal is, exact: required to delegate. On a `match.uid` rule, or a `match.spki` one with an `id`; `iss` is an `identity.providers` issuer. Several rules may each carry one, one per person. Needs `xaa`. |
 | `a2a.principals[].role` | `operator \| user \| agent \| anonymous` | required | The caller's role. |
 | `a2a.principals[].id` | string | derived | The principal id (`<role>:<id>`), unique across rules; `1..128` of `A-Z a-z 0-9 . _ @ : / + -`. Required on `bearer_ref` and `any` rules; a certificate rule without one is `<role>:cn=<CN>` or `<role>:san=<first SAN>`. |
@@ -1502,6 +1504,10 @@ for any run of characters. A `san` or `sub` rule matches only a certificate
 the listener verified, so it needs `a2a.tls.client_ca` and is refused at
 load without it; an `any` rule needs no CA. A `user` id may not reuse a name
 ever approved through the device grant.
+
+A verified WIMSE workload is named by `workload` rules alone: one no rule
+admits has no role, and it is never the implicit operator
+([Who a workload is](wimse.md#who-a-workload-is)).
 
 ### Device grant
 
@@ -1717,6 +1723,29 @@ the audit line. A call to a delegated server carries the ID-JAG's `sub` as
 an operator-declared, closed set. This is attribution and quota, not
 multi-tenancy: a caller that needs a different tool surface needs a different
 process.
+
+## wimse
+
+agentd as a WIMSE workload (RFC 0060): its own Workload Identity Token and
+key, the trust domains whose workloads may call it, and what they must name.
+All paths are restart · op, and need the `wimse` feature. The guide is
+[Workload identity with WIMSE](wimse.md).
+
+| Path | Type | Default | What it does |
+|---|---|---|---|
+| `wimse.identity.wit_file`, `.key_file` | path | — | agentd's WIT (a compact JWS) and its private key (a JWK or PKCS #8 PEM, the private half of the WIT's `cnf.jwk`). Both, or `workload_api`. Read again when they change; the last good pair is kept. |
+| `wimse.identity.workload_api` | `{socket, spiffe_id, hint}` | — | The identity from the SPIFFE Workload API's WIT-SVID profile (`FetchWITSVID`, `FetchWITBundles`), held open. `socket` is `unix:///abs/path` or `tcp://ip:port`, unset `SPIFFE_ENDPOINT_SOCKET`; `spiffe_id` then `hint` pick one of several. |
+| `wimse.trust_domains[]` | `{name, keys, ca_file}` | `[]` | A trust domain whose workloads may call: its name (a WIT's `sub` authority), `keys` (a JWK set file of its WIT issuer keys, or `workload_api` for the Workload API's bundle) and `ca_file` (its CA, for Workload Identity Certificates over mutual TLS, added to the A2A and webhook listeners' TLS). Each domain once. |
+| `wimse.audiences` | list of strings | `[]` | What a caller's `wimse-aud` or WPT `aud` may name, compared exactly. With none, every proof is refused. |
+| `wimse.proofs` | list of `http-signature \| wpt` | both | The proofs accepted inbound. |
+| `wimse.max_skew` | duration | `60s` | The clock skew allowed on a WIT's and a proof's times; at most `5m`. |
+
+An endpoint calls as the workload with `auth: {kind: wimse}`
+([Credentials](#credentials)); a caller is named by
+`a2a.principals[].match.workload` ([Principals](#principals)). An instruction
+document can write none of it: a served document's `mcp.servers[]` or
+`a2a.peers[]` entry may use `kind: wimse` with `proof` and `sign_response`,
+never its own `wit_file`, `key_file` or `audience`.
 
 ## observability
 
@@ -2089,7 +2118,7 @@ alone and exits 0 or 2.
 | instruction | `agent.instruction names 2 sources (text, file) — name exactly one` · `agent.instruction names no source — …` |
 | workflows | `workflow "w" step "s": unknown field "every" for kind "loop" (allowed: …)` · `workflows['w'] must have exactly one of file \| uri \| url \| steps (dir is a separate entry shape)` |
 | webhooks | `` a `webhook` node (start or wait) is used but webhooks.listen is not set — configure webhooks.listen (https://host:port) `` · `webhooks.listen on a non-loopback address needs auth: …` |
-| A2A listener | `a2a.listen is https:// but a2a.tls.cert / a2a.tls.key are not set` · `a2a.listen on a non-loopback address needs client auth: a2a.bearer, a2a.inbound_tokens or a2a.tls.client_ca (…)` · `a2a.listen binds a wildcard host (https://0.0.0.0:8443), which is no address a caller can reach: set a2a.url …` |
+| A2A listener | `a2a.listen is https:// but a2a.tls.cert / a2a.tls.key are not set` · `a2a.listen on a non-loopback address needs client auth: a2a.bearer, a2a.inbound_tokens, wimse.trust_domains or a2a.tls.client_ca (…)` · `a2a.listen binds a wildcard host (https://0.0.0.0:8443), which is no address a caller can reach: set a2a.url …` |
 | A2A origin | `a2a.url: "https://Desk.example.com:443/" is not in canonical form; write "https://desk.example.com" …` · `` a2a.cors.origins: `*` is not allowed; list each exact origin (a loopback UI origin must be listed too) `` · `a2a.events.enabled requires a2a.listen (it is served on the A2A listener)` |
 | principals | `a2a.principals[0]: match needs one of san \| sub \| bearer_ref \| any` · `a2a.principals[0]: a certificate rule (san \| sub) matches only a client certificate the listener verifies — set a2a.tls.client_ca, or match a bearer with bearer_ref` |
 | build features | `a2a.listen needs the a2a build feature, which this binary was built without — …` · `…: cron schedules require the 'cron' build feature` |

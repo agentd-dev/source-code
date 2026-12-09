@@ -302,6 +302,7 @@ connection cannot apply is refused when the configuration loads.
 | SPIFFE JWT-SVID as a bearer | yes | yes | yes |
 | SPIFFE X.509-SVID or a client certificate (mTLS) | — | yes | yes |
 | AAuth agent identity (a draft): Ed25519 key, RFC 9421 HTTP message signatures | yes, signed beside the bearer | yes | — |
+| WIMSE workload identity (drafts, the `wimse` preview): a Workload Identity Token with an RFC 9421 signature or a Workload Proof Token, from files or the SPIFFE Workload API ([Workload identity with WIMSE](wimse.md)) | yes | yes | Workload Proof Token only |
 | An enrolled person's grant (`grant: id_jag`, the `xaa` preview): an ID-JAG (draft -04) from their IdP by RFC 8693 token exchange, redeemed by the JWT bearer grant (RFC 7523) for an access token — Enterprise-Managed Authorization | — | yes | — |
 
 A model connection that needs a custom credential header — an `api-key`
@@ -346,11 +347,37 @@ workflow's firing asks its person to approve it on their own device.
 | RFC 9207 | `iss` in authorization responses | browser logins |
 | RFC 7523 | JWT client assertions (`private_key_jwt`), and the JWT bearer grant | client authentication at a token endpoint; redeeming an ID-JAG (the `xaa` preview) |
 | RFC 7009 | Token revocation | `agentd --logout`; a delegation's refresh tokens, and one a CIBA approval came with (the `xaa` preview) |
-| RFC 9421 | HTTP Message Signatures | every request agentd signs with [AAuth](aauth.md) |
+| RFC 9421 | HTTP Message Signatures | every request agentd signs with [AAuth](aauth.md), and the WIMSE profile, signed and verified both ways ([WIMSE](wimse.md)) |
+| RFC 9530 | Digest fields (`Content-Digest`) | the body a WIMSE signature covers |
+| RFC 9457 | Problem details | a refused WIMSE proof or signed answer |
 | RFC 7748, RFC 7516 | X25519 and JWE Compact | encrypted instruction documents |
 | RFC 8446 | TLS 1.3 | every HTTPS connection, in and out |
 | RFC 9449 | DPoP | requests to a company (the `companies` preview); the authorization-server and MCP legs of a delegated server whose metadata advertise it (the `xaa` preview) |
 | RFC 8693 | Token exchange | exchanging an enrolled person's grant at their IdP for an ID-JAG, and a grant's or a caller's access token for a same-domain MCP server's (the `xaa` preview) |
+
+## WIMSE
+
+WIMSE is the IETF's workload identity: a workload proves which workload it is
+with a Workload Identity Token (WIT) issued by its platform and a proof that
+it holds the WIT's key. agentd is a WIMSE workload in both roles. The support
+is a preview of Internet-Drafts: it is in the release binaries, and does
+nothing until a configuration has a `wimse:` section.
+
+| | Support |
+|---|---|
+| Drafts | draft-ietf-wimse-http-signature-09, -workload-creds-03, -identifier-04, -wpt-02, -mutual-tls-03; the architecture -09. |
+| Build | the `wimse` build feature, in the release binaries and the image. [Build features and crates](features.md) has the build. |
+| Caller | `auth.kind: wimse` on model connections, MCP servers and registries, `http.endpoints` and A2A peers: an RFC 9421 signature (tag `wimse-workload-to-workload`) or a Workload Proof Token; signed answers asked for and checked. A2A peers take the WPT alone. |
+| Callee | the A2A listener (and the AG-UI door) and webhooks verify both proofs and Workload Identity Certificates, answer refusals with RFC 9457 problems, keep a replay cache, sign answers when asked, and name callers by `a2a.principals[].match.workload`. |
+| Identity | files read again on change, or the SPIFFE Workload API's WIT-SVID profile (`FetchWITSVID`, `FetchWITBundles`), which SPIRE 1.16 serves behind the experimental `enable_wit_svids`. |
+| Algorithms | ES256, ES384, RS256, PS256, Ed25519. |
+| Tested against | agentd itself in both roles, a mock Workload API, the conformance suite's `wimse` family, and the vectors of draft-miao-wimse-http-signature-test-vectors-00. |
+
+**Not supported:** issuing WITs; minting transaction tokens or exchanging
+tokens at a trust boundary; key discovery from a token's `iss`; ML-DSA; a
+signature on a request to an A2A peer, and a signed answer from one.
+[Workload identity with WIMSE](wimse.md) is the guide, and
+[RFC 0060](../rfcs/0060-wimse-workload-identity.md) the design.
 
 ## Platforms and distribution
 

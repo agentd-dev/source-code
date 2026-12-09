@@ -19,6 +19,7 @@ Signing callers *in* to agentd's own listener is a different task, covered in
 | EC2 or EKS, an endpoint behind AWS IAM | `aws` with `source: imds` or `source: irsa` | never |
 | a workstation, AWS IAM Identity Center | `aws` with `source: sso` and one `agentd --login` | once |
 | Kubernetes or a cloud with SPIRE | `spiffe`, a JWT-SVID as a bearer or an X.509-SVID for mutual TLS | never |
+| a platform that issues WIMSE Workload Identity Tokens (SPIRE's WIT-SVIDs, a mesh) | `wimse`, a WIT with a proof of possession on each request ([Workload identity with WIMSE](wimse.md)) | never |
 
 A daemon never stops to wait for a person. Interactive credentials are
 obtained ahead of time with `agentd --login`, cached, and refreshed by the
@@ -1368,6 +1369,21 @@ identity: it works on MCP servers. A model connection cannot use one, and the
 load refuses it there. For an A2A peer, an `x509` block applies nothing; set
 the peer's `client_cert` and `client_key` to the SVID files instead.
 
+## WIMSE workload identity
+
+`kind: wimse` sends agentd's own Workload Identity Token with a proof of
+possession on each request: an HTTP Message Signature over the request, or a
+Workload Proof Token. The WIT and its key come from files or from the SPIFFE
+Workload API, under a `wimse:` section.
+
+```yaml
+# fragment: under mcp.servers[]:
+auth: { kind: wimse, proof: http-signature, sign_response: true }
+```
+
+The guide, including how agentd checks the workloads that call it, is
+[Workload identity with WIMSE](wimse.md).
+
 ## Mutual TLS and private CAs
 
 An A2A peer that requires a client certificate takes `client_cert` and
@@ -1387,18 +1403,21 @@ for every outbound TLS dial, in the daemon and its child processes.
 
 ## Which kinds each endpoint accepts
 
-| | `static` token | `static` header | `oauth2` | `aws` | `spiffe` jwt | `spiffe` x509 |
-|---|---|---|---|---|---|---|
-| model connection or provider | yes | refused at load | yes | yes | yes | refused at load |
-| MCP server | yes | yes | yes | yes | yes | yes (mutual TLS) |
-| HTTP endpoint | yes | yes | yes | yes | yes | refused at load |
-| A2A peer | yes | yes | yes | refused at load | yes | use `client_cert` and `client_key` |
+| | `static` token | `static` header | `oauth2` | `aws` | `spiffe` jwt | `spiffe` x509 | `wimse` |
+|---|---|---|---|---|---|---|---|
+| model connection or provider | yes | refused at load | yes | yes | yes | refused at load | yes |
+| MCP server | yes | yes | yes | yes | yes | yes (mutual TLS) | yes |
+| HTTP endpoint | yes | yes | yes | yes | yes | refused at load | yes |
+| A2A peer | yes | yes | yes | refused at load | yes | use `client_cert` and `client_key` | `proof: wpt` only |
 
 An A2A peer's credential is a header or a client certificate, never a
 signature over the request: agentd's A2A client is the A2A project's SDK,
 whose requests leave no hook to sign the URL and body they carry. So an A2A
 peer takes no `kind: aws` (the load refuses it, naming the peer), and an
 AAuth identity signs no A2A request (see [AAuth agent identity](aauth.md)).
+For the same reason a WIMSE identity reaches a peer as a Workload Proof
+Token, a header, and never as a signature
+([Call as a workload](wimse.md#call-as-a-workload)).
 A peer behind AWS IAM is reached through a gateway that takes a bearer.
 
 ## When a credential is missing or refused

@@ -35,7 +35,8 @@
     feature = "mock-models",
     feature = "companies",
     feature = "xaa",
-    feature = "x402"
+    feature = "x402",
+    feature = "wimse"
 ))]
 
 use std::collections::BTreeSet;

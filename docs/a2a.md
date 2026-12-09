@@ -152,6 +152,7 @@ kind of evidence decides only for itself.
 |---|---|---|
 | 0 | the channel this daemon handed an instance child at spawn | that child, `instance:<handle>`, whatever else the request carries |
 | 1 | a unix-socket peer with the daemon's own uid, or root | the operator |
+| 1 | a verified WIMSE workload: a WIT with its signature or WPT, or a Workload Identity Certificate | the first `workload` rule it matches, else `403`; a bad proof is `400` or `401` before anything else is read ([Workload identity with WIMSE](wimse.md)) |
 | 2 | a session token the listener issued | that session's principal, or `401` |
 | 2 | any other bearer, on a listener that checks bearers | the operator for the operator bearer, a matching bearer rule's principal, or `401` |
 | 2 | an enterprise access token or a platform's signed assertion, after every static bearer | the person it names (an assertion with no person: its tenant), or `401` ([Enterprise access tokens](#enterprise-access-tokens)) |
@@ -186,7 +187,9 @@ Two limits keep it from reaching further than the machine:
 
 Configuring any credential mechanism ends the implicit operator: a bearer, a
 principal rule, a client CA, the device grant, `a2a.login` or
-`a2a.inbound_tokens`. A configuration reload that
+`a2a.inbound_tokens`. A verified WIMSE workload is never the implicit
+operator, even before any of these: it is named by `workload` rules or by
+nobody. A configuration reload that
 adds the first principal rule ends it in the same instant the new rules apply.
 
 ### Roles, grants and the floor

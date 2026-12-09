@@ -450,6 +450,15 @@ export const DOCS = [
     "tag": "preview"
   },
   {
+    "slug": "wimse",
+    "file": "docs/wimse.md",
+    "title": "Workload identity with WIMSE",
+    "group": "guides",
+    "section": "integrate",
+    "blurb": "Prove which workload agentd is to the services it calls, and admit callers by their workload identity, with the IETF WIMSE drafts and the SPIFFE Workload API.",
+    "tag": "preview"
+  },
+  {
     "slug": "architecture",
     "file": "docs/architecture.md",
     "title": "Architecture",

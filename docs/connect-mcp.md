@@ -133,6 +133,7 @@ field of the `auth:` block.
 | an OAuth login by a person | `auth: {kind: oauth2, grant: device}` (or `authorization_code`) | once, with `agentd --login` |
 | AWS IAM (an API Gateway endpoint) | `auth: {kind: aws, service: execute-api, region, source}` | only for `source: sso` |
 | a SPIFFE workload identity | `auth: {kind: spiffe, svid: jwt \| x509, …}` | no |
+| a WIMSE workload identity (a WIT and a proof of possession) | `auth: {kind: wimse}`, with `wimse.identity` set; see [Workload identity with WIMSE](wimse.md) | no |
 | an AAuth agent signature | `security.aauth` set for the instance; see [AAuth agent identity](aauth.md) | no |
 
 A connection presents one credential mechanism: `auth` or `oauth` (setting

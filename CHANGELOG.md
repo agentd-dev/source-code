@@ -5,6 +5,77 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 [Keep a Changelog](https://keepachangelog.com); versions are the released git tags
 (`vX.Y.Z`) and the published image `ghcr.io/agentd-dev/agentd:X.Y.Z`.
 
+## Unreleased
+
+- **WIMSE workload identity (RFC 0060), a preview in the release binaries.**
+  agentd is a WIMSE workload as a caller and as a callee, under a new
+  `wimse:` section, following draft-ietf-wimse-http-signature-09,
+  -workload-creds-03, -identifier-04, -wpt-02 and -mutual-tls-03. Its own
+  Workload Identity Token and key come from files, read again when they
+  change, or from the SPIFFE Workload API's WIT-SVID profile
+  (`FetchWITSVID`, `FetchWITBundles`; SPIRE 1.16 serves it behind the
+  experimental `enable_wit_svids`). Trust anchors are per trust domain and
+  configured, never discovered from a token. ES256, ES384, RS256, PS256 and
+  Ed25519 are accepted; ML-DSA is refused with a reason.
+- **As the caller**, `auth: {kind: wimse}` on a model connection or
+  provider, an MCP server or registry, an `http.endpoints` entry or an A2A
+  peer sends agentd's WIT with an RFC 9421 signature (tag
+  `wimse-workload-to-workload`, `Content-Digest` for a body) or a Workload
+  Proof Token (`Authorization: WPT`). `sign_response: true` asks for a
+  signed answer and fails the call without one. An expired WIT is never
+  sent.
+- **As the callee**, the A2A listener (with the AG-UI door) and the
+  webhooks verify both proofs before they read the request: a refused
+  signature is `400` `wimse-signature-invalid`, a refused WPT `401` with
+  `WWW-Authenticate: WPT`, and neither says why. Nonces and `jti`s go into a
+  replay cache. A caller that asks gets an answer signed with agentd's own
+  WIT; an answer that would stream is refused before it runs
+  (`wimse-signed-response-unavailable`), and an agentd with no identity
+  answers `501` (`wimse-signed-response-unsupported`). A trust domain is
+  client authentication, as an inbound-token issuer is, so a listener bound
+  beyond loopback may take WIMSE callers alone.
+- **Workload Identity Certificates.** A trust domain's `ca_file` joins the
+  A2A and webhook listeners' TLS; a client certificate that chains to it
+  must carry exactly one URI SAN, a workload identifier of that domain, and
+  is a workload caller like a WIT.
+- **Principals by workload.** `a2a.principals[].match.workload` names a
+  verified workload by its identifier, exact or with one `*` in the path.
+  It combines with `san`, `sub`, `spki` and `bearer_ref`, which the same
+  request must then meet too, and not with `token_iss`, `uid` or `any`. A
+  verified workload no rule names has no role, and is never the implicit
+  operator. Its identifier and trust domain reach a routed message's and a
+  webhook's `caller` (`caller.workload`, `caller.trust_domain`) and the
+  audit line.
+- **The card** carries an `HTTPAuthSecurityScheme` with `scheme: WPT` and the
+  extension `https://agentd.dev/a2a/ext/wimse`, which declares the
+  signature profile A2A has no scheme for, the trust domains and whether
+  signed answers are made.
+- **Events and status:** `wimse.identity.reloaded`, `.expired`,
+  `.refused`, `.unimplemented`, `wimse.bundles.updated`, `wimse.refused`
+  and `wimse.response.unsigned`, on the `_runtime` stream like every log
+  line; a `wimse` entry in the status document. The conformance suite has
+  a `wimse` family.
+- **Limit: an A2A peer takes `proof: wpt` and no `sign_response`.** The
+  official A2A client lets agentd add headers to a request, but not see the
+  URL and body it sends or the answer it gets, so agentd cannot sign one.
+  The load refuses the rest, saying so.
+- `wimse` joins the release feature set, the image and the builder's
+  release tier. Its crates are the gRPC stack `a2a` already brings, so the
+  release graph does not grow.
+- `agentd-mcp`: a `RequestSigner` signs each request as sent and checks
+  its answer (`Outgoing`, `Incoming`, `HttpError::Unverified`), and a raw
+  handler gets the client's certificate chain (`RawRequest::peer_chain`).
+  `agentd-net`: `tls::peer_chain`, `TlsAcceptor::from_paths_with` (extra
+  client CAs that do not make a certificate required) and
+  `x509::PeerIdentity::uris`.
+
+- **Fix: ULIDs stay in order.** A ULID read the clock before it took the
+  lock, so a thread could issue an id smaller than one another thread had
+  already issued. A wall clock stepped back did the same, and an overflow of
+  the 80 random bits wrapped. Now the clock is read under the lock and never
+  below the last id's millisecond, and an overflow moves on to the next
+  millisecond.
+
 ## v1.32.0 — the agent asks in a shape, and draws its own interface
 
 - **Security: one request could crash the daemon.** serde_json 1.0.157, for

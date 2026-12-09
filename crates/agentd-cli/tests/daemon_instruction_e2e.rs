@@ -62,13 +62,17 @@ impl MockLlm {
 /// Every turn that carries the instruction is answered `under policy`, and a
 /// turn on the prompt `prompt answered`; anything else `no policy`.
 fn spawn_mock_llm() -> MockLlm {
-    let playbook = json!({
+    spawn_mock_llm_with(&json!({
         "turns": [{"content": "no policy"}],
         "match": [
             {"when_contains": "the oldest open ticket", "content": "prompt answered"},
             {"when_contains": "policy mark 7f3a", "content": "under policy"}
         ]
-    });
+    }))
+}
+
+/// A mock model that plays `playbook`.
+fn spawn_mock_llm_with(playbook: &Value) -> MockLlm {
     let pb = common::unique_path("daemon-instr-playbook", "json");
     std::fs::write(&pb, playbook.to_string()).unwrap();
     let addr_file = common::unique_path("daemon-instr-llm", "addr");
@@ -418,4 +422,41 @@ fn an_instruction_cannot_reload_a_daemon_into_a_job() {
         "the instruction ran as a task:\n{log}"
     );
     let _ = std::fs::remove_file(&md);
+}
+
+/// `instruction.read` on an instruction from a file: there is no resource
+/// URI, and the result used to carry `"uri": null`, which its own output
+/// schema refuses — so the model got an error instead of its instruction.
+#[test]
+fn instruction_read_answers_for_an_instruction_from_a_file() {
+    let llm = spawn_mock_llm_with(&json!({"turns": [
+        {"tool_calls": [{"name": "instruction.read", "arguments": {}}]},
+        {"content": "read it"}
+    ]}));
+    let md = common::unique_path("daemon-instr-file", "md");
+    std::fs::write(&md, format!("{POLICY}\n")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_agentd"))
+        .args([
+            "--instruction.file",
+            &md,
+            "--intelligence",
+            &llm.uri,
+            "--model",
+            "m-1",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run the job");
+    let log = String::from_utf8_lossy(&out.stderr);
+    std::fs::remove_file(&md).ok();
+    assert_eq!(out.status.code(), Some(0), "{log}");
+    assert!(
+        events(&log, "tool.result.schema").is_empty(),
+        "instruction.read broke its own output schema:\n{log}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "read it",
+        "{log}"
+    );
 }

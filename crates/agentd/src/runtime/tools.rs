@@ -975,9 +975,16 @@ impl Runtime {
         let by = caller.label();
         match name {
             // ---- instruction ----
-            "instruction.read" => ok(
-                json!({"text": self.instruction.text, "source": self.instruction.source, "uri": self.instruction.uri, "version": self.instruction.version.to_string()}),
-            ),
+            "instruction.read" => {
+                let mut out = json!({"text": self.instruction.text, "source": self.instruction.source, "version": self.instruction.version.to_string()});
+                // An instruction from a file or inline text has no resource
+                // URI: the key is left out, as the output schema allows, not
+                // sent as null (which the schema refuses).
+                if let Some(uri) = &self.instruction.uri {
+                    out["uri"] = json!(uri);
+                }
+                ok(out)
+            }
             "instruction.subscribe" => {
                 // No uri given: re-read from the server that served the
                 // instruction, not whichever connected server answers the uri.

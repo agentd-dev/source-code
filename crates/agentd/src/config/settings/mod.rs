@@ -6585,11 +6585,20 @@ pub fn substitute_config_vars(
         }
         Some(cur)
     }
+    // `{{config.NAME}}` with or without spaces inside the braces — as
+    // `scan_references` reads it, and as every other template is written —
+    // so `{{ config.team }}` is substituted at load and not left for the
+    // run-time template, which has no `config`.
     fn token_at(s: &str, from: usize) -> Option<(usize, usize, String)> {
-        let start = s[from..].find("{{config.")? + from;
-        let end = s[start..].find("}}")? + start + 2;
-        let name = s[start + 9..end - 2].trim().to_string();
-        Some((start, end, name))
+        let mut pos = from;
+        loop {
+            let start = s[pos..].find("{{")? + pos;
+            let close = s[start + 2..].find("}}")? + start + 2;
+            if let Some(name) = s[start + 2..close].trim().strip_prefix("config.") {
+                return Some((start, close + 2, name.trim().to_string()));
+            }
+            pos = close + 2;
+        }
     }
     match value {
         Value::String(s) => {
@@ -14728,6 +14737,38 @@ mod tests {
         let mut instr = base.clone();
         instr["agent"]["instruction"] = json!("after");
         assert!(restart_only_diff(&base, &instr).is_empty());
+    }
+
+    #[test]
+    fn config_vars_are_read_with_spaces_inside_the_braces() {
+        // `{{ config.team }}` — the spelling every other template uses —
+        // was left unsubstituted, so a `foreach.over` over a vars list failed
+        // at run time with "template path config.team is not set".
+        let vars: BTreeMap<String, Value> = [
+            ("team".to_string(), json!(["a", "b"])),
+            ("region".to_string(), json!("eu-1")),
+        ]
+        .into();
+        let mut v = json!({
+            "over": "{{ config.team }}",
+            "url": "https://{{ config.region }}.x/{{ steps.s.output }}/{{config.region}}",
+            "keep": "{{ steps.s.output }}",
+        });
+        let mut errs = Vec::new();
+        substitute_config_vars(&mut v, &vars, "w", &mut errs);
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(v["over"], json!(["a", "b"]), "a whole token keeps the list");
+        assert_eq!(v["url"], "https://eu-1.x/{{ steps.s.output }}/eu-1");
+        assert_eq!(
+            v["keep"], "{{ steps.s.output }}",
+            "other templates untouched"
+        );
+        let mut missing = json!("{{ config.nope }}");
+        substitute_config_vars(&mut missing, &vars, "w", &mut errs);
+        assert_eq!(
+            errs,
+            vec!["w: config.nope is not defined in vars".to_string()]
+        );
     }
 
     #[test]

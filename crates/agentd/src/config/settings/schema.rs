@@ -400,6 +400,7 @@ fn top_level_properties(
                     "enabled": { "type": "boolean", "description": "accept CreateTaskPushNotificationConfig and deliver on transitions" },
                     "allow_private": { "type": "boolean", "description": "permit webhook targets on private / loopback addresses (a separate and larger decision — a peer could otherwise reach agentd's own surfaces or a cloud metadata endpoint)" },
                     "allow": { "type": "array", "items": { "type": "string" }, "description": "under security.egress: closed, the push targets admitted beside the peers' endpoints: URL prefixes (scheme, authority, path on a segment boundary)" } } } } }));
+    m.insert("wimse".to_string(), super::wimse::schema());
     m.insert("a2ui".to_string(), json!({ "type": "object", "additionalProperties": false,
                 "description": "A2UI (RFC 0059 §5): the catalogs agentd paints surfaces with beside the basic catalog, which it always holds, the renderers' inline catalogs, and the agent functions. Never fetched over the network. Operator-only, reloadable",
                 "properties": {
@@ -905,7 +906,7 @@ fn defs_properties(
                 "tools": { "type": "boolean", "description": "offer the events.* tools for this event type" } } }));
     m.insert("Auth".to_string(), json!({ "type": "object", "additionalProperties": false, "required": ["kind"],
                 "description": "A unified credential provider.", "properties": {
-                "kind": { "enum": ["static", "oauth2", "aws", "spiffe", "forwarded"] },
+                "kind": { "enum": ["static", "oauth2", "aws", "spiffe", "forwarded", "wimse"] },
                 "issuer": { "type": "string" }, "token_url": { "type": "string" },
                 "device_authorization_url": { "type": "string" }, "authorization_url": { "type": "string" },
                 "client_id": { "type": "string", "description": "the registered client; unset, agentd's Client ID Metadata Document (security.client) is the client, where the issuer's metadata advertises it" }, "client_secret": secret,
@@ -927,6 +928,9 @@ fn defs_properties(
         .and_then(Value::as_object_mut)
     {
         p.extend(auth_delegation_properties(duration));
+        p.insert("proof".into(), json!({ "enum": ["http-signature", "wpt"], "description": "wimse: the proof of possession sent with the WIT — an HTTP Message Signature (default) or a WPT in Authorization" }));
+        p.insert("sign_response".into(), json!({ "type": "boolean", "description": "wimse, http-signature: ask the peer to sign its response, and require it" }));
+        p.insert("wit_file".into(), json!({ "type": "string", "description": "wimse: this endpoint's own WIT, with key_file, instead of wimse.identity" }));
     }
     m.insert("ToolOverride".to_string(), json!({ "type": "object", "additionalProperties": false, "required": ["server", "tool"], "properties": {
                 "server": { "type": "string" }, "tool": { "type": "string" },
@@ -1020,7 +1024,8 @@ fn defs_properties(
                     "san": { "type": "string" }, "sub": { "type": "string" }, "bearer_ref": { "type": "string" }, "any": { "type": "boolean" },
                     "uid": { "type": "integer", "minimum": 0, "description": "the unix A2A listener's peer uid (SO_PEERCRED): the per-person operator operator:<id> (RFC 0044; needs the xaa feature)" },
                     "spki": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "a client certificate's key, the SHA-256 of its SubjectPublicKeyInfo: the rule admits that key alone. Needs a2a.tls.client_ca; with idp_subject, a certificate principal that delegates — an operator one is operator:<id> (RFC 0044)" },
-                    "token_iss": { "type": "string", "description": "an a2a.inbound_tokens issuer: the rule names the callers its tokens name, sub then a glob over the issuer's subject claim; role user or agent, no id (RFC 0044 §5.9; needs the a2a and oauth features)" } } },
+                    "token_iss": { "type": "string", "description": "an a2a.inbound_tokens issuer: the rule names the callers its tokens name, sub then a glob over the issuer's subject claim; role user or agent, no id (RFC 0044 §5.9; needs the a2a and oauth features)" },
+                    "workload": { "type": "string", "description": "a WIMSE workload identifier from a verified WIT, exact or with one * in the path (spiffe://prod.example.com/agents/*); the rule's only matcher (RFC 0060; needs the wimse feature)" } } },
                 "idp_subject": { "type": "object", "additionalProperties": false, "required": ["iss", "sub"],
                     "description": "the one IdP identity this principal is, exact: required to delegate, on a uid or an spki rule (RFC 0044; needs the xaa feature)",
                     "properties": { "iss": { "type": "string" }, "sub": { "type": "string" } } },

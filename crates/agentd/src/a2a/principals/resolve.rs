@@ -513,8 +513,9 @@ impl Compiled {
     /// certificate all of them admit: every field a rule names must match.
     fn matches_cert(&self, cert: &CertId) -> bool {
         let m = &self.matcher;
-        // A token rule's `sub` is the token's subject, never a certificate's.
-        if m.token_iss.is_some() {
+        // A token rule's `sub` is the token's subject, never a certificate's;
+        // a workload rule admits a verified WIT alone (RFC 0060).
+        if m.token_iss.is_some() || m.workload.is_some() {
             return false;
         }
         if m.any {
@@ -693,6 +694,9 @@ fn matcher_desc(m: &settings::PrincipalMatch) -> Value {
     }
     if m.bearer_ref.is_some() {
         out.insert("bearer_ref".into(), json!("***"));
+    }
+    if let Some(w) = &m.workload {
+        out.insert("workload".into(), json!(w));
     }
     Value::Object(out)
 }

@@ -206,7 +206,8 @@
             "oauth2",
             "aws",
             "spiffe",
-            "forwarded"
+            "forwarded",
+            "wimse"
           ]
         },
         "max_at_age": {
@@ -226,6 +227,13 @@
         "prefix": {
           "description": "kind forwarded: what precedes the value in header (default `Bearer `, RFC 6750); header defaults to Authorization",
           "type": "string"
+        },
+        "proof": {
+          "description": "wimse: the proof of possession sent with the WIT — an HTTP Message Signature (default) or a WPT in Authorization",
+          "enum": [
+            "http-signature",
+            "wpt"
+          ]
         },
         "region": {
           "type": "string"
@@ -252,6 +260,10 @@
         },
         "service": {
           "type": "string"
+        },
+        "sign_response": {
+          "description": "wimse, http-signature: ask the peer to sign its response, and require it",
+          "type": "boolean"
         },
         "source": {
           "enum": [
@@ -315,6 +327,10 @@
         },
         "value": {
           "description": "a secret — from a file it MUST be a `{{secret:NAME}}` / `{{secret-file:PATH}}` reference; env/flag values may be inline",
+          "type": "string"
+        },
+        "wit_file": {
+          "description": "wimse: this endpoint's own WIT, with key_file, instead of wimse.identity",
           "type": "string"
         }
       },
@@ -1109,6 +1125,10 @@
               "description": "the unix A2A listener's peer uid (SO_PEERCRED): the per-person operator operator:<id> (RFC 0044; needs the xaa feature)",
               "minimum": 0,
               "type": "integer"
+            },
+            "workload": {
+              "description": "a WIMSE workload identifier from a verified WIT, exact or with one * in the path (spiffe://prod.example.com/agents/*); the rule's only matcher (RFC 0060; needs the wimse feature)",
+              "type": "string"
             }
           },
           "type": "object"
@@ -6673,6 +6693,96 @@
         "url": {
           "description": "the URL the listener is reached at from outside (https://host[:port][/prefix]); callback URLs are built on it",
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "wimse": {
+      "additionalProperties": false,
+      "description": "WIMSE workload identity (RFC 0060): agentd's own Workload Identity Token and key, the trust domains whose WITs it accepts, the audiences it answers to, and the proofs of possession it accepts. Operator-only, restart-only; needs the `wimse` feature",
+      "properties": {
+        "audiences": {
+          "description": "the values a caller's wimse-aud or WPT aud may name to reach agentd",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "identity": {
+          "additionalProperties": false,
+          "description": "agentd's WIT and key: wit_file + key_file, or workload_api",
+          "properties": {
+            "key_file": {
+              "description": "its private key, a JWK or PKCS #8 PEM, the private half of the WIT's cnf.jwk",
+              "type": "string"
+            },
+            "wit_file": {
+              "description": "the WIT (compact JWS), re-read when it changes; the last good pair is kept",
+              "type": "string"
+            },
+            "workload_api": {
+              "additionalProperties": false,
+              "description": "the SPIFFE Workload API's WIT-SVID profile: FetchWITSVID and FetchWITBundles, held open",
+              "properties": {
+                "hint": {
+                  "description": "the WIT-SVID's hint, when the agent offers several",
+                  "type": "string"
+                },
+                "socket": {
+                  "description": "unix:///abs/path or tcp://ip:port; unset, SPIFFE_ENDPOINT_SOCKET",
+                  "type": "string"
+                },
+                "spiffe_id": {
+                  "description": "the WIT-SVID that is agentd's, when the agent offers several",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        },
+        "max_skew": {
+          "description": "a duration: the clock skew allowed on a WIT's and a proof's times; default 60s, at most 5m",
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "proofs": {
+          "description": "the proofs of possession accepted inbound; default both",
+          "items": {
+            "enum": [
+              "http-signature",
+              "wpt"
+            ]
+          },
+          "type": "array"
+        },
+        "trust_domains": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "ca_file": {
+                "description": "the domain's X.509 CA bundle, for its workloads' TLS identities",
+                "type": "string"
+              },
+              "keys": {
+                "description": "a JWK set file of its WIT issuer keys, or workload_api for the Workload API's bundle",
+                "type": "string"
+              },
+              "name": {
+                "description": "the trust domain (a WIT's sub authority)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "keys"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         }
       },
       "type": "object"

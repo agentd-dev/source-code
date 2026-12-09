@@ -29,10 +29,12 @@
 
 pub mod httpsig;
 pub mod identifier;
+pub mod identity;
 pub mod jose;
 pub mod replay;
 pub mod sf;
 pub mod wit;
+pub mod workload_api;
 pub mod wpt;
 
 /// The `tag` of a WIMSE HTTP message signature (http-signature §3).

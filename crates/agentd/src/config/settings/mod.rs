@@ -20,6 +20,7 @@ pub mod inbound;
 pub mod payments;
 pub mod registries;
 pub mod schema;
+pub mod wimse;
 
 use super::file::{self, Format};
 use super::paths::{self, Binding};
@@ -187,6 +188,9 @@ pub struct Settings {
     /// A2UI (RFC 0059 §5): the catalogs agentd paints surfaces with beside
     /// the basic catalog.
     pub a2ui: A2ui,
+    /// WIMSE workload identity (RFC 0060): agentd's WIT and key, the trust
+    /// domains whose WITs it accepts, and what an inbound proof is held to.
+    pub wimse: wimse::Wimse,
     /// The inbound webhook HTTP surface: a dedicated listener for `webhook`
     /// start nodes and `wait: {on: webhook}` callbacks.
     pub webhooks: Webhooks,
@@ -1317,6 +1321,9 @@ pub const OPERATOR_ONLY: &[&str] = &[
     // whether a caller's inline catalogs are taken; and the workflows a
     // renderer's calls run as agent functions.
     "a2ui",
+    // Which key agentd signs with, whose signatures it believes, and what
+    // a caller must name to reach it (RFC 0060 §9): the deployment's.
+    "wimse",
     "a2a.inbound_tokens",
     "a2a.introspection",
     "a2a.blocking_wait",
@@ -1838,6 +1845,13 @@ fn fold_instruction_document(
         return Err(format!(
             "{source}: the instruction declares {} — a server an enrolled person's grant reaches, its pins and client authentication, and every secret identity.* or a delegated server references are the operator's (RFC 0044 §5.14.1)",
             delegating.join(", ")
+        ));
+    }
+    let wimse = wimse::document_declared(&ex.config);
+    if !wimse.is_empty() {
+        return Err(format!(
+            "{source}: the instruction declares {} — the files agentd's workload identity is read from, and the audience it signs for, are the operator's (RFC 0060 §9)",
+            wimse.join(", ")
         ));
     }
     let events = events::document_declared(&ex.config);
@@ -4336,6 +4350,18 @@ pub struct Auth {
     pub svid_file: Option<String>,
     #[serde(default)]
     pub key_file: Option<String>,
+    // --- wimse (RFC 0060) ---
+    /// The proof of possession sent with the WIT: `http-signature` (the
+    /// default) or `wpt`.
+    #[serde(default)]
+    pub proof: Option<wimse::Proof>,
+    /// Ask the peer to sign its response (`wimse-sign-response`), and
+    /// require that it does; `http-signature` only.
+    #[serde(default)]
+    pub sign_response: Option<bool>,
+    /// This endpoint's own WIT, with `key_file`, instead of `wimse.identity`.
+    #[serde(default)]
+    pub wit_file: Option<String>,
     // --- grant: id_jag (RFC 0044) ---
     /// The `identity.providers` entry the enrolled person's grant is at.
     #[serde(default)]
@@ -4407,6 +4433,7 @@ impl Auth {
                 AuthKind::Aws => "aws",
                 AuthKind::Spiffe => "spiffe",
                 AuthKind::Forwarded => "forwarded",
+                AuthKind::Wimse => "wimse",
             }
             .to_string(),
             grant: self.grant.map(|g| {
@@ -4481,6 +4508,9 @@ pub enum AuthKind {
     /// A credential the verified caller of the work forwarded (RFC 0058 §5):
     /// on `http.endpoints.<name>.auth` and `mcp.servers[].auth` alone.
     Forwarded,
+    /// WIMSE workload identity (RFC 0060): the WIT, and a proof of
+    /// possession of its key — an HTTP Message Signature or a WPT.
+    Wimse,
 }
 
 /// An `oauth2` block's client authentication (RFC 6749 §2.3, RFC 7523 §2.2).
@@ -5970,6 +6000,11 @@ pub struct PrincipalMatch {
     /// An inbound access token's issuer, one of `a2a.inbound_tokens`; with
     /// it `sub` is a glob over the issuer's subject claim (RFC 0044 §5.9).
     pub token_iss: Option<String>,
+    /// A WIMSE workload identifier (RFC 0060), from a verified WIT: exact,
+    /// or with one `*` in the path matching any run of characters
+    /// (`spiffe://prod.example.com/agents/*`). Scheme and trust domain are
+    /// literal; compared normalised. Needs the `wimse` feature.
+    pub workload: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -9186,9 +9221,13 @@ fn validate_auth_block(
         }
         _ => {}
     }
+    out.extend(wimse::auth_block(auth, ctx));
     match auth.kind {
         // Refused above.
         AuthKind::Forwarded => {}
+        // `wimse::auth_block`'s, above; what needs the rest of the settings
+        // is `wimse::validate`'s.
+        AuthKind::Wimse => {}
         AuthKind::Static => {
             let has_bearer = auth.token.is_some();
             let has_header = auth.header.is_some() && auth.value.is_some();
@@ -10570,6 +10609,7 @@ pub fn validate(loaded: &Loaded) -> Diagnostics {
     inbound::validate(s, &mut d);
     // `security.payments`: the spend policy (RFC 0049).
     payments::validate(s, &mut d);
+    wimse::validate(s, &mut d);
     // `mcp.registries` and the registry servers (RFC 0055 §3.1).
     registries::validate(s, &mut d);
 
@@ -11767,6 +11807,9 @@ pub fn validate(loaded: &Loaded) -> Diagnostics {
             // An inbound token's issuer (RFC 0044 P3): its own rules are
             // `inbound::validate`'s.
             m.token_iss.is_some(),
+            // A verified WIT's workload (RFC 0060): its pattern is
+            // `wimse::validate`'s.
+            m.workload.is_some(),
         ]
         .into_iter()
         .filter(|b| *b)
@@ -11775,7 +11818,17 @@ pub fn validate(loaded: &Loaded) -> Diagnostics {
             err(
                 &mut d,
                 format!(
-                    "a2a.principals[{i}]: match needs one of san | sub | spki | bearer_ref | any | uid | token_iss"
+                    "a2a.principals[{i}]: match needs one of san | sub | spki | bearer_ref | any | uid | token_iss | workload"
+                ),
+            );
+        } else if m.workload.is_some() && set > 1 {
+            // A workload rule admits a verified WIT (RFC 0060); beside a
+            // certificate, token or bearer matcher it would be one rule
+            // admitting by two different proofs.
+            err(
+                &mut d,
+                format!(
+                    "a2a.principals[{i}]: `workload` matches a verified WIT, so it is the rule's only matcher — write two rules"
                 ),
             );
         } else if m.any && set > 1 {
@@ -11784,7 +11837,7 @@ pub fn validate(loaded: &Loaded) -> Diagnostics {
             err(
                 &mut d,
                 format!(
-                    "a2a.principals[{i}]: `any` matches every caller left, so it is the rule's only matcher — drop san | sub | spki | bearer_ref, or write two rules"
+                    "a2a.principals[{i}]: `any` matches every caller left, so it is the rule's only matcher — drop san | sub | spki | bearer_ref | workload, or write two rules"
                 ),
             );
         }
@@ -12724,6 +12777,10 @@ pub(crate) fn webhook_secrets(v: &Value, at: &str, out: &mut Vec<(String, String
 /// under any of these is refused (`restart_required`).
 pub const RESTART_ONLY_PATHS: &[&str] = &[
     "agent.name",
+    // The identity source and the trust anchors are built once at start
+    // (RFC 0060 §9): a file identity re-reads itself on change, and a
+    // Workload API identity streams, without a reload.
+    "wimse",
     // Installed process-wide at start and handed to every worker and
     // subagent as it is spawned: a reload could not reach the running ones.
     "http.user_agent",
@@ -13501,6 +13558,9 @@ mod tests {
                         }
                         "skills.sources" => json!([{"server": "s"}]),
                         "a2ui.functions" => json!([{"name": "f", "workflow": "w"}]),
+                        "wimse.trust_domains" => {
+                            json!([{"name": "td.example", "keys": "Cargo.toml"}])
+                        }
                         "skills.inline" => json!([{"name": "web.search", "body": "b"}]),
                         "security.policies" => {
                             json!([{"match": {"tool": "fs.*"}, "action": "deny"}])
@@ -13580,6 +13640,7 @@ mod tests {
                         || p.ends_with("_lifetime")
                         || p.ends_with("_validity")
                         || p.ends_with("_wait")
+                        || p.ends_with("_skew")
                         || p == "observability.audit.chain.retention" =>
                     {
                         json!("10s")

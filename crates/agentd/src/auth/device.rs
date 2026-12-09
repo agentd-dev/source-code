@@ -626,6 +626,12 @@ pub fn signer_for(
             "x509" => Ok(None),
             other => Err(format!("spiffe: unknown svid '{other}' (want jwt|x509)")),
         },
+        // WIMSE (RFC 0060): the configuration is checked and the library is
+        // built; signing outbound requests with it is not wired yet.
+        "wimse" => Err(
+            "auth.kind wimse: signing outbound requests with the WIMSE identity is not built yet (RFC 0060 P2)"
+                .into(),
+        ),
         other => Err(format!("unknown auth.kind '{other}'")),
     }
 }

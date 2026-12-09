@@ -466,6 +466,15 @@ fn validate_instance_machinery(name: &str, ex: &idoc::Extraction, s: &Settings) 
     // An instance child's subscriptions would be the model's to make by
     // spawning children, and a mirrored stream would start one run per child
     // for each occurrence (RFC 0045 §5.11.6).
+    // Nor does it choose the files agentd's workload identity is read from
+    // or the audience it signs for (RFC 0060 §9).
+    let wimse = crate::config::settings::wimse::document_declared(&ex.config);
+    if !wimse.is_empty() {
+        errs.push(at(format!(
+            "machinery declares {} — the files agentd's workload identity is read from, and the audience it signs for, are the operator's (RFC 0060 §9)",
+            wimse.join(", ")
+        )));
+    }
     let events = crate::config::settings::events::document_declared(&ex.config);
     if !events.is_empty() {
         errs.push(at(format!(

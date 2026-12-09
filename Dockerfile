@@ -4,23 +4,23 @@
 # — and the builder image it is built in.
 #
 # The image ships the **cloud-native feature set**
-# (`a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402`): the A2A HTTPS listener
+# (`a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse`): the A2A HTTPS listener
 # (RFC 0029, the external channel + delegation peers), the `/healthz`+`/readyz`+
 # `/metrics` HTTP probe surface (so k8s liveness/readiness probes work), UTC-cron
 # scheduling, OTLP trace+log export, SIGHUP + inotify config hot-reload (a
 # ConfigMap volume swap reloads in place), OAuth/SigV4/SPIFFE endpoint auth,
 # AAuth agent identity, CEL expressions, §7 instruction signature verification,
 # `oci://` instruction pulls with cosign, encrypted instruction envelopes,
-# MCP Events bindings (a draft extension, SEP-3415), and three previews that do
+# MCP Events bindings (a draft extension, SEP-3415), and four previews that do
 # nothing until configured: acting at Companies for a person (the Personal
 # Agent Protocol draft), acting for enrolled people through their IdP (ID-JAG,
-# behind `security.experimental.id_jag`), and paying with x402 within a spend
-# policy (`security.payments`).
+# behind `security.experimental.id_jag`), paying with x402 within a spend
+# policy (`security.payments`), and WIMSE workload identity (`wimse:`).
 # `cel` and `x402` (`k256`/`sha3`, secp256k1 and Keccak-256) are the
 # dependency-BEARING members; all but them and `a2a` (which pulls the TLS
 # stack) are hand-rolled and add NO dependency, `sign`/`oci`/`decrypt`/
 # `companies`/`xaa` reusing the `ring` rustls already links, `mcp-events`
-# reusing the MCP socket.
+# reusing the MCP socket, `wimse` the gRPC crates `a2a` already brings.
 #
 # This list is the same one `.github/workflows/release.yml` builds, and
 # `release_matrix.rs` fails if the two drift: the image and the standalone
@@ -68,12 +68,12 @@
 
 # The release set, for every stage below: what the official build compiles,
 # and what the builder image names as the release in its labels.
-ARG FEATURES="a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402"
+ARG FEATURES="a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse"
 # What `agentd --build-info` reports for FEATURES: FEATURES, what each
 # implies and the default `tls`, sorted. The official build checks it
 # (`agentd-build --expect-features`) and the image carries it as
 # `dev.agentd.features`; builder_image.rs holds it to release.yml.
-ARG BUILD_INFO_FEATURES="a2a,aauth,cel,companies,config-watch,cron,decrypt,hot-reload,mcp-events,metrics,mock-models,oauth,oci,otel,sign,tls,x402,xaa"
+ARG BUILD_INFO_FEATURES="a2a,aauth,cel,companies,config-watch,cron,decrypt,hot-reload,mcp-events,metrics,mock-models,oauth,oci,otel,sign,tls,wimse,x402,xaa"
 
 # ---- toolchain -----------------------------------------------------------
 # The digest is the multi-arch index's, so each buildx platform resolves its

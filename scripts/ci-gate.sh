@@ -38,7 +38,8 @@ ROWS=(
   "--features x402"
   "--features x402,a2a"
   "--features wimse"
-  "--features a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402"
+  "--features wimse,a2a"
+  "--features a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse"
   "--all-features"
 )
 

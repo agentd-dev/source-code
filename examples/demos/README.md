@@ -500,13 +500,13 @@ mirror is instruction/1), with the release feature set plus `exec`:
 ```sh
 # cargo, from that checkout
 cargo build --release --locked -p agentd-cli \
-  --features "a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,exec"
+  --features "a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse,exec"
 target/release/agentd --build-info        # "features" lists exec
 
 # or the builder image, built from that checkout (docs/build-your-own.md):
 docker buildx build --target builder -t agentd-builder:local --load .
 docker run --rm --network none -v "$PWD/dist:/out" agentd-builder:local \
-  --features a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,exec \
+  --features a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse,exec \
   --allow exec
 ```
 

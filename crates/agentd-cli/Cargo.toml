@@ -53,7 +53,7 @@ companies = ["oauth", "tls", "agentd/companies"]
 xaa = ["oauth", "agentd/xaa"]
 # Paying for an HTTP resource, an MCP tool's call or an A2A peer's task with x402 within a spend policy (RFC 0049); in the release set, inert until configured.
 x402 = ["oauth", "agentd/x402"]
-# WIMSE workload identity (RFC 0060): Workload Identity Tokens, HTTP Message Signatures and WPTs; not yet in the release set.
+# WIMSE workload identity (RFC 0060): Workload Identity Tokens, HTTP Message Signatures, WPTs and the SPIFFE Workload API; in the release set, inert until configured.
 wimse = ["tls", "oauth", "agentd/wimse"]
 internal-mocks = ["agentd/internal-mocks"]
 mock-models = ["agentd/mock-models"]

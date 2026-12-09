@@ -241,8 +241,9 @@ jobs:
           - "--features xaa,a2a" # …with the unix listener its enrolment and approvals arrive on
           - "--features x402" # paying with x402 within a spend policy (RFC 0049, ADR 0003) — in the release set
           - "--features x402,a2a" # …with the listener the approver answers a payment's gate on
-          - "--features wimse" # WIMSE workload identity (RFC 0060) — tested on its own, not yet in the release set
-          - "--features a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402" # the release-artifact set, exactly (pinned by release_matrix.rs)
+          - "--features wimse" # WIMSE workload identity (RFC 0060) — in the release set
+          - "--features wimse,a2a" # …with the A2A listener and webhooks it verifies callers at
+          - "--features a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse" # the release-artifact set, exactly (pinned by release_matrix.rs)
           - "--all-features"
     steps:
       # The runner's preinstalled toolchains agentd never uses (.NET, Android,
@@ -306,7 +307,7 @@ jobs:
         run: |
           cargo build --release --locked -p agentd-cli \
             --target x86_64-unknown-linux-musl \
-            --features "a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402"
+            --features "a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse"
       - name: Assert it is statically linked and runs
         run: |
           bin=target/x86_64-unknown-linux-musl/release/agentd

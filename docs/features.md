@@ -20,18 +20,19 @@ All of them are built with the default feature `tls` plus this list, taken
 from `.github/workflows/release.yml`:
 
 ```text
-a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402
+a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse
 ```
 
 `companies`, `xaa` and `x402` joined the list in v1.21.0; the releases
-before it are built with the list without them.
+before it are built with the list without them. `wimse` joins it in the
+first release after v1.32.0.
 
 `mock-models` is the built-in mock model endpoint: `mock:final` and
 `mock:file:<playbook.json>` answer from a script instead of a provider, so you
 can try an agent or a workflow in the released agentd with no provider
 account.
 
-Three features in the list do nothing until a configuration asks for them.
+Four features in the list do nothing until a configuration asks for them.
 Each tracks a draft or a young protocol, so its guide calls it a preview:
 
 - `companies`, agentd acting at Companies for one person under the Personal
@@ -56,6 +57,13 @@ Each tracks a draft or a young protocol, so its guide calls it a preview:
   [RFC 0049](../rfcs/0049-paying-for-things.md)). It pays only within the
   spend policy an operator declares in `security.payments`
   ([ADR 0003](../rfcs/adr/0003-no-payment-without-a-spend-policy.md)).
+- `wimse`, agentd as a WIMSE workload — proving its identity to the servers
+  it calls and verifying the workloads that call it
+  ([WIMSE workload identity](wimse.md),
+  [RFC 0060](../rfcs/0060-wimse-workload-identity.md)). It does nothing
+  without a `wimse:` section or an `auth: {kind: wimse}` block. The WIMSE
+  documents are IETF drafts, so agentd is pinned to the revisions its guide
+  names.
 
 Given a configuration that uses none of them, a release binary serves the same
 agent card, logs the same lines, asks its store the same and writes the same
@@ -96,14 +104,17 @@ Two features are never in a release binary:
 | `companies` | no | yes | none new (reuses `ring`) | `companies` entries and `security.companies`: a Session at each declared Company, its MCP tools held by the supervisor under the strict privacy profile, the User's cross-Company gate, Device and Direct Sign-In at the User's own gate with each Account Token kept sealed — up to eight accounts at a Company, each by a label and in a Session of its own — conversations with a Company's agent (followed by readers into the stream `company.<name>`) and calls of its OpenAPI APIs, each allowed operation a tool of its own, operations confirmed only with the User's approval or a standing permission (`client.extensions: [operations]`), Direct Conversations the User joins at their own gate, `company.status`, `company.sign_in`, `company.sign_out`, `company.converse`, `company.read`, `company.handoff`, `company.close`, `company.api`, `company.api.describe`, `company.operation.get`, `company.operation.confirm`, `company.operation.cancel`, `company.direct`, the `http` step's `auth: {kind: company}`, `agentd --print-company-client`, `agentd --login`/`--logout company:<name>[/<label>]` (with `a2a`). Implies `oauth` and `tls`. |
 | `xaa` | no | yes | none new (reuses `ring`) | `identity.providers`, `identity.delegation`, `security.experimental.id_jag`, `grant: id_jag` on an MCP server, and `a2a.principals[]` `match.uid` and `idp_subject`: the ID-JAG exchange at the person's IdP and its redemption at the server's authorization server, every check an ID-JAG is held to, the sealed grant vault, renewal, step-up and revocation, the person's consent gates, `agentd --login idp:<name>`, `--delegation-list`, `--delegation-approve`, `--delegation-deny`, `--delegation-revoke`, `--delegation-forget`, `--delegation-audit` (with `a2a`) and `--delegation-lint`. Implies `oauth`. |
 | `x402` | no | yes | `k256`, `sha3` and 28 crates of theirs (RustCrypto) | `security.payments` and the `payment` of the `http`, `mcp.tool`, `a2a.send` and `a2a.delegate` steps: x402 v2 as a paying client over HTTP, MCP and A2A (the a2a-x402 extension), the `exact` scheme on EVM chains with an EIP-3009 authorization (secp256k1 with RFC 6979, Keccak-256) and on Solana with an SPL transfer (Ed25519 with `ring`), signed by the supervisor alone, the spend policy's caps and allow-lists, the approver's gate (with `a2a`), the ledger, wallet keys sealed in files or held by the external signer, and `agentd --print-wallet-address`. Implies `oauth`. |
+| `wimse` | no | yes | none beyond `a2a`'s: `tonic`, `tonic-prost`, `prost`, `hyper-util`, `tower`, `tokio`, `futures-util` | `wimse:` and `auth: {kind: wimse}` on models, MCP servers, HTTP endpoints and A2A peers: a Workload Identity Token from files or the SPIFFE Workload API, requests signed with the HTTP Message Signatures profile or carrying a Workload Proof Token, signed answers checked; with `a2a`, WIMSE callers verified at the A2A listener and the webhooks (both proofs and Workload Identity Certificates over mutual TLS), `a2a.principals[]` `match.workload`, signed answers, and the card's `WPT` scheme and wimse extension. Implies `oauth` and `tls`. |
 | `mock-models` | no | yes | none | The mock model endpoint: `mock:final` and `mock:file:<playbook.json>`, scripted chat and decision answers. |
 | `internal-mocks` | no | **no** | none | Test scaffolding: the mock MCP servers, crash points and, with `oauth` (and the default `tls`), the fake Company. Implies `mock-models`. |
 
-Of the twenty features, sixteen add no crate of their own: they gate code
+Of the twenty-one features, sixteen add no crate of their own: they gate code
 written in this repository, or reuse `ring`, which every build already links.
-Beyond the default `tls`, the dependency cost of the release set comes from
-`a2a`, `cel` and `x402`, whose 30 crates are `k256`, `sha3` and the
-RustCrypto crates under them; see [Crate counts](#crate-counts).
+`wimse` adds only crates `a2a` already brings (the gRPC stack of the A2A
+SDK), so it costs the release set none. Beyond the default `tls`, the
+dependency cost of the release set comes from `a2a`, `cel` and `x402`, whose
+30 crates are `k256`, `sha3` and the RustCrypto crates under them; see
+[Crate counts](#crate-counts).
 
 ## Configuration that needs a feature
 
@@ -131,6 +142,7 @@ missing.
 | a `companies` entry, `security.companies`, `agentd --print-company-client` | `companies` | refused at load: ``companies needs the `companies` feature (build with --features companies)`` |
 | `identity.providers`, `identity.delegation`, `security.experimental.id_jag`, `grant: id_jag`, `a2a.principals[]` `match.uid` or `idp_subject` | `xaa` | refused at load: ``identity.providers, identity.delegation, security.experimental.id_jag, `grant: id_jag` and a2a.principals idp_subject/uid need the `xaa` feature (build with --features xaa)`` |
 | `security.payments`, a step's `payment`, `agentd --print-wallet-address` | `x402` | refused at load: ``security.payments needs the `x402` feature (build with --features x402)`` |
+| `wimse:`, `auth: {kind: wimse}`, `a2a.principals[]` `match.workload` | `wimse` | refused at load: ``wimse: this agentd was built without the `wimse` feature (RFC 0060)`` |
 | `mock:` endpoints | `mock-models` (or a debug build) | refused at load: `mock: intelligence needs a build with --features mock-models` |
 
 Every path and its feature is in the [Configuration reference](configuration.md).
@@ -141,7 +153,7 @@ The release build is `agentd-cli` with the release feature list. With a Rust
 toolchain of at least 1.96 (edition 2024):
 
 ```bash
-cargo build --release --locked -p agentd-cli --features "a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402"
+cargo build --release --locked -p agentd-cli --features "a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse"
 ```
 
 Add `exec` for the local command runner, or `internal-mocks` to keep the
@@ -220,7 +232,8 @@ unique package names from `cargo tree -p agentd-cli -e normal --prefix none`
 
 The right-hand column leaves out the four workspace crates the command lists.
 `a2a` and `cel` overlap in five crates and `x402` overlaps neither; the other
-fourteen release features add none. Measured with cargo 1.98.0 against the
+fifteen release features add none (`wimse`'s crates are all `a2a`'s, and
+adding it to the release set left the count unchanged). Measured with cargo 1.98.0 against the
 committed `Cargo.lock` of the v1.21.0 release, in which `companies`, `xaa`
 and `x402` joined the release set (163 crates before). The same count holds for the
 `x86_64-unknown-linux-musl` target that ships.

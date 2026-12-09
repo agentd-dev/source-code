@@ -40,7 +40,7 @@ permissions:
 # links; `x402` buys `k256` and `sha3` (secp256k1 and Keccak-256, which `ring`
 # lacks) and the 28 RustCrypto crates under them.
 env:
-  FEATURES: "a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402"
+  FEATURES: "a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse"
 
 jobs:
   # The supply-chain gate again, at tag time: ci.yml's deny job, line for

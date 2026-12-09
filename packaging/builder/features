@@ -32,6 +32,6 @@ mock-models	release	the mock: model endpoint, scripted answers with no provider
 companies	release	acting at Companies for a person (a draft protocol); inert until configured
 xaa	release	acting for an enrolled person through their IdP (ID-JAG, a draft); inert until configured
 x402	release	paying with x402 within a spend policy (security.payments); inert until configured
-wimse	tested	WIMSE workload identity: Workload Identity Tokens, HTTP Message Signatures and WPTs (RFC 0060); not yet in a release
+wimse	release	WIMSE workload identity: Workload Identity Tokens, HTTP Message Signatures, WPTs and the SPIFFE Workload API (RFC 0060); inert until configured
 exec	confirm	runs local commands on the host the agent runs on (security.exec); never in a release
 internal-mocks	refused	test scaffolding: mock servers and crash points for agentd's own test suites

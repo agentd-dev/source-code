@@ -172,7 +172,7 @@ uses the compiler as its linker on Linux. No `cmake` and no C++ compiler.
 Install the published crate with the features you want:
 
 ```bash
-cargo install agentd-cli --locked --features "a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402"
+cargo install agentd-cli --locked --features "a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse"
 ```
 
 That is the release set. The published crate has had `companies`, `xaa` and
@@ -184,7 +184,7 @@ Or build a checkout. The binary lands in `target/release/agentd`:
 ```bash
 git clone https://github.com/agentd-dev/source-code.git
 cd source-code
-cargo build -p agentd-cli --release --locked --features "a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402"
+cargo build -p agentd-cli --release --locked --features "a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse"
 ./target/release/agentd --version
 ```
 

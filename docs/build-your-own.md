@@ -67,6 +67,7 @@ one does without it, and gives the message.
 | `a2a.listen`, `a2a.peers` or `webhooks.listen`, and so a `webhook` or `a2a` start, an `a2a.send` or `a2a.delegate` step, and approvals over A2A | `a2a` |
 | `mcp.servers[].events`, `event_grants`, `agent.instruction.mcp.events`, a `wait` with `on: event` that subscribes | `mcp-events` |
 | a step's `payment`, `security.payments` | `x402` |
+| `wimse:`, `auth: {kind: wimse}`, `a2a.principals[]` `match.workload` | `wimse` |
 | a workflow's `act_for`, `identity.providers`, `identity.delegation`, `grant: id_jag` on an MCP server | `xaa` |
 | a `companies` entry, and an `http` step with `auth: {kind: company}` that names it | `companies` |
 | `auth` on a model, an MCP server, a peer or an HTTP endpoint; `security.client`; `agentd --login` | `oauth` |
@@ -83,8 +84,8 @@ one does without it, and gives the message.
 
 Some features turn on others: `a2a`, `aauth` and `oci` turn on `tls`;
 `sign` turns on `aauth`, and `decrypt` turns on `sign`; `config-watch` turns
-on `hot-reload`; `companies`, `xaa` and `x402` turn on `oauth`, and
-`companies` `tls` as well. A build has every feature its list turns on.
+on `hot-reload`; `companies`, `xaa`, `x402` and `wimse` turn on `oauth`,
+and `companies` and `wimse` `tls` as well. A build has every feature its list turns on.
 
 The rest of this guide builds for this configuration: a nightly workflow on
 a cron schedule, with a CEL guard, and the metrics endpoint for its probes.

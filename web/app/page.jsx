@@ -138,7 +138,7 @@ const ARCH_DIAGRAM = `flowchart TB
   store[("durable store")]
 
   trig --> sup
-  ext <-->|"A2A · mTLS / bearer / session"| sup
+  ext <-->|"A2A · mTLS / WIMSE / bearer / session"| sup
   sup -->|"spawn / reap"| a1
   sup -->|"spawn / reap"| a2
   a1 -->|spawn| a3
@@ -195,7 +195,7 @@ const CAPS = [
   {
     tag: "authenticated",
     title: "Identity + the Rule of Two",
-    body: "Trust is a verified mTLS cert, a constant-time bearer, or a session an operator approved under a name — never the transport. Tools are tagged untrusted-input / sensitive / egress; granting one agent all three legs is refused at startup. Scope narrows monotonically; secrets are redacted everywhere.",
+    body: "Trust is a verified mTLS cert, a WIMSE workload identity with its proof, a constant-time bearer, or a session an operator approved under a name — never the transport. Tools are tagged untrusted-input / sensitive / egress; granting one agent all three legs is refused at startup. Scope narrows monotonically; secrets are redacted everywhere.",
   },
   {
     tag: "attachable",
@@ -379,8 +379,8 @@ export default function Home() {
             answers with live update frames.
           </Card>
           <Card tag="authenticate" title="A principal, per request">
-            An mTLS certificate, a bearer, or a session from the OAuth device grant resolves to
-            operator / user / agent, checked against a role matrix before anything runs. A
+            An mTLS certificate, a WIMSE workload identity, a bearer, or a session from the OAuth
+            device grant resolves to operator / user / agent, checked against a role matrix before anything runs. A
             non-loopback listener without auth is a startup error, not a warning.
           </Card>
           <Card tag="discover" title="The card is a promise">

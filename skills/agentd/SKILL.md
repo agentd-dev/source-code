@@ -208,7 +208,8 @@ npm i -g @agentd-dev/cli && agentd-tui --endpoint http://127.0.0.1:8420
 On a loopback listener with no credential configured, a local terminal client
 is the operator with no credential; a browser never is (a request carrying
 `Origin` always signs in, and its origin must be listed in `a2a.cors.origins`).
-**Binding non-loopback requires client auth** (mTLS or `a2a.bearer`, and a
+**Binding non-loopback requires client auth** (mTLS, `a2a.bearer`, or WIMSE
+trust domains under `wimse:`, and a
 wildcard bind needs `a2a.url`) — never suggest `0.0.0.0` without it. People sign
 in with the device grant (`a2a.device_grant`, `agentd-tui --login`), approved
 by an operator under a name — never by copying the bearer.

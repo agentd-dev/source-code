@@ -253,7 +253,7 @@
   },
   {
     "name": "SPIFFE",
-    "full": "SPIFFE workload identity",
+    "full": "SPIFFE workload identity: a JWT-SVID as a bearer, an X.509-SVID for mutual TLS, and WIT-SVIDs for WIMSE from the Workload API",
     "href": "/docs/authentication/#spiffe-workload-identity",
     "tier": 2
   },
@@ -273,7 +273,7 @@
   {
     "name": "HTTP Message Signatures",
     "version": "RFC 9421",
-    "full": "RFC 9421 HTTP Message Signatures, on every request agentd signs with AAuth",
+    "full": "RFC 9421 HTTP Message Signatures, on every request agentd signs with AAuth, and the WIMSE profile, signed and verified both ways",
     "href": "/docs/aauth/#on-the-wire",
     "tier": 2
   },

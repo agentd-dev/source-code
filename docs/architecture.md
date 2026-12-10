@@ -243,7 +243,8 @@ sequence.
 
 Every edge is HTTP(S) or a unix socket, and every one goes through agentd's
 own transport, so the credentials only agentd knows — AAuth signatures,
-SigV4, mTLS identities, refreshed OAuth tokens — apply under both SDKs.
+WIMSE workload proofs, SigV4, mTLS identities, refreshed OAuth tokens —
+apply under both SDKs.
 
 | Edge | Direction | Wire |
 |---|---|---|

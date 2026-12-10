@@ -40,8 +40,10 @@ It is not a library you write an agent in, and not a hosted service.
 - **Open protocols.** MCP for tools and context, A2A for people and agents,
   OpenAI-compatible, Anthropic and Bedrock model wires, OTLP and Prometheus
   for telemetry — and, as previews, the Personal Agent Protocol draft for
-  [acting at companies for a person](docs/act-at-companies.md) and x402 for
-  [paying within a spend policy](docs/pay-with-x402.md).
+  [acting at companies for a person](docs/act-at-companies.md), x402 for
+  [paying within a spend policy](docs/pay-with-x402.md), and the IETF WIMSE
+  drafts for [proving which workload it is](docs/wimse.md), as caller and
+  callee, with identities from files or the SPIFFE Workload API.
 
 ## Install
 

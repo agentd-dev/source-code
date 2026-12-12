@@ -340,7 +340,14 @@ mod tests {
     fn a_compliant_configuration_is_refused_nothing() {
         let errs = refusals(&loaded(compliant()));
         assert!(errs.is_empty(), "{errs:#?}");
-        assert!(route_auth_refusals(&loaded(compliant()).settings).is_empty());
+        // The route's `auth.workload` needs the feature: without it the
+        // route is refused by name, never served as if it verified.
+        let routes = route_auth_refusals(&loaded(compliant()).settings);
+        if cfg!(feature = "wimse") {
+            assert!(routes.is_empty(), "{routes:#?}");
+        } else {
+            assert!(has(&routes, "built without the `wimse` feature"), "{routes:#?}");
+        }
     }
 
     #[test]

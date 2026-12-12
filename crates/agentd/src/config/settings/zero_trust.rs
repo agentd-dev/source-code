@@ -346,7 +346,10 @@ mod tests {
         if cfg!(feature = "wimse") {
             assert!(routes.is_empty(), "{routes:#?}");
         } else {
-            assert!(has(&routes, "built without the `wimse` feature"), "{routes:#?}");
+            assert!(
+                has(&routes, "built without the `wimse` feature"),
+                "{routes:#?}"
+            );
         }
     }
 

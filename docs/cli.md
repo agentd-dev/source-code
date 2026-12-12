@@ -188,6 +188,7 @@ the short one when both are set.
 | `--events-ring <N>` | `observability.events_ring` | | `1024` |
 | `--traceparent <W3C>` | `observability.traceparent` | `AGENTD_TRACEPARENT` | a random trace |
 | `--allow-trifecta` | `security.allow_trifecta` | `AGENTD_ALLOW_TRIFECTA` | `false` |
+| `--zero-trust` | `security.zero_trust` | `AGENTD_ZERO_TRUST` | `false` |
 | `--tls-ca <PATH>` | `security.tls_ca` | `AGENTD_TLS_CA` | bundled roots only |
 | `--aauth-provider`, `--aauth-key-file`, `--aauth-enroll-token`, `--aauth-enroll-assertion-file`, `--aauth-person-server` | `security.aauth.*` | | |
 | `--cgroup <auto\|PATH>` | `security.cgroup.spec` | | off |

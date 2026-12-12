@@ -551,6 +551,12 @@ pub enum Verify {
         audience: String,
         max_lifetime: Duration,
     },
+    /// A verified WIMSE workload whose identifier the pattern admits
+    /// (RFC 0060). The proof itself was checked before the route was read
+    /// ([`WebhookHandler::handle`]); this names which workloads may use it.
+    Workload {
+        pattern: String,
+    },
 }
 
 /// Refuse an `algo` we do not implement.
@@ -580,6 +586,7 @@ impl Verify {
     fn check(&self, req: &::mcp::http_server::RawRequest) -> bool {
         match self {
             Verify::None => true,
+            Verify::Workload { pattern } => workload_admitted(pattern),
             Verify::Hmac {
                 secret,
                 header,
@@ -876,6 +883,26 @@ fn raw_evidence(req: &::mcp::http_server::RawRequest) -> crate::a2a::principals:
 }
 
 /// The verified WIMSE caller of the delivery being handled, on this thread.
+/// Whether the delivery's verified workload is one `pattern` admits. No
+/// proof, or a pattern that does not parse, admits nobody.
+#[cfg(feature = "wimse")]
+fn workload_admitted(pattern: &str) -> bool {
+    use crate::wimse::identifier::{Pattern, WorkloadId};
+    let Some(c) = wimse_caller() else {
+        return false;
+    };
+    match (Pattern::parse(pattern), WorkloadId::parse(&c.workload)) {
+        (Ok(p), Ok(id)) => p.matches(&id),
+        _ => false,
+    }
+}
+
+/// Without WIMSE no workload is ever verified.
+#[cfg(not(feature = "wimse"))]
+fn workload_admitted(_pattern: &str) -> bool {
+    false
+}
+
 #[cfg(feature = "wimse")]
 fn wimse_caller() -> Option<crate::wimse::inbound::Caller> {
     WIMSE_CALLER.with(|c| c.borrow().clone())
@@ -1368,13 +1395,34 @@ fn header_map(req: &::mcp::http_server::RawRequest) -> Value {
 
 /// Build a route's [`Verify`] from the node's `auth` (a raw Value), falling back
 /// to the listener `default_auth`. Secrets resolve through `env`.
+/// The verifier a route is served with. Under `security.zero_trust` a route
+/// that would be served open is refused instead — every route reaches here,
+/// whatever defined it (the configuration, a file, a URL, the store, a
+/// `wait {on: webhook}`), so the load-time check cannot be routed around.
 fn build_verify(
+    node_auth: Option<&Value>,
+    settings: &Settings,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Verify, String> {
+    let verify = verify_of(node_auth, settings.webhooks.default_auth.as_ref(), env)?;
+    if settings.security.zero_trust && matches!(verify, Verify::None) {
+        return Err(crate::config::settings::zero_trust::route_refusal(settings));
+    }
+    Ok(verify)
+}
+
+fn verify_of(
     node_auth: Option<&Value>,
     default: Option<&WebhookAuth>,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Verify, String> {
     // Prefer the node's own auth; else the listener default.
     if let Some(a) = node_auth {
+        if let Some(w) = a.get("workload").and_then(Value::as_str) {
+            return Ok(Verify::Workload {
+                pattern: w.to_string(),
+            });
+        }
         if a.get("none").and_then(Value::as_bool) == Some(true) {
             return Ok(Verify::None);
         }
@@ -1445,6 +1493,9 @@ fn build_verify_typed(
 ) -> Result<Verify, String> {
     if d.none {
         return Ok(Verify::None);
+    }
+    if let Some(w) = &d.workload {
+        return Ok(Verify::Workload { pattern: w.clone() });
     }
     if let Some(h) = &d.hmac {
         let secret_ref = h
@@ -1527,7 +1578,6 @@ fn build_routes(
     env: &dyn Fn(&str) -> Option<String>,
     prev: Option<&RouteMap>,
 ) -> Result<RouteMap, String> {
-    let webhooks = &settings.webhooks;
     let mut routes: RouteMap = HashMap::new();
     for (workflow, node, spec, low_priority, operators) in nodes {
         let path = spec
@@ -1545,7 +1595,7 @@ fn build_routes(
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let verify = build_verify(spec.get("auth"), webhooks.default_auth.as_ref(), env)
+        let verify = build_verify(spec.get("auth"), settings, env)
             .map_err(|e| format!("webhook node '{workflow}/{node}': {e}"))?;
         // A webhook a person's token starts runs as them: the operator's
         // own configuration declares one — its node's `auth.jwt`, or the
@@ -2299,11 +2349,7 @@ impl crate::runtime::reactor::Runtime {
             .map(str::to_string)
             .unwrap_or_else(|| format!("{RESERVED_HOOK_PREFIX}cb/{token}"));
         let env = |k: &str| std::env::var(k).ok();
-        let verify = match build_verify(
-            wcfg.and_then(|w| w.get("auth")),
-            self.settings.webhooks.default_auth.as_ref(),
-            &env,
-        ) {
+        let verify = match build_verify(wcfg.and_then(|w| w.get("auth")), &self.settings, &env) {
             Ok(v) => v,
             Err(e) => {
                 self.finish_step_pub(
@@ -2396,11 +2442,7 @@ impl crate::runtime::reactor::Runtime {
         }
         let env = |k: &str| std::env::var(k).ok();
         for (run, step, signal, path, auth, expires_ms) in routes {
-            match build_verify(
-                auth.as_ref(),
-                self.settings.webhooks.default_auth.as_ref(),
-                &env,
-            ) {
+            match build_verify(auth.as_ref(), &self.settings, &env) {
                 Ok(verify) => {
                     self.webhook_callbacks.lock().unwrap().insert(
                         path.clone(),

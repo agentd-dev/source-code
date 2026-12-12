@@ -107,6 +107,7 @@ The short environment name is read under the same `AGENTD_` prefix.
 | `--events-ring` | `observability.events_ring` | — |
 | `--traceparent` | `observability.traceparent` | `AGENTD_TRACEPARENT` |
 | `--allow-trifecta` | `security.allow_trifecta` | `AGENTD_ALLOW_TRIFECTA` |
+| `--zero-trust` | `security.zero_trust` | `AGENTD_ZERO_TRUST` |
 | `--tls-ca` | `security.tls_ca` | `AGENTD_TLS_CA` |
 | `--aauth-provider`, `--aauth-key-file`, `--aauth-enroll-token`, `--aauth-enroll-assertion-file`, `--aauth-person-server` | `security.aauth.*` | — |
 | `--cgroup`, `--cgroup-memory-max`, `--cgroup-pids-max` | `security.cgroup.spec`, `.memory_max`, `.pids_max` | — |
@@ -1423,6 +1424,7 @@ The inbound webhook listener, for `webhook` start nodes and
 | `webhooks.default_auth.bearer` | secret | — | live · op | A static bearer. |
 | `webhooks.default_auth.header.name`, `.equals` | string, secret | — | live · op | A named header that must equal a secret. |
 | `webhooks.default_auth.none` | bool | `false` | live · op | No auth, loopback only. |
+| `webhooks.default_auth.workload` | pattern | — | live · op | A verified WIMSE workload whose identifier the pattern admits (`spiffe://prod.example.com/warehouse/*`); a delivery with no proof, or another workload's, is refused `401`. The pattern's trust domain must be under `wimse.trust_domains`, and it is the route's only verifier. A `webhook` node's `auth.workload` is the same. Needs `wimse` ([Workload identity with WIMSE](wimse.md#admit-only-named-workloads-on-a-route)). |
 | `webhooks.default_auth.jwt` | `{issuer, audience, max_lifetime?}` | — | live · op | A person's access token from the `a2a.inbound_tokens` issuer — or a platform's signed invocation assertion from an `assertion` issuer — for this webhook's own `audience` (never one an A2A token is issued for), living at most `max_lifetime` (`5m`, at most `15m`), its `jti` never taken twice: the run is that person's (or the platform tenant's), as `a2a.principals` names them. Taken only by a node of the operator's own configuration that names no auth: never by a served document's workflow or one `workflow.create`/`update` stored. Needs `a2a` and `oauth`. |
 
 A non-loopback `webhooks.listen` needs auth on every route: a `default_auth`,
@@ -1782,6 +1784,7 @@ reload swaps whole or not at all ([Reload classes](#reload-classes)).
 | Path | Type | Default | What it does |
 |---|---|---|---|
 | `security.allow_trifecta` | bool | `false` | Downgrade the lethal-trifecta refusals to an audited warning. Refused from a discovered config. |
+| `security.zero_trust` | bool | `false` | Enforce the zero-trust posture: a configuration that leaves any trust implicit is refused at load, every refusal at once ([Run agentd as a zero-trust agent harness](zero-trust.md#what-the-switch-refuses)). A webhook route defined outside the configuration is refused when its listener starts. |
 | `security.egress` | `open \| closed` | `open` | `closed` refuses any outbound destination the operator's sections do not declare: an MCP dial outside `mcp.servers`, a model endpoint outside `intelligence`, a peer or push target outside `a2a.peers` and `a2a.push.allow`, any other HTTP request outside `http.endpoints`, a Company outside `companies`. `observability.otel.endpoint` is the one exception. |
 | `security.tls_ca` | path | the bundled roots only | Extra PEM CA certificates trusted for every outbound `https://` dial, added to the bundled roots. Needs `tls`. |
 | `security.workflows.immutable` | bool | `false` | Refuse `workflow.create`, `update` and `delete` at runtime. |

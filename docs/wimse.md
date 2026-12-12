@@ -431,6 +431,41 @@ call is signed with the default audience, the request's URL.
 To act on an identity before it lapses, watch the `_runtime` stream for
 `wimse.identity.expired` (see [Events and status](#events-and-status)).
 
+## Admit only named workloads on a route
+
+A webhook route can require a workload instead of a shared secret. With
+`auth: {workload: <pattern>}`, a delivery is accepted only when its WIMSE
+proof verifies and the pattern admits its identifier. A delivery with no
+proof, or another workload's, is refused `401` before any run starts:
+
+```yaml
+# needs: ./wimse/prod.jwks.json, ./tls/hooks.pem, ./tls/hooks.key
+wimse:
+  trust_domains:
+    - {name: prod.example.com, keys: ./wimse/prod.jwks.json}
+  audiences: [https://hooks.prod.example.com]
+webhooks:
+  listen: https://0.0.0.0:8090
+  tls: {cert: ./tls/hooks.pem, key: ./tls/hooks.key}
+workflows:
+  - name: restock
+    steps:
+      hook:
+        kind: webhook
+        path: /hooks/restock
+        methods: [POST]
+        auth: {workload: "spiffe://prod.example.com/warehouse/*"}
+      done: {kind: finish, depends_on: [hook]}
+```
+
+The pattern is written as a `workload` rule's is: one `*`, in the path. Its
+trust domain must be under `wimse.trust_domains`, or no delivery could prove
+it, and the load refuses it. `workload` is the route's whole verifier, so it
+does not combine with `hmac`, `bearer`, `header` or `jwt`.
+`webhooks.default_auth.workload` gives every route without its own `auth`
+the same rule. Under [`security.zero_trust`](zero-trust.md) a route must
+have a verifier, and this is the one that names a workload.
+
 ## The card
 
 While `wimse.trust_domains` names a domain, the listener's agent card says

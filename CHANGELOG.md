@@ -5,6 +5,34 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 [Keep a Changelog](https://keepachangelog.com); versions are the released git tags
 (`vX.Y.Z`) and the published image `ghcr.io/agentd-dev/agentd:X.Y.Z`.
 
+## Unreleased
+
+- **Zero trust, enforced: `security.zero_trust`.** With it on (or
+  `--zero-trust`, `AGENTD_ZERO_TRUST`), a configuration that leaves any trust
+  implicit is refused at load, every refusal at once, each naming the setting
+  that ends it. It refuses:
+  - the implicit operator on a credential-less TCP listener;
+  - plaintext listeners and plaintext outbound endpoints, loopback included;
+  - an `any` principal rule with a role, and a webhook route with no verifier;
+  - open egress, the trifecta override and the local command runner;
+  - `agent.approval: accept` and mutable workflows;
+  - running with no audit trail;
+  - an instruction from a URL, a registry or an OCI artifact that no trust
+    pin, digest or cosign key verifies.
+
+  `--validate-config`, the start and every reload judge alike, and a reload
+  that would break the posture is refused with the running configuration
+  kept. The switch is restart-only and operator-only. A webhook route from
+  a workflow file, a URL or the store is judged when the listener builds it.
+  [Run agentd as a zero-trust agent harness](docs/zero-trust.md) is the
+  guide.
+- **A webhook route can require a workload: `auth: {workload: <pattern>}`.**
+  Only a delivery whose WIMSE proof verifies as a workload the pattern admits
+  is accepted; one with no proof, or another workload's, is refused `401`.
+  `webhooks.default_auth.workload` sets it for every route without its own.
+  The pattern's trust domain must be configured, and `workload` is the
+  route's only verifier.
+
 ## v1.33.0 — the agent proves which workload it is
 
 - **WIMSE workload identity (RFC 0060), a preview in the release binaries.**

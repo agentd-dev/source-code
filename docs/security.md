@@ -2067,6 +2067,26 @@ audit chain keeps what a dispute needs), a token contract or chain that
 misbehaves, and a wallet funded beyond what you mean it to spend — the caps
 bound agentd, not the wallet.
 
+## The zero-trust posture
+
+`security.zero_trust: true` turns the controls above into a posture the
+load proves. Each default that trusts something implicitly becomes a
+refusal: the implicit operator, plaintext listeners and endpoints, an `any`
+rule with a role, an open webhook route, open egress, the trifecta
+override, the local command runner, `agent.approval: accept`, mutable
+workflows, no audit trail, and a remote instruction nothing verifies.
+
+The check runs inside validation, so the start, `--validate-config` and
+every reload judge alike, and all refusals are reported at once. A reload
+that would break the posture is refused and the running configuration
+kept. The switch is restart-only and operator-only, so neither a reload nor
+a served document can end it. A webhook route defined outside the
+configuration is judged when the listener builds it, so no route is served
+open, whatever defined it.
+
+[Run agentd as a zero-trust agent harness](zero-trust.md) lists each refusal
+and what ends it, with a configuration that passes.
+
 ## What agentd does not protect against
 
 Stated plainly, so you size the surrounding environment correctly.
@@ -2095,7 +2115,8 @@ Stated plainly, so you size the surrounding environment correctly.
   `artifact.get` returns the content regardless.
 - **No defence against the host's own users on a no-credential loopback
   listener.** Every local uid is the implicit operator there, and a same-uid
-  process is the user in every sense.
+  process is the user in every sense. `security.zero_trust` refuses that
+  listener.
 - **No per-caller bound on task retention.** Use `ttl` on a shared listener.
 - **No role model beyond principal roles, grants and policies.**
 

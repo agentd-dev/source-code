@@ -945,6 +945,108 @@ wimse:
     );
 }
 
+/// Under `security.zero_trust` a webhook route needs a verifier, and
+/// `auth.workload` is one: only a verified workload its pattern admits gets
+/// through — another workload of the same trust domain, or a delivery with
+/// no proof, is refused. The same configuration with the route left open
+/// does not start: exit 2, the route named.
+#[cfg(feature = "mock-models")]
+#[test]
+fn a_zero_trust_route_admits_only_the_workload_it_names() {
+    let issuer = Issuer::new(TD);
+    let config = |dir: &Path, auth: &str| {
+        format!(
+            "\
+agent: {{name: zt, instruction: You are a test agent., preflight: never}}
+intelligence: {{endpoints: mock:final}}
+store: {{kind: memory}}
+lifecycle: {{run_until: drained}}
+security: {{zero_trust: true, egress: closed, workflows: {{immutable: true}}}}
+observability:
+  log_level: info
+  audit:
+    sink: [log]
+webhooks:
+  listen: https://127.0.0.1:PORT
+  tls: {{cert: \"{cert}\", key: \"{key}\"}}
+workflows:
+  - name: hook
+    steps:
+      h: {{kind: webhook, path: /hooks/zt, methods: [POST], respond: sync{auth}}}
+      f: {{kind: finish, depends_on: [h], status: completed, output: \"from {{{{steps.h.output.caller.workload}}}}\"}}
+wimse:
+  trust_domains: [{{name: {TD}, keys: \"{jwks}\"}}]
+  audiences: [\"{AUD}\"]
+",
+            cert = fixture("server.pem"),
+            key = fixture("server.key"),
+            jwks = p(dir, "td.jwks"),
+        )
+    };
+
+    // Left open, it is refused before anything is served.
+    let dir = dir_for(&issuer, None);
+    let cfg = dir.path().join("agentd.yaml");
+    std::fs::write(&cfg, config(dir.path(), "").replace("PORT", "0")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_agentd"))
+        .args(["--config", &cfg.display().to_string()])
+        .env_remove("SPIFFE_ENDPOINT_SOCKET")
+        .stdin(Stdio::null())
+        .output()
+        .expect("run agentd");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(
+        err.contains("security.zero_trust: webhook routes with no auth: hook/h"),
+        "{err}"
+    );
+
+    let dir = dir_for(&issuer, None);
+    let cfg = config(
+        dir.path(),
+        &format!(", auth: {{workload: \"spiffe://{TD}/agents/*\"}}"),
+    );
+    let (d, port) = Daemon::start(dir, &cfg);
+    let authority = format!("localhost:{port}");
+    let ca = std::fs::read(fixture("ca.pem")).unwrap();
+    let call = |headers: &[(String, String)], body: &[u8]| {
+        let s = agentd::net::tls::connect_with_ca(
+            plain(&format!("127.0.0.1:{port}")),
+            "localhost",
+            &ca,
+            None,
+        )
+        .unwrap();
+        exchange(s, &authority, "/hooks/zt", headers, body)
+    };
+    let to = Target {
+        method: "POST",
+        scheme: "https",
+        authority: &authority,
+        path: "/hooks/zt",
+        query: None,
+    };
+    let body = br#"{"x":1}"#;
+
+    let named = Workload::new(&issuer, "spiffe://td.example/agents/hook", 600);
+    let (h, _) = named.signed(&to, &[], body, AUD, false);
+    let a = call(&h, body);
+    assert_eq!(a.status, 200, "{a:?}\n{}", d.read());
+    assert!(
+        a.text().contains("from spiffe://td.example/agents/hook"),
+        "{a:?}"
+    );
+
+    // Another workload of the same domain proves who it is, and is not
+    // the one the route names.
+    let other = Workload::new(&issuer, "spiffe://td.example/billing/api", 600);
+    let (h, _) = other.signed(&to, &[], body, AUD, false);
+    assert_eq!(call(&h, body).status, 401);
+
+    // No proof at all.
+    assert_eq!(call(&[], body).status, 401);
+}
+
 // ---------------------------------------------------------------------
 // The SPIFFE Workload API.
 

@@ -214,6 +214,14 @@ wildcard bind needs `a2a.url`) — never suggest `0.0.0.0` without it. People si
 in with the device grant (`a2a.device_grant`, `agentd-tui --login`), approved
 by an operator under a name — never by copying the bearer.
 
+For a zero-trust deployment set `security.zero_trust: true` (`--zero-trust`):
+the load then refuses every implicit trust — the credential-less loopback
+operator, plaintext listeners and endpoints, open egress, unauthenticated
+webhook routes, mutable workflows, no audit trail, an unverified remote
+instruction — and names the setting that fixes each. Read the refusals and
+fix the configuration; never turn the switch off to get past them. See
+`docs/zero-trust.md`.
+
 Clients are projections: N of them show the same state, and none of them hold
 capabilities. If something is missing in the UI, fix the daemon, not the client.
 

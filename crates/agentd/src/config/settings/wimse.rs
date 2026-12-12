@@ -486,11 +486,11 @@ fn identity(id: &WimseIdentity, err: &mut impl FnMut(String)) {
 // above, and these accept what they cannot check.
 
 #[cfg(feature = "wimse")]
-fn trust_domain_name(n: &str) -> Result<String, String> {
+pub(super) fn trust_domain_name(n: &str) -> Result<String, String> {
     crate::wimse::identifier::normalize_trust_domain(n).map_err(|e| e.to_string())
 }
 #[cfg(not(feature = "wimse"))]
-fn trust_domain_name(n: &str) -> Result<String, String> {
+pub(super) fn trust_domain_name(n: &str) -> Result<String, String> {
     Ok(n.to_ascii_lowercase())
 }
 
@@ -523,6 +523,17 @@ fn workload_pattern(g: &str) -> Result<(), String> {
 #[cfg(not(feature = "wimse"))]
 fn workload_pattern(_: &str) -> Result<(), String> {
     Ok(())
+}
+
+/// The trust domain a workload pattern names, normalised as
+/// [`trust_domain_name`] normalises a configured one.
+#[cfg(feature = "wimse")]
+pub(super) fn pattern_trust_domain(g: &str) -> Result<String, String> {
+    crate::wimse::identifier::Pattern::parse(g).map(|p| p.trust_domain().to_string())
+}
+#[cfg(not(feature = "wimse"))]
+pub(super) fn pattern_trust_domain(_: &str) -> Result<String, String> {
+    Err("this agentd was built without the `wimse` feature (RFC 0060)".into())
 }
 
 /// What a served document's configuration `fragment` sets on a `kind:

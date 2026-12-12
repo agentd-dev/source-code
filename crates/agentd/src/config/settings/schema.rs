@@ -458,6 +458,7 @@ fn top_level_properties(
                 "delegation": delegation() } }));
     m.insert("security".to_string(), json!({ "type": "object", "additionalProperties": false, "properties": {
                 "allow_trifecta": { "type": "boolean" },
+                "zero_trust": { "type": "boolean", "description": "enforce the zero-trust posture: refuse, at load, a listener a request reaches without proving who it is (the implicit operator, plaintext, an `any` rule with a role, a webhook route without auth), open egress, plaintext outbound, the trifecta override, the local command runner, `agent.approval: accept`, mutable workflows, no audit sink, and a remote instruction with no trust pin, cosign key or digest. Default false. Restart-only" },
                 "policies": { "type": "array", "description": "ordered verdicts on a tool call; first match wins, no match is allow", "items": {
                     "type": "object", "additionalProperties": false, "properties": {
                         "match": { "type": "object", "additionalProperties": false, "properties": {
@@ -947,7 +948,8 @@ fn defs_properties(
                     "properties": {
                     "issuer": { "type": "string", "description": "an a2a.inbound_tokens issuer" },
                     "audience": { "type": "string", "description": "the webhook's own resource identifier — never one an A2A token is issued for" },
-                    "max_lifetime": { "type": ["string", "integer"], "description": "how long a token may live, iat to exp (default 5m, at most 15m)" } } } } }));
+                    "max_lifetime": { "type": ["string", "integer"], "description": "how long a token may live, iat to exp (default 5m, at most 15m)" } } },
+                "workload": { "type": "string", "description": "a WIMSE workload pattern (RFC 0060; needs the wimse feature and the pattern's trust domain under wimse.trust_domains): only a delivery whose verified workload identifier it admits is accepted, e.g. spiffe://prod.example.com/warehouse/*" } } }));
     m.insert("GoalAction".to_string(), json!({ "oneOf": [
                 { "enum": ["finish", "idle", "replan", "escalate"] },
                 { "type": "object", "additionalProperties": false, "required": ["workflow"], "properties": { "workflow": { "type": "string" } } } ] }));

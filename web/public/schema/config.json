@@ -1687,6 +1687,10 @@
         "none": {
           "description": "loopback-only, no auth (dev) — explicit opt-in",
           "type": "boolean"
+        },
+        "workload": {
+          "description": "a WIMSE workload pattern (RFC 0060; needs the wimse feature and the pattern's trust domain under wimse.trust_domains): only a delivery whose verified workload identifier it admits is accepted, e.g. spiffe://prod.example.com/warehouse/*",
+          "type": "string"
         }
       },
       "type": "object"
@@ -6316,6 +6320,10 @@
             }
           },
           "type": "object"
+        },
+        "zero_trust": {
+          "description": "enforce the zero-trust posture: refuse, at load, a listener a request reaches without proving who it is (the implicit operator, plaintext, an `any` rule with a role, a webhook route without auth), open egress, plaintext outbound, the trifecta override, the local command runner, `agent.approval: accept`, mutable workflows, no audit sink, and a remote instruction with no trust pin, cosign key or digest. Default false. Restart-only",
+          "type": "boolean"
         }
       },
       "type": "object"

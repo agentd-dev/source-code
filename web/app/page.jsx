@@ -195,7 +195,7 @@ const CAPS = [
   {
     tag: "authenticated",
     title: "Identity + the Rule of Two",
-    body: "Trust is a verified mTLS cert, a WIMSE workload identity with its proof, a constant-time bearer, or a session an operator approved under a name — never the transport. Tools are tagged untrusted-input / sensitive / egress; granting one agent all three legs is refused at startup. Scope narrows monotonically; secrets are redacted everywhere.",
+    body: "Trust is a verified mTLS cert, a WIMSE workload identity with its proof, a constant-time bearer, or a session an operator approved under a name — never the transport. Tools are tagged untrusted-input / sensitive / egress; granting one agent all three legs is refused at startup. Scope narrows monotonically; secrets are redacted everywhere. With security.zero_trust on, any configuration that leaves trust implicit is refused at load.",
   },
   {
     tag: "attachable",
@@ -381,7 +381,8 @@ export default function Home() {
           <Card tag="authenticate" title="A principal, per request">
             An mTLS certificate, a WIMSE workload identity, a bearer, or a session from the OAuth
             device grant resolves to operator / user / agent, checked against a role matrix before anything runs. A
-            non-loopback listener without auth is a startup error, not a warning.
+            non-loopback listener without auth is a startup error, not a warning, and under{" "}
+            <span className="kbd">security.zero_trust</span> so is every other implicit trust.
           </Card>
           <Card tag="discover" title="The card is a promise">
             <span className="kbd">/.well-known/agent-card.json</span> says what this listener does

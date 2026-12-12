@@ -21,6 +21,7 @@ pub mod payments;
 pub mod registries;
 pub mod schema;
 pub mod wimse;
+pub mod zero_trust;
 
 use super::file::{self, Format};
 use super::paths::{self, Binding};
@@ -5858,6 +5859,10 @@ pub struct WebhookAuth {
     /// own audience, short-lived, its `jti` never accepted twice: the run is
     /// theirs (RFC 0044 §5.9).
     pub jwt: Option<inbound::WebhookJwt>,
+    /// A verified WIMSE workload whose identifier this pattern admits
+    /// (RFC 0060): `spiffe://prod.example.com/warehouse/*`. A delivery with
+    /// no proof, or another workload's, is refused.
+    pub workload: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -6175,6 +6180,12 @@ pub enum AuditSink {
 #[serde(deny_unknown_fields, default)]
 pub struct Security {
     pub allow_trifecta: bool,
+    /// The zero-trust posture, enforced: a configuration that leaves any
+    /// trust implicit — a listener a request reaches without proving who it
+    /// is, an undeclared destination, a remote instruction nobody verified —
+    /// is refused at load, every refusal at once ([`zero_trust::refusals`]).
+    /// Restart-only, so a reload can never turn the posture off.
+    pub zero_trust: bool,
     pub tls_ca: Option<String>,
     pub aauth: Option<AAuth>,
     pub cgroup: Cgroup,
@@ -7835,6 +7846,11 @@ pub const ALIASES: &[Alias] = &[
         kind: AliasKind::SetTrue,
     },
     Alias {
+        flag: "--zero-trust",
+        path: "security.zero_trust",
+        kind: AliasKind::SetTrue,
+    },
+    Alias {
         flag: "--tls-ca",
         path: "security.tls_ca",
         kind: AliasKind::Set,
@@ -7904,6 +7920,7 @@ pub const ENV_ALIASES: &[(&str, &str)] = &[
     ("TRACEPARENT", "observability.traceparent"),
     ("TLS_CA", "security.tls_ca"),
     ("ALLOW_TRIFECTA", "security.allow_trifecta"),
+    ("ZERO_TRUST", "security.zero_trust"),
     ("WATCH_CONFIG", "lifecycle.watch_config"),
 ];
 
@@ -12239,6 +12256,14 @@ pub fn validate(loaded: &Loaded) -> Diagnostics {
             err(&mut d, e);
         }
     }
+    for e in zero_trust::route_auth_refusals(s) {
+        err(&mut d, e);
+    }
+    if s.security.zero_trust {
+        for e in zero_trust::refusals(loaded) {
+            err(&mut d, e);
+        }
+    }
     d
 }
 
@@ -12381,7 +12406,7 @@ pub fn workflow_uses_webhook(w: &Value) -> bool {
 /// falls through, so counting it as auth here would bless a route the listener
 /// serves open. `none: true` short-circuits to `Verify::None`, so it is the
 /// opposite of authentication.
-fn webhook_auth_verifies(auth: Option<&Value>) -> bool {
+pub(crate) fn webhook_auth_verifies(auth: Option<&Value>) -> bool {
     let Some(a) = auth else { return false };
     if a.get("none").and_then(Value::as_bool) == Some(true) {
         return false;
@@ -12390,15 +12415,21 @@ fn webhook_auth_verifies(auth: Option<&Value>) -> bool {
         || a.get("header").and_then(Value::as_object).is_some()
         || a.get("bearer").and_then(Value::as_str).is_some()
         || a.get("jwt").is_some()
+        || a.get("workload").and_then(Value::as_str).is_some()
 }
 
 /// The same question for the listener-wide `default_auth` (the typed twin,
 /// `runtime::webhooks::build_verify_typed`): `none` wins over everything, and a
 /// declared-but-incomplete verifier still counts — the listener refuses to spawn
 /// on it, which fails closed.
-fn webhook_default_verifies(d: Option<&WebhookAuth>) -> bool {
+pub(crate) fn webhook_default_verifies(d: Option<&WebhookAuth>) -> bool {
     d.is_some_and(|d| {
-        !d.none && (d.hmac.is_some() || d.bearer.is_some() || d.header.is_some() || d.jwt.is_some())
+        !d.none
+            && (d.hmac.is_some()
+                || d.bearer.is_some()
+                || d.header.is_some()
+                || d.jwt.is_some()
+                || d.workload.is_some())
     })
 }
 
@@ -12898,6 +12929,9 @@ pub const RESTART_ONLY_PATHS: &[&str] = &[
     "security.payments.wallets",
     "security.tls_ca",
     "security.workflows",
+    // The posture the load is judged by: a reload must not be the way it
+    // ends.
+    "security.zero_trust",
     // The listener as a resource server (RFC 0044 §5.9): the resource and
     // the issuers are the card's schemes, the routes served and the keys
     // read at start.

@@ -3,24 +3,35 @@
 A zero-trust deployment grants nothing for being on a network: every caller
 proves who it is on every request, gets only what it needs, and every
 destination is declared. This guide shows how agentd maps to those
-principles, gives one complete configuration that holds to them, and names
-what agentd's defaults trust and what agentd cannot enforce on its own. It is
-for platform and security engineers deploying an agent beside other
+principles, turns the posture on with one setting that refuses any
+configuration breaking it, and names what agentd cannot enforce on its own.
+It is for platform and security engineers deploying an agent beside other
 workloads under a zero-trust policy. [Harden a deployment](harden.md) is the
 general checklist; this page is that checklist read against zero trust.
 
-## Zero trust is a posture you configure
+## Turn the posture on
 
 agentd's defaults are built for one developer on one machine, and one of
 them is the opposite of zero trust. A TCP listener bound to loopback with no
 credential treats every local request that carries no `Origin` as the
-operator. Being on the machine is the authorization there, and the load
-warns that it is ([The implicit operator](security.md#the-implicit-operator)).
-Every local account and every process in the same network namespace gets
-the operator's power.
+operator. Being on the machine is the authorization there
+([The implicit operator](security.md#the-implicit-operator)). Every local
+account and every process in the same network namespace gets the operator's
+power.
 
-Everything else on this page is already enforced or available. You reach
-the posture by closing that one default and setting the options below.
+`security.zero_trust: true` (or `--zero-trust`, or `AGENTD_ZERO_TRUST=true`)
+makes the posture a property the load proves:
+
+- A configuration that leaves any trust implicit is refused. agentd exits
+  `2` before any side effect, and lists every refusal at once, each naming
+  the setting that ends it.
+- `agentd --validate-config` reports the same refusals, so CI catches them
+  before a deploy.
+- A reload that would break the posture is refused, and the running
+  configuration stays in force. The setting itself is restart-only, so a
+  reload cannot turn it off.
+- An instruction document cannot loosen anything: every setting the switch
+  judges is the operator's alone.
 
 ## How agentd maps to zero trust
 
@@ -94,6 +105,7 @@ security:
       action: deny
   workflows:
     immutable: true
+  zero_trust: true
 
 a2a:
   listen: https://0.0.0.0:8443
@@ -131,7 +143,33 @@ The last line of the output is the verdict:
 ```
 
 The TLS files are read and the Workload API is dialled when the daemon
-starts, not at validation.
+starts, not at validation. Change `security.egress` to `open` and the
+verdict becomes a refusal that names it:
+
+```text
+{"event":"config.invalid","msg":"security.zero_trust: security.egress is open, so agentd dials any destination — set `security.egress: closed` and declare each endpoint in its section"}
+```
+
+## What the switch refuses
+
+| Refused | The implicit trust | What ends it |
+|---|---|---|
+| A TCP A2A listener with no credential | the implicit operator: being on the machine | `a2a.bearer`, a principal rule, `a2a.tls.client_ca`, `a2a.device_grant`, or a `unix://` listener |
+| A plaintext `http://` A2A or webhook listener, loopback included | the local network | `https://` with TLS, or `unix://` for A2A |
+| An `a2a.principals` rule that matches `any` caller with a role | a caller that proved nothing | match by `bearer_ref`, certificate, token issuer or `workload` |
+| A webhook route with no verifier, or `webhooks.default_auth.none` | whoever reaches the port | `auth` on the route (`hmac`, `bearer`, `header`, `jwt` or `workload`), or `webhooks.default_auth` |
+| `security.egress: open` | any destination | `security.egress: closed`, every endpoint declared |
+| A plaintext `http://` outbound endpoint, loopback included | the path to a local service | `https://` |
+| `security.allow_trifecta` | that the model will not be steered | split the servers |
+| `security.exec.enabled` | local commands outside every check | leave it off |
+| `agent.approval: accept` | the agent's own recommendation | `ask`, or `auto` (a judge model, marked as such) |
+| `security.workflows.immutable: false` | the agent rewriting its own workflows | `true` |
+| No audit sink | actions nobody can attribute | `observability.audit.sink` or `.chain` |
+| An instruction from a URL, a registry or an OCI artifact that nothing verifies | someone else's bytes | `agent.instruction.trust`; for OCI, a `@sha256:` digest or `cosign_key` |
+
+A webhook route defined outside the configuration, in a workflow file, a URL
+or the store, is judged when the webhook listener builds it. A route with no
+verifier there stops the daemon with exit `2` and the route named.
 
 ## Authenticate every caller
 
@@ -142,7 +180,7 @@ Close the implicit operator on every listener. Pick one per listener:
   load refuses a non-loopback bind with none of them.
 - **A loopback listener:** configure a credential anyway. Adding the first
   principal rule, a bearer, a client CA or the device grant ends the
-  implicit operator.
+  implicit operator. Under the switch, serve it over TLS too.
 - **Same host only:** `a2a.listen: unix:///run/agentd/a2a.sock`. The kernel
   checks the peer's uid, and only the daemon's own uid (or root) is the
   operator. Set the socket's directory permissions to match.
@@ -153,8 +191,12 @@ sign in with the [device grant](security.md#the-device-grant) or an
 enterprise access token, and each is held to an accountable name.
 
 Authenticate every webhook route too: HMAC over the raw body, a bearer, a
-person's access token (`auth.jwt`) or a WIMSE proof. A non-loopback
-`webhooks.listen` refuses to start without it
+person's access token (`auth.jwt`) or a workload (`auth.workload`). A route
+with `auth: {workload: "spiffe://prod.example.com/warehouse/*"}` accepts
+only a delivery whose WIMSE proof verifies as a workload that pattern
+admits ([Admit only named workloads on a route](wimse.md#admit-only-named-workloads-on-a-route)).
+A non-loopback `webhooks.listen` refuses to start without auth on every
+route, and under the switch a loopback one does too
 ([Inbound webhooks](security.md#inbound-webhooks)).
 
 ## Grant the least each caller needs
@@ -245,6 +287,9 @@ these limits in your review:
   artifacts are not traced.
 - **A same-uid process.** On a unix listener, a process running as the
   daemon's uid is the operator in every sense.
+- **Who wrote the operator's own files.** A local instruction file or folder,
+  and the configuration itself, are the operator's. The switch verifies
+  documents from elsewhere; it does not sign what is on the disk.
 
 The full list is in
 [What agentd does not protect against](security.md#what-agentd-does-not-protect-against).

@@ -5,7 +5,7 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 [Keep a Changelog](https://keepachangelog.com); versions are the released git tags
 (`vX.Y.Z`) and the published image `ghcr.io/agentd-dev/agentd:X.Y.Z`.
 
-## Unreleased
+## v1.34.0 — zero trust, enforced
 
 - **Zero trust, enforced: `security.zero_trust`.** With it on (or
   `--zero-trust`, `AGENTD_ZERO_TRUST`), a configuration that leaves any trust
@@ -32,6 +32,10 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   `webhooks.default_auth.workload` sets it for every route without its own.
   The pattern's trust domain must be configured, and `workload` is the
   route's only verifier.
+- Fix: `ecdsa` 0.17.1 and `elliptic-curve` 0.14.3. `ecdsa` 0.17.0, behind
+  `k256`, was yanked upstream.
+- `agentd-core` and `agentd-cli` 1.34.0. `agentd-mcp` 6.0.0 and `agentd-net`
+  4.0.0 are unchanged.
 
 ## v1.33.0 — the agent proves which workload it is
 

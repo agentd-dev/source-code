@@ -254,6 +254,8 @@ Report a security problem privately, not in a public issue.
   its limits.
 - [Harden a deployment](harden.md) — the checklist as validated
   configuration.
+- [Run agentd as a zero-trust agent harness](zero-trust.md) — every caller
+  authenticated by identity, every destination declared.
 - [Supervision and containment](harness.md) — the process tree, budgets and
   the kill ladder.
 - [Instruction documents](directives.md) — what a document may declare, and

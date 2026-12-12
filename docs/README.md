@@ -131,7 +131,7 @@ or `2`, and calls no model.
 | Newcomer trying it | a first agent running, then a real one | [Install](install.md), then [Quickstart](getting-started.md) |
 | Builder writing instructions and workflows | how to do a task, with a sample that works | [Your first workflow](first-workflow.md), [Author workflows](author-workflows.md), [Write and ship instruction documents](instruction-documents.md) |
 | Operator deploying and running it | deployment shapes, signals, telemetry, failure modes | [Deploy](deployment.md), [Operate a running daemon](operations.md), [Monitor in production](observability.md) |
-| Security reviewer | the containment model, the guarantees, the limits | [Security at a glance](security-overview.md), then [Security model](security.md) and [Harden a deployment](harden.md) |
+| Security reviewer | the containment model, the guarantees, the limits | [Security at a glance](security-overview.md), then [Security model](security.md), [Harden a deployment](harden.md) and [Zero trust](zero-trust.md) |
 | Integrator embedding agentd | the Rust API and the extension points | [Embed agentd in Rust](embedding.md), [Build features and crates](features.md) |
 | Client developer | the A2A wire, the extensions, sign-in | [Build a client](build-a-client.md), [A2A API reference](a2a-reference.md), [A2A extensions](a2a-extensions.md) |
 | Frontend developer: an AG-UI app drives your agent | the run input, the event stream, interrupts and resume | [Drive agentd from an AG-UI frontend](ag-ui.md) |

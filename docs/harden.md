@@ -610,6 +610,8 @@ reviewed workflows in files beside the configuration where CI can see them.
   does not cover.
 - [Outbound credentials](authentication.md): authenticate to models, MCP
   servers and peers without static secrets.
+- [Run agentd as a zero-trust agent harness](zero-trust.md): this checklist
+  read against zero trust, with workload identity.
 - [Deploy](deployment.md): run the hardened configuration on Kubernetes,
   systemd or a container.
 - [Configuration reference](configuration.md): every key used here.

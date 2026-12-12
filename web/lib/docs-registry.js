@@ -376,6 +376,14 @@ export const DOCS = [
     "hint": "A checklist with validated config"
   },
   {
+    "slug": "zero-trust",
+    "file": "docs/zero-trust.md",
+    "title": "Run agentd as a zero-trust agent harness",
+    "group": "guides",
+    "section": "secure",
+    "blurb": "Authenticate every caller by identity, grant the least each needs, declare every destination, and know what agentd's defaults trust and what it cannot enforce."
+  },
+  {
     "slug": "authentication",
     "file": "docs/authentication.md",
     "title": "Outbound credentials",

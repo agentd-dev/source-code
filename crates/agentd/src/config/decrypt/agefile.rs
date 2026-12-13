@@ -3,7 +3,8 @@
 //! tests and operator tooling need.
 //!
 //! age is the format operators actually produce (`age -r age1… agent.md`), so
-//! agentd speaks it natively: X25519 recipient stanzas and scrypt passphrase
+//! agentd speaks it natively: post-quantum `mlkem768x25519` recipient stanzas
+//! ([`super::xwing`]), X25519 recipient stanzas and scrypt passphrase
 //! stanzas, the HMAC'd header, the ChaCha20-Poly1305 STREAM payload, and the
 //! ASCII armor. ChaCha20-Poly1305 / HKDF / HMAC / PBKDF2 are `ring`; the
 //! X25519 ladder and scrypt's core are the sibling modules. The interop test
@@ -11,19 +12,25 @@
 
 use super::scrypt::scrypt;
 use super::x25519;
+use super::xwing;
 use crate::config::envelope::{AGE_ARMOR, AGE_MAGIC};
 
 const FILE_KEY_LEN: usize = 16;
+/// The post-quantum hybrid recipient stanza and its HPKE `info`.
+const PQ_STANZA: &str = "mlkem768x25519";
+const PQ_INFO: &[u8] = b"age-encryption.org/mlkem768x25519";
 const CHUNK: usize = 64 * 1024;
 /// scrypt work factors above this are refused (memory = 128·8·2^n bytes; 20 is
 /// already 1 GiB — enough for any legitimate file, a bound on a hostile one).
 const MAX_SCRYPT_LOG_N: u8 = 20;
 
-/// Decrypt an age file (binary or armored) with X25519 identities and/or a
-/// passphrase. Every failure names what was missing or wrong.
+/// Decrypt an age file (binary or armored) with post-quantum and X25519
+/// identities and/or a passphrase. Every failure names what was missing or
+/// wrong.
 pub fn decrypt(
     bytes: &[u8],
     identities: &[[u8; 32]],
+    pq: &[xwing::Identity],
     passphrase: Option<&str>,
 ) -> Result<Vec<u8>, String> {
     let bytes = unarmor_if_needed(bytes)?;
@@ -61,13 +68,16 @@ pub fn decrypt(
             }
         }
         let body = b64_decode_nopad(&body_b64).ok_or("age: bad stanza body base64")?;
+        if b64_encode_nopad(&body) != body_b64 {
+            return Err("age: a stanza body is not canonical base64".into());
+        }
         stanzas.push((args, body));
     }
     let mac_b64 = mac_line.ok_or("age: header has no MAC line")?;
     let mac = b64_decode_nopad(&mac_b64).ok_or("age: bad MAC base64")?;
 
     // Unwrap the file key with whichever stanza we hold material for.
-    let file_key = unwrap_file_key(&stanzas, identities, passphrase)?;
+    let file_key = unwrap_file_key(&stanzas, identities, pq, passphrase)?;
 
     // Verify the header MAC (over everything through `---`).
     let mac_input_len = header_str
@@ -114,11 +124,41 @@ pub fn decrypt(
 fn unwrap_file_key(
     stanzas: &[(Vec<String>, Vec<u8>)],
     identities: &[[u8; 32]],
+    pq: &[xwing::Identity],
     passphrase: Option<&str>,
 ) -> Result<[u8; FILE_KEY_LEN], String> {
     let mut seen = Vec::new();
     for (args, body) in stanzas {
         match args.first().map(String::as_str) {
+            Some(PQ_STANZA) => {
+                seen.push(PQ_STANZA);
+                if args.len() != 2 {
+                    return Err(format!("age: a {PQ_STANZA} stanza takes one argument"));
+                }
+                let enc = b64_decode_nopad(&args[1])
+                    .filter(|e| e.len() == xwing::ENC_LEN && b64_encode_nopad(e) == args[1])
+                    .ok_or_else(|| {
+                        format!(
+                            "age: a {PQ_STANZA} stanza's share is not {} bytes of canonical base64",
+                            xwing::ENC_LEN
+                        )
+                    })?;
+                // Checked before any decryption: a partitioning-oracle guard.
+                if body.len() != FILE_KEY_LEN + 16 {
+                    return Err(format!("age: a {PQ_STANZA} stanza's body is not 32 bytes"));
+                }
+                for id in pq {
+                    match xwing::open(id, &enc, PQ_INFO, body) {
+                        Ok(fk) => {
+                            return fk
+                                .try_into()
+                                .map_err(|_| "age: wrapped file key has the wrong size".into());
+                        }
+                        Err(xwing::Unopened::Refused(e)) => return Err(format!("age: {e}")),
+                        Err(xwing::Unopened::NotForThisKey) => {}
+                    }
+                }
+            }
             Some("X25519") if args.len() == 2 => {
                 seen.push("X25519");
                 let eph: [u8; 32] = b64_decode_nopad(&args[1])
@@ -179,6 +219,7 @@ fn unwrap_file_key(
 pub fn encrypt(
     plaintext: &[u8],
     recipients: &[[u8; 32]],
+    pq: &[Vec<u8>],
     passphrase: Option<(&str, u8)>,
 ) -> Result<Vec<u8>, String> {
     use ring::rand::SecureRandom;
@@ -187,6 +228,14 @@ pub fn encrypt(
     rng.fill(&mut file_key).map_err(|_| "rng")?;
 
     let mut header = String::from("age-encryption.org/v1\n");
+    for public in pq {
+        let (enc, body) = xwing::seal(public, PQ_INFO, &file_key)?;
+        header.push_str(&format!(
+            "-> {PQ_STANZA} {}\n{}\n",
+            b64_encode_nopad(&enc),
+            wrap64(&b64_encode_nopad(&body))
+        ));
+    }
     for pk in recipients {
         let mut eph = [0u8; 32];
         rng.fill(&mut eph).map_err(|_| "rng")?;
@@ -304,6 +353,35 @@ pub fn parse_identity(s: &str) -> Result<[u8; 32], String> {
     }
     data.try_into()
         .map_err(|_| "age: identity is not 32 bytes".into())
+}
+
+/// Parse an `AGE-SECRET-KEY-PQ-1…` identity into its 32-byte seed.
+pub fn parse_pq_identity(s: &str) -> Result<[u8; 32], String> {
+    let (hrp, data) = bech32_decode(&s.trim().to_ascii_lowercase())?;
+    if hrp != "age-secret-key-pq-" {
+        return Err(format!("age: not a post-quantum identity (hrp {hrp:?})"));
+    }
+    data.try_into()
+        .map_err(|_| "age: post-quantum identity is not 32 bytes".into())
+}
+
+/// Render a 32-byte seed as an `AGE-SECRET-KEY-PQ-1…` identity.
+pub fn encode_pq_identity(seed: &[u8; 32]) -> String {
+    bech32_encode("age-secret-key-pq-", seed).to_ascii_uppercase()
+}
+
+/// Parse an `age1pq1…` recipient into its MLKEM768-X25519 public key.
+pub fn parse_pq_recipient(s: &str) -> Result<Vec<u8>, String> {
+    let (hrp, data) = bech32_decode(&s.trim().to_ascii_lowercase())?;
+    if hrp != "age1pq" || data.len() != xwing::PUBLIC_LEN {
+        return Err("age: not a post-quantum recipient".into());
+    }
+    Ok(data)
+}
+
+/// Render an MLKEM768-X25519 public key as an `age1pq1…` recipient.
+pub fn encode_pq_recipient(public: &[u8]) -> String {
+    bech32_encode("age1pq", public)
 }
 
 /// Parse an `age1…` recipient into its 32-byte X25519 public key.
@@ -465,6 +543,20 @@ pub(super) fn aead_seal(key: &[u8], nonce: &[u8; 12], pt: &[u8]) -> Result<Vec<u
 
 // ── base64 (std alphabet, unpadded — the age header form) ────────────────────
 
+/// A stanza body in 64-column lines.
+fn wrap64(b64: &str) -> String {
+    let lines: Vec<&str> = b64
+        .as_bytes()
+        .chunks(64)
+        .map(|c| std::str::from_utf8(c).expect("base64 is ASCII"))
+        .collect();
+    if b64.len() % 64 == 0 {
+        format!("{}\n", lines.join("\n"))
+    } else {
+        lines.join("\n")
+    }
+}
+
 fn b64_decode_nopad(s: &str) -> Option<Vec<u8>> {
     if s.contains('=') {
         return None; // age forbids padding in stanza bodies
@@ -495,39 +587,132 @@ fn b64_encode_nopad(b: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    /// The C2SP CCTV vectors for the `mlkem768x25519` recipient, every one:
+    /// `success` decrypts to the payload's SHA-256; `no match` and
+    /// `header failure` are errors.
+    #[test]
+    fn cctv_hybrid_vectors() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/config/decrypt/testdata/age");
+        let mut ran = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if name.ends_with(".md") {
+                continue;
+            }
+            let bytes = std::fs::read(&path).unwrap();
+            let split = bytes.windows(2).position(|w| w == b"\n\n").unwrap();
+            let (head, file) = (
+                std::str::from_utf8(&bytes[..split]).unwrap(),
+                &bytes[split + 2..],
+            );
+            let (mut expect, mut payload) = (String::new(), None);
+            let (mut x25519, mut pq) = (Vec::new(), Vec::new());
+            for line in head.lines() {
+                let (k, v) = line.split_once(": ").unwrap();
+                match k {
+                    "expect" => expect = v.to_string(),
+                    "payload" => payload = Some(v.to_string()),
+                    "identity" if v.starts_with("AGE-SECRET-KEY-PQ-") => {
+                        pq.push(xwing::Identity::from_seed(&parse_pq_identity(v).unwrap()).unwrap())
+                    }
+                    "identity" => x25519.push(parse_identity(v).unwrap()),
+                    _ => {}
+                }
+            }
+            let got = decrypt(file, &x25519, &pq, None);
+            match expect.as_str() {
+                "success" => {
+                    let pt = got.unwrap_or_else(|e| panic!("{name}: {e}"));
+                    let sum: String = ring::digest::digest(&ring::digest::SHA256, &pt)
+                        .as_ref()
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect();
+                    assert_eq!(Some(sum), payload, "{name}");
+                }
+                "no match" | "header failure" => {
+                    assert!(got.is_err(), "{name} ({expect}) decrypted");
+                }
+                other => panic!("{name}: unexpected expectation {other}"),
+            }
+            ran += 1;
+        }
+        assert_eq!(ran, 19);
+    }
+
+    /// The spec's own example: the identity derives the recipient printed
+    /// beside it — SHAKE256, ML-KEM key generation from the seed and X25519,
+    /// all three, against age's reference.
+    #[test]
+    fn the_spec_identity_derives_the_spec_recipient() {
+        let seed = parse_pq_identity(
+            "AGE-SECRET-KEY-PQ-1XX76JRALNLXDMEW0CRK45QMCCH4X06SE84UN3VPM33W6HWDX0H3SK3ZQFR",
+        )
+        .unwrap();
+        let spec = include_str!("testdata/age-spec-pq-recipient.txt").trim();
+        let public = xwing::Identity::from_seed(&seed).unwrap().public();
+        assert_eq!(encode_pq_recipient(&public), spec);
+        assert_eq!(parse_pq_recipient(spec).unwrap(), public);
+        assert_eq!(
+            encode_pq_identity(&seed),
+            "AGE-SECRET-KEY-PQ-1XX76JRALNLXDMEW0CRK45QMCCH4X06SE84UN3VPM33W6HWDX0H3SK3ZQFR"
+        );
+    }
+
+    #[test]
+    fn a_post_quantum_round_trip_beside_x25519() {
+        let seed = [3u8; 32];
+        let id = xwing::Identity::from_seed(&seed).unwrap();
+        let doc = vec![b'q'; 100_000];
+        let enc = encrypt(
+            &doc,
+            &[x25519::public_key(&[4u8; 32])],
+            &[id.public()],
+            None,
+        )
+        .unwrap();
+        assert_eq!(decrypt(&enc, &[], &[id], None).unwrap(), doc);
+        assert_eq!(decrypt(&enc, &[[4u8; 32]], &[], None).unwrap(), doc);
+        let other = xwing::Identity::from_seed(&[5u8; 32]).unwrap();
+        let e = decrypt(&enc, &[], &[other], None).unwrap_err();
+        assert!(e.contains("mlkem768x25519"), "{e}");
+    }
+
     #[test]
     fn x25519_round_trip_binary() {
         let sk = [5u8; 32];
         let pk = x25519::public_key(&sk);
         let doc = b"---\nspec: \"1\"\n---\n# Secret agent\n";
-        let enc = encrypt(doc, &[pk], None).unwrap();
+        let enc = encrypt(doc, &[pk], &[], None).unwrap();
         assert!(enc.starts_with(AGE_MAGIC));
-        let dec = decrypt(&enc, &[sk], None).unwrap();
+        let dec = decrypt(&enc, &[sk], &[], None).unwrap();
         assert_eq!(dec, doc);
         // The wrong identity refuses, naming the stanza kinds.
-        let e = decrypt(&enc, &[[9u8; 32]], None).unwrap_err();
+        let e = decrypt(&enc, &[[9u8; 32]], &[], None).unwrap_err();
         assert!(e.contains("no configured identity"), "{e}");
         // A flipped payload byte fails the AEAD.
         let mut bad = enc.clone();
         let n = bad.len();
         bad[n - 1] ^= 1;
-        assert!(decrypt(&bad, &[sk], None).is_err());
+        assert!(decrypt(&bad, &[sk], &[], None).is_err());
         // A flipped header byte fails the MAC.
         let mut bad = enc.clone();
         let i = bad.iter().position(|&b| b == b'>').unwrap();
         bad[i - 1] = b'!';
-        assert!(decrypt(&bad, &[sk], None).is_err());
+        assert!(decrypt(&bad, &[sk], &[], None).is_err());
     }
 
     #[test]
     fn scrypt_passphrase_round_trip() {
         let doc = b"secret instructions";
-        let enc = encrypt(doc, &[], Some(("correct horse", 10))).unwrap();
-        assert_eq!(decrypt(&enc, &[], Some("correct horse")).unwrap(), doc);
-        let e = decrypt(&enc, &[], Some("wrong")).unwrap_err();
+        let enc = encrypt(doc, &[], &[], Some(("correct horse", 10))).unwrap();
+        assert_eq!(decrypt(&enc, &[], &[], Some("correct horse")).unwrap(), doc);
+        let e = decrypt(&enc, &[], &[], Some("wrong")).unwrap_err();
         assert!(e.contains("passphrase"), "{e}");
         // No passphrase configured → the refusal names what the file needs.
-        let e = decrypt(&enc, &[[1u8; 32]], None).unwrap_err();
+        let e = decrypt(&enc, &[[1u8; 32]], &[], None).unwrap_err();
         assert!(e.contains("scrypt"), "{e}");
     }
 
@@ -537,11 +722,11 @@ mod tests {
         let pk = x25519::public_key(&sk);
         // > one 64 KiB chunk.
         let big: Vec<u8> = (0..(CHUNK + 1234)).map(|i| (i % 251) as u8).collect();
-        let enc = encrypt(&big, &[pk], None).unwrap();
-        assert_eq!(decrypt(&enc, &[sk], None).unwrap(), big);
+        let enc = encrypt(&big, &[pk], &[], None).unwrap();
+        assert_eq!(decrypt(&enc, &[sk], &[], None).unwrap(), big);
         // Empty plaintext.
-        let enc = encrypt(b"", &[pk], None).unwrap();
-        assert_eq!(decrypt(&enc, &[sk], None).unwrap(), b"");
+        let enc = encrypt(b"", &[pk], &[], None).unwrap();
+        assert_eq!(decrypt(&enc, &[sk], &[], None).unwrap(), b"");
     }
 
     #[test]
@@ -586,10 +771,10 @@ mod tests {
         child.stdin.take().unwrap().write_all(doc).unwrap();
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success());
-        assert_eq!(decrypt(&out.stdout, &[sk], None).unwrap(), doc);
+        assert_eq!(decrypt(&out.stdout, &[sk], &[], None).unwrap(), doc);
 
         // us → age.
-        let enc = encrypt(doc, &[pk], None).unwrap();
+        let enc = encrypt(doc, &[pk], &[], None).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let ident_path = dir.path().join("id.txt");
         std::fs::write(&ident_path, format!("{}\n", encode_identity(&sk))).unwrap();

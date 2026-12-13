@@ -270,6 +270,10 @@ pub struct SpawnPayload {
     /// frame that omits it parses as "no extra anchor".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_ca: Option<String>,
+    /// `security.post_quantum: required` — the child's TLS agrees only
+    /// post-quantum keys, as its parent's does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub post_quantum_required: bool,
     /// The `User-Agent` the supervisor's requests carry (`http.user_agent`,
     /// rendered), for the child's to carry too; `None`, none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -914,6 +918,7 @@ mod tests {
             }],
             a2a_peers: Vec::new(),
             tls_ca: None,
+            post_quantum_required: false,
             user_agent: None,
             aauth: None,
             limits: Limits {

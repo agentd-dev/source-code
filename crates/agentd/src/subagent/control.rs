@@ -224,6 +224,14 @@ pub fn run() -> i32 {
         eprintln!("agentd subagent: --tls-ca {path}: {e}");
         return crate::exit::USAGE;
     }
+    #[cfg(feature = "tls")]
+    if payload.post_quantum_required
+        && let Err(e) =
+            crate::net::tls::install_key_exchange(crate::net::tls::KeyExchange::Required)
+    {
+        eprintln!("agentd subagent: security.post_quantum: {e}");
+        return crate::exit::USAGE;
+    }
 
     // This process is one span of the unit of work that spawned it: under the
     // span the supervisor handed down, or a trace of its own when it was handed

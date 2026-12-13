@@ -351,7 +351,10 @@ workflow's firing asks its person to approve it on their own device.
 | RFC 9530 | Digest fields (`Content-Digest`) | the body a WIMSE signature covers |
 | RFC 9457 | Problem details | a refused WIMSE proof or signed answer |
 | RFC 7748, RFC 7516 | X25519 and JWE Compact | encrypted instruction documents |
+| age (C2SP), RFC 9180, FIPS 203 | age v1 with its `mlkem768x25519` recipient: HPKE over MLKEM768-X25519 (X-Wing) | post-quantum encrypted instruction documents, checked against the C2SP CCTV vectors |
 | RFC 8446 | TLS 1.3 | every HTTPS connection, in and out |
+| RFC 10024, FIPS 203 | X25519MLKEM768, the hybrid post-quantum key exchange | offered first on every TLS connection, in and out; the only one with `security.post_quantum: required` |
+| RFC 9964, FIPS 204 | ML-DSA in JOSE (`ML-DSA-44/65/87`, `AKP` keys) | inbound enterprise access tokens, ID tokens (the `xaa` preview), and WIMSE WITs and proof keys, checked against the RFC's examples |
 | RFC 9449 | DPoP | requests to a company (the `companies` preview); the authorization-server and MCP legs of a delegated server whose metadata advertise it (the `xaa` preview) |
 | RFC 8693 | Token exchange | exchanging an enrolled person's grant at their IdP for an ID-JAG, and a grant's or a caller's access token for a same-domain MCP server's (the `xaa` preview) |
 
@@ -370,11 +373,11 @@ nothing until a configuration has a `wimse:` section.
 | Caller | `auth.kind: wimse` on model connections, MCP servers and registries, `http.endpoints` and A2A peers: an RFC 9421 signature (tag `wimse-workload-to-workload`) or a Workload Proof Token; signed answers asked for and checked. A2A peers take the WPT alone. |
 | Callee | the A2A listener (and the AG-UI door) and webhooks verify both proofs and Workload Identity Certificates, answer refusals with RFC 9457 problems, keep a replay cache, sign answers when asked, and name callers by `a2a.principals[].match.workload`. |
 | Identity | files read again on change, or the SPIFFE Workload API's WIT-SVID profile (`FetchWITSVID`, `FetchWITBundles`), which SPIRE 1.16 serves behind the experimental `enable_wit_svids`. |
-| Algorithms | ES256, ES384, RS256, PS256, Ed25519. |
+| Algorithms | ES256, ES384, RS256, PS256, Ed25519, and ML-DSA-44/65/87 (RFC 9964). |
 | Tested against | agentd itself in both roles, a mock Workload API, the conformance suite's `wimse` family, and the vectors of draft-miao-wimse-http-signature-test-vectors-00. |
 
 **Not supported:** issuing WITs; minting transaction tokens or exchanging
-tokens at a trust boundary; key discovery from a token's `iss`; ML-DSA; a
+tokens at a trust boundary; key discovery from a token's `iss`; a
 signature on a request to an A2A peer, and a signed answer from one.
 [Workload identity with WIMSE](wimse.md) is the guide, and
 [RFC 0060](../rfcs/0060-wimse-workload-identity.md) the design.

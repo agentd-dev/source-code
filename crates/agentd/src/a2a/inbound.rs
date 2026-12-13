@@ -837,7 +837,7 @@ fn key_fits(alg: &str, k: &Value) -> bool {
         "RS256" => k["kty"] == "RSA",
         "ES256" => k["kty"] == "EC" && k["crv"] == "P-256",
         "EdDSA" => k["kty"] == "OKP" && k["crv"] == "Ed25519",
-        _ => false,
+        a => crate::sec::mldsa::fits(a, k),
     }
 }
 
@@ -872,7 +872,7 @@ fn verify_with(alg: &str, k: &Value, input: &[u8], sig: &[u8]) -> bool {
                 .is_ok(),
             _ => false,
         },
-        _ => false,
+        a => crate::sec::mldsa::verify(a, k, input, sig),
     }
 }
 
@@ -1357,6 +1357,39 @@ mod tests {
             go(&generic(), &swapped, &rs),
             Err(Refused::Keys { .. })
         ));
+    }
+
+    /// A post-quantum issuer (RFC 9964): an ML-DSA-65 token verifies with
+    /// the AKP key the issuer publishes, once the issuer's `algs` lists it;
+    /// the same key under another ML-DSA level, a key with no `alg`, and a
+    /// tampered token verify nothing.
+    #[test]
+    fn an_ml_dsa_token_verifies_with_the_issuers_akp_key() {
+        let (mut jwk, sign) = crate::sec::mldsa::key_from_seed("ML-DSA-65", &[5u8; 32]);
+        jwk["kid"] = json!("pq1");
+        let header = b64::url_nopad(br#"{"alg":"ML-DSA-65","typ":"at+jwt","kid":"pq1"}"#);
+        let body = b64::url_nopad(generic_claims().to_string().as_bytes());
+        let input = format!("{header}.{body}");
+        let tok = format!("{input}.{}", b64::url_nopad(&sign(input.as_bytes())));
+        let pq: InboundIssuer = serde_json::from_value(
+            json!({"issuer": ISS, "clients": ["0oaChat"], "algs": ["ML-DSA-65"]}),
+        )
+        .unwrap();
+        assert!(go(&pq, &json!({"keys": [jwk.clone()]}), &tok).is_ok());
+        // Not in the default list: an operator opts in per issuer.
+        assert!(why(go(&generic(), &json!({"keys": [jwk.clone()]}), &tok)).contains("not among"));
+        let mut other = jwk.clone();
+        other["alg"] = json!("ML-DSA-87");
+        assert!(go(&pq, &json!({"keys": [other]}), &tok).is_err());
+        let mut no_alg = jwk.clone();
+        no_alg.as_object_mut().unwrap().remove("alg");
+        assert!(go(&pq, &json!({"keys": [no_alg]}), &tok).is_err());
+        let tampered = format!(
+            "{header}.{}.{}",
+            b64::url_nopad(b"{}"),
+            tok.rsplit('.').next().unwrap()
+        );
+        assert!(go(&pq, &json!({"keys": [jwk]}), &tampered).is_err());
     }
 
     /// The algorithm and key rules (T19): none and HMAC are refused before

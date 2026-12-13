@@ -12,12 +12,13 @@
 //! | `RS256` | RSA ≥ 2048 bits | PKCS #1 v1.5, SHA-256 |
 //! | `PS256` | RSA ≥ 2048 bits | RSASSA-PSS, SHA-256, MGF1 SHA-256, salt 32 |
 //! | `Ed25519`, `EdDSA` | OKP Ed25519 | 64 bytes |
+//! | `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` | AKP (RFC 9964), post-quantum | 2420, 3309, 4627 bytes |
 //!
 //! The same bytes serve JWS (RFC 7518 §3) and RFC 9421 (§3.3), so one
 //! signer and one verifier do both. `none`, every HMAC algorithm (a public
-//! key must never verify as a shared secret), every encryption algorithm,
-//! and ML-DSA (no implementation in `ring`) are refused, each with its
-//! reason; so is anything else.
+//! key must never verify as a shared secret) and every encryption algorithm
+//! are refused, each with its reason; so is anything else. ML-DSA is
+//! aws-lc's ([`crate::sec::mldsa`]); the rest are `ring`.
 //!
 //! Private keys come as a JWK (`d`, and for RSA the CRT members) or as a
 //! PKCS #8 PEM `PRIVATE KEY`. A private key is checked against the public
@@ -28,6 +29,7 @@ use ring::signature::{self, KeyPair};
 use serde_json::{Value, json};
 
 use crate::b64;
+use crate::sec::mldsa;
 
 /// The algorithms agentd verifies and signs with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -40,17 +42,24 @@ pub enum Alg {
     Ed25519,
     /// The polymorphic EdDSA identifier, Ed25519 curve only.
     EdDsa,
+    /// ML-DSA (FIPS 204), post-quantum, RFC 9964.
+    MlDsa44,
+    MlDsa65,
+    MlDsa87,
 }
 
 impl Alg {
     /// Every algorithm, for tests and listings.
-    pub const ALL: [Alg; 6] = [
+    pub const ALL: [Alg; 9] = [
         Alg::Es256,
         Alg::Es384,
         Alg::Rs256,
         Alg::Ps256,
         Alg::Ed25519,
         Alg::EdDsa,
+        Alg::MlDsa44,
+        Alg::MlDsa65,
+        Alg::MlDsa87,
     ];
 
     /// The JOSE name.
@@ -62,6 +71,9 @@ impl Alg {
             Alg::Ps256 => "PS256",
             Alg::Ed25519 => "Ed25519",
             Alg::EdDsa => "EdDSA",
+            Alg::MlDsa44 => "ML-DSA-44",
+            Alg::MlDsa65 => "ML-DSA-65",
+            Alg::MlDsa87 => "ML-DSA-87",
         }
     }
 
@@ -75,17 +87,15 @@ impl Alg {
             "PS256" => Alg::Ps256,
             "Ed25519" => Alg::Ed25519,
             "EdDSA" => Alg::EdDsa,
+            "ML-DSA-44" => Alg::MlDsa44,
+            "ML-DSA-65" => Alg::MlDsa65,
+            "ML-DSA-87" => Alg::MlDsa87,
             "none" | "None" | "NONE" => {
                 return Err("alg none: an unsigned token proves nothing".into());
             }
             a if a.starts_with("HS") => {
                 return Err(format!(
                     "alg {a}: a symmetric (HMAC) algorithm — a public key must never verify as a shared secret"
-                ));
-            }
-            a if a.starts_with("ML-DSA") => {
-                return Err(format!(
-                    "alg {a}: ML-DSA has no implementation in agentd's cryptography (ring); use ES256, ES384, RS256, PS256 or Ed25519"
                 ));
             }
             a if a.starts_with("RSA")
@@ -98,7 +108,7 @@ impl Alg {
             }
             a => {
                 return Err(format!(
-                    "alg {a:?} is not one agentd accepts (ES256, ES384, RS256, PS256, Ed25519, EdDSA)"
+                    "alg {a:?} is not one agentd accepts (ES256, ES384, RS256, PS256, Ed25519, EdDSA, ML-DSA-44, ML-DSA-65, ML-DSA-87)"
                 ));
             }
         })
@@ -111,7 +121,12 @@ impl Alg {
             Alg::Es384 => jwk["kty"] == "EC" && jwk["crv"] == "P-384",
             Alg::Rs256 | Alg::Ps256 => jwk["kty"] == "RSA",
             Alg::Ed25519 | Alg::EdDsa => jwk["kty"] == "OKP" && jwk["crv"] == "Ed25519",
+            Alg::MlDsa44 | Alg::MlDsa65 | Alg::MlDsa87 => mldsa::fits(self.as_str(), jwk),
         }
+    }
+
+    fn is_ml_dsa(self) -> bool {
+        matches!(self, Alg::MlDsa44 | Alg::MlDsa65 | Alg::MlDsa87)
     }
 
     /// The algorithms a JWK with no `alg` member may be used with.
@@ -154,6 +169,10 @@ enum Material {
     Ed25519 {
         x: Vec<u8>,
     },
+    /// An ML-DSA public key, raw (`pub`).
+    Akp {
+        public: Vec<u8>,
+    },
 }
 
 /// A public key bound to one algorithm: a verifier.
@@ -183,8 +202,9 @@ impl PublicKey {
             return Err(format!("the JWK's use is {u}, not sig"));
         }
         // EC and OKP keep the private key in `d`; RSA also in its CRT
-        // members (RFC 7518 §6.3.2). A public JWK carries none of them.
-        if let Some(m) = ["d", "p", "q", "dp", "dq", "qi", "oth"]
+        // members (RFC 7518 §6.3.2); AKP in `priv` (RFC 9964). A public
+        // JWK carries none of them.
+        if let Some(m) = ["d", "p", "q", "dp", "dq", "qi", "oth", "priv"]
             .into_iter()
             .find(|m| jwk.get(m).is_some())
         {
@@ -227,6 +247,10 @@ impl PublicKey {
                 }
                 Material::Ed25519 { x }
             }
+            Alg::MlDsa44 | Alg::MlDsa65 | Alg::MlDsa87 => Material::Akp {
+                public: mldsa::public_of(alg.as_str(), jwk)
+                    .ok_or_else(|| format!("the JWK's pub is not an {alg} public key"))?,
+            },
         };
         Ok(PublicKey {
             alg,
@@ -287,6 +311,9 @@ impl PublicKey {
             (Material::Ed25519 { x }, Alg::Ed25519 | Alg::EdDsa) => {
                 UnparsedPublicKey::new(&ED25519, x).verify(msg, sig).is_ok()
             }
+            (Material::Akp { public }, a) if a.is_ml_dsa() => {
+                mldsa::verify_raw(a.as_str(), public, msg, sig)
+            }
             _ => false,
         }
     }
@@ -326,6 +353,7 @@ enum Pair {
     Ec(signature::EcdsaKeyPair),
     Rsa(ring::rsa::KeyPair),
     Ed(signature::Ed25519KeyPair),
+    MlDsa(aws_lc_rs::signature::PqdsaKeyPair),
 }
 
 /// A private key bound to one algorithm: a signer.
@@ -416,6 +444,22 @@ impl SigningKey {
                         .map_err(|e| bad(&e.to_string()))?,
                 )
             }
+            Alg::MlDsa44 | Alg::MlDsa65 | Alg::MlDsa87 => {
+                // RFC 9964 §4: `priv` is the 32-byte seed, and nothing else.
+                let seed = member(jwk, "priv")?;
+                if seed.len() != 32 {
+                    return Err(bad("priv is not a 32-byte seed"));
+                }
+                let pair =
+                    aws_lc_rs::signature::PqdsaKeyPair::from_seed(ml_dsa_signing(alg), &seed)
+                        .map_err(|e| bad(&e.to_string()))?;
+                if b64::url_nopad(aws_lc_rs::signature::KeyPair::public_key(&pair).as_ref())
+                    != jwk["pub"].as_str().unwrap_or_default()
+                {
+                    return Err(bad("pub is not the key priv derives"));
+                }
+                Pair::MlDsa(pair)
+            }
         };
         SigningKey::finish(pair, alg, jwk["kid"].as_str(), rng)
     }
@@ -452,6 +496,10 @@ impl SigningKey {
             Alg::Ed25519 | Alg::EdDsa => {
                 Pair::Ed(signature::Ed25519KeyPair::from_pkcs8_maybe_unchecked(der).map_err(bad)?)
             }
+            Alg::MlDsa44 | Alg::MlDsa65 | Alg::MlDsa87 => Pair::MlDsa(
+                aws_lc_rs::signature::PqdsaKeyPair::from_pkcs8(ml_dsa_signing(alg), der)
+                    .map_err(|e| format!("the PKCS #8 key is not a valid {alg} key ({e})"))?,
+            ),
         };
         SigningKey::finish(pair, alg, None, rng)
     }
@@ -489,6 +537,10 @@ impl SigningKey {
                 "kty": "OKP",
                 "crv": "Ed25519",
                 "x": b64::url_nopad(p.public_key().as_ref()),
+            }),
+            Pair::MlDsa(p) => json!({
+                "kty": "AKP",
+                "pub": b64::url_nopad(aws_lc_rs::signature::KeyPair::public_key(p).as_ref()),
             }),
         };
         jwk["alg"] = json!(alg.as_str());
@@ -535,7 +587,25 @@ impl SigningKey {
                 Ok(out)
             }
             Pair::Ed(p) => Ok(p.sign(msg).as_ref().to_vec()),
+            Pair::MlDsa(p) => {
+                let mut out = vec![0u8; ml_dsa_signing(self.alg()).signature_len()];
+                let n = p
+                    .sign(msg, &mut out)
+                    .map_err(|_| "ML-DSA signing failed".to_string())?;
+                out.truncate(n);
+                Ok(out)
+            }
         }
+    }
+}
+
+/// The aws-lc signing algorithm for an ML-DSA `alg`.
+fn ml_dsa_signing(alg: Alg) -> &'static aws_lc_rs::signature::PqdsaSigningAlgorithm {
+    use aws_lc_rs::signature::{ML_DSA_44_SIGNING, ML_DSA_65_SIGNING, ML_DSA_87_SIGNING};
+    match alg {
+        Alg::MlDsa44 => &ML_DSA_44_SIGNING,
+        Alg::MlDsa65 => &ML_DSA_65_SIGNING,
+        _ => &ML_DSA_87_SIGNING,
     }
 }
 
@@ -657,6 +727,38 @@ pub(crate) mod tests {
                 let doc = signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
                 SigningKey::from_pkcs8(doc.as_ref(), alg).unwrap()
             }
+            Alg::MlDsa44 | Alg::MlDsa65 | Alg::MlDsa87 => {
+                let kp = aws_lc_rs::signature::PqdsaKeyPair::generate(ml_dsa_signing(alg)).unwrap();
+                SigningKey::from_pkcs8(kp.to_pkcs8v1().unwrap().as_ref(), alg).unwrap()
+            }
+        }
+    }
+
+    /// RFC 9964 Appendix A.1: the all-zero seed as a private AKP JWK signs,
+    /// and its signatures verify with the RFC's own public key.
+    #[test]
+    fn ml_dsa_keys_load_from_the_rfc_seed_jwk() {
+        for alg in [Alg::MlDsa44, Alg::MlDsa65, Alg::MlDsa87] {
+            let (public, _) = mldsa::key_from_seed(alg.as_str(), &[0u8; 32]);
+            let mut private = public.clone();
+            private["priv"] = json!(b64::url_nopad(&[0u8; 32]));
+            let k = SigningKey::from_jwk(&private, alg).unwrap();
+            assert!(
+                k.public()
+                    .same_key(&PublicKey::from_jwk(&public, alg).unwrap())
+            );
+            let sig = k.sign(b"m").unwrap();
+            assert!(
+                PublicKey::from_jwk(&public, alg)
+                    .unwrap()
+                    .verify(b"m", &sig),
+                "{alg}"
+            );
+            // A private JWK is never read as a public key.
+            assert!(PublicKey::from_jwk(&private, alg).is_err());
+            // A seed that does not derive `pub` is refused.
+            private["priv"] = json!(b64::url_nopad(&[1u8; 32]));
+            assert!(SigningKey::from_jwk(&private, alg).is_err());
         }
     }
 
@@ -672,6 +774,9 @@ pub(crate) mod tests {
             let expected = match alg {
                 Alg::Es256 | Alg::Ed25519 | Alg::EdDsa => Some(64),
                 Alg::Es384 => Some(96),
+                Alg::MlDsa44 => Some(2420),
+                Alg::MlDsa65 => Some(3309),
+                Alg::MlDsa87 => Some(4627),
                 _ => Some(256),
             };
             assert_eq!(Some(sig.len()), expected, "{alg}");
@@ -701,7 +806,6 @@ pub(crate) mod tests {
         for (a, why) in [
             ("none", "unsigned"),
             ("HS256", "symmetric"),
-            ("ML-DSA-65", "ML-DSA"),
             ("RSA-OAEP", "encryption"),
             ("ES512", "not one agentd accepts"),
         ] {

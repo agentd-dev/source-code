@@ -363,7 +363,8 @@ A token is checked rule by rule, and every rule refuses rather than warns:
   is one of them byte for byte; its signature verifies with a key from the
   key set that issuer's metadata names. The token's header can name no key
   of its own.
-- **Only asymmetric algorithms.** RS256, ES256 or EdDSA, from the issuer's
+- **Only asymmetric algorithms.** RS256, ES256, EdDSA or the post-quantum
+  ML-DSA-44, -65 and -87 (an `AKP` key, RFC 9964), from the issuer's
   allow-list. `none` and every HMAC algorithm are refused.
 - **An access token for this agent, never an ID token.** Its `typ` is one
   the issuer's profile allows, its `aud` is `a2a.resource` and names no

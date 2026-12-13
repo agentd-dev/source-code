@@ -75,6 +75,9 @@ libc = "0.2"
 [dev-dependencies]
 # The mock OCI registry in oci_instruction_e2e hashes blobs; test-only.
 ring = "0.17"
+# A client with no ML-KEM, to show a `post_quantum: required` listener
+# refuses it (post_quantum_e2e). The same rustls agentd-net builds.
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
 tempfile = "3"
 # The instruction.md SDK, read directly: the agent text agentd delivers is
 # compared with the SDK's own, byte for byte (instruction_document_e2e).

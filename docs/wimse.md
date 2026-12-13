@@ -128,10 +128,12 @@ and runs without an identity.
 ### Algorithms
 
 For both the issuer's signature on a WIT and the `cnf` key, agentd accepts
-`ES256`, `ES384`, `RS256` (2048 bits or more), `PS256` and `Ed25519`
-(`EdDSA`). ML-DSA is refused with a reason: agentd's cryptography (`ring`)
-has no implementation of it. A WIT or key with any other `alg` is refused
-too.
+`ES256`, `ES384`, `RS256` (2048 bits or more), `PS256`, `Ed25519`
+(`EdDSA`), and the post-quantum `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87`
+(RFC 9964: an `AKP` key whose `alg` names the level, its public key in
+`pub`). agentd's own key may be ML-DSA too, as a private `AKP` JWK whose
+`priv` is the 32-byte seed, or as PKCS #8. A WIT or key with any other `alg`
+is refused.
 
 ## Call as a workload
 
@@ -527,7 +529,6 @@ vector, N-09b, expects a refusal one second after `expires`. agentd allows
   boundary is not done.
 - **No key discovery.** Trust anchors are only what you configure, or what
   the Workload API sends, for each trust domain.
-- **ML-DSA is not supported.** WITs and keys using it are refused.
 - **The drafts are drafts.** A revision that changes the wire format will
   change agentd with it.
 

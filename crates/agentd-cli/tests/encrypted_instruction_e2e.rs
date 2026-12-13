@@ -69,7 +69,7 @@ fn workflow_names(caps: &Value) -> Vec<String> {
 fn an_armored_age_envelope_decrypts_and_its_machinery_loads() {
     let sk = [21u8; 32];
     let pk = x25519::public_key(&sk);
-    let enc = agefile::encrypt(DOC.as_bytes(), &[pk], None).unwrap();
+    let enc = agefile::encrypt(DOC.as_bytes(), &[pk], &[], None).unwrap();
     let armored = agentd::config::envelope::armor(&enc);
 
     let key_path = common::unique_path("age-key", "txt");
@@ -105,7 +105,7 @@ fn a_compact_jwe_decrypts_the_same_way() {
 fn a_binary_age_file_via_instruction_file_is_armored_and_decrypted() {
     let sk = [23u8; 32];
     let pk = x25519::public_key(&sk);
-    let enc = agefile::encrypt(DOC.as_bytes(), &[pk], None).unwrap();
+    let enc = agefile::encrypt(DOC.as_bytes(), &[pk], &[], None).unwrap();
     let doc_path = common::unique_path("enc-doc", "age");
     std::fs::write(&doc_path, &enc).unwrap(); // BINARY, not armored
 
@@ -148,7 +148,7 @@ fn a_binary_age_file_via_instruction_file_is_armored_and_decrypted() {
 #[test]
 fn an_envelope_with_no_key_is_refused_naming_the_config() {
     let pk = x25519::public_key(&[24u8; 32]);
-    let enc = agefile::encrypt(DOC.as_bytes(), &[pk], None).unwrap();
+    let enc = agefile::encrypt(DOC.as_bytes(), &[pk], &[], None).unwrap();
     let armored = agentd::config::envelope::armor(&enc);
     let (ok, err, _) = run_cfg(&base_cfg(&armored, None));
     assert!(!ok, "an undecryptable envelope must refuse startup");

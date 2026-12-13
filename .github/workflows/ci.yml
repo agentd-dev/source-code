@@ -277,11 +277,15 @@ jobs:
   # project's `a2a-lf`/`a2a-pb`/`a2a-server-lf`), which bring an async runtime
   # into the *build*, so "few dependencies" stopped being the thing to assert —
   # while "no runtime, no shell, no libc, nothing to attack" did not.
-  # `musl-tools` is the only build package: the crypto provider is `ring`
-  # throughout, so no C is compiled — this job is also what would catch
-  # `aws-lc-sys` returning, since it installs no cmake.
+  # `musl-tools` is the only build package: TLS's crypto provider is aws-lc
+  # (for the post-quantum key exchange), whose C `aws-lc-sys` builds with `cc`
+  # from its prebuilt bindings. AWS_LC_SYS_CMAKE_BUILDER=0 makes a fall back
+  # to CMake — what once hung a release build for 90 minutes under `cross` —
+  # a build error here.
   static-binary:
     runs-on: ubuntu-latest
+    env:
+      AWS_LC_SYS_CMAKE_BUILDER: "0"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -289,18 +293,14 @@ jobs:
           targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
-      # A single transitive crate that forgets `default-features = false` on
-      # rustls turns `aws-lc-rs` back on for the whole graph — feature
-      # unification is additive, so no amount of care in our own manifests
-      # prevents it. That drags in the C/assembly `aws-lc-sys`, which is what
-      # made a release build hang for 90 minutes under `cross`. The build below
-      # would then fail for want of cmake, but slowly and confusingly; assert it
-      # here instead, where the message says what to do.
-      - name: Assert the crypto provider is still ring
+      # The post-quantum key exchange is a property of the provider: a crate
+      # that swapped it, or a rustls without `prefer-post-quantum`, would
+      # quietly make every handshake classical again.
+      - name: Assert TLS prefers the post-quantum key exchange
         run: |
-          if cargo tree -p agentd-cli --features a2a --target x86_64-unknown-linux-musl \
-               | grep -qE 'aws-lc'; then
-            echo "::error::aws-lc is back in the dependency graph — a crate is pulling rustls with default features; run 'cargo tree -i aws-lc-sys' to find it."
+          if ! cargo tree -p agentd-cli --features a2a --target x86_64-unknown-linux-musl -e features -i rustls \
+               | grep -q 'prefer-post-quantum'; then
+            echo "::error::rustls is built without prefer-post-quantum — TLS would agree classical keys; run 'cargo tree -e features -i rustls'."
             exit 1
           fi
       - name: Build the release binary the image ships

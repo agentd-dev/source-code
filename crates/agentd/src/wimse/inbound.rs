@@ -625,7 +625,7 @@ fn wic_verifiers(cfg: &Wimse, pems: &[Vec<u8>]) -> Result<Vec<(String, WicVerifi
         }
         let v = rustls::server::WebPkiClientVerifier::builder_with_provider(
             Arc::new(roots),
-            Arc::new(rustls::crypto::ring::default_provider()),
+            Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
         )
         .build()
         .map_err(|e| bad(&e))?;

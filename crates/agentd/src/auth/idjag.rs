@@ -936,8 +936,8 @@ pub fn fetch_jwks(url: &str, timeout: Duration) -> Result<Value, String> {
     get_doc(url, timeout)?.ok_or_else(|| format!("{url}: no key set"))
 }
 
-/// Verify the JWS `jwt` against `jwks`: ES256 or RS256, by `kid` when the
-/// header names one, else by the one key of the algorithm.
+/// Verify the JWS `jwt` against `jwks`: ES256, RS256 or ML-DSA (RFC 9964),
+/// by `kid` when the header names one, else by the one key of the algorithm.
 fn verify_jws(jwt: &str, jwks: &Value) -> Result<(Value, Value), String> {
     let (header, claims) = decode_unverified(jwt)?;
     let alg = header["alg"].as_str().unwrap_or_default();
@@ -951,7 +951,7 @@ fn verify_jws(jwt: &str, jwks: &Value) -> Result<(Value, Value), String> {
         .filter(|k| match alg {
             "ES256" => k["kty"] == "EC" && k["crv"] == "P-256",
             "RS256" => k["kty"] == "RSA",
-            _ => false,
+            a => crate::sec::mldsa::fits(a, k),
         })
         .collect();
     if candidates.is_empty() {
@@ -967,6 +967,9 @@ fn verify_jws(jwt: &str, jwks: &Value) -> Result<(Value, Value), String> {
             b64::url_decode(k[m].as_str().unwrap_or_default()).map_err(|e| format!("jwk {m}: {e}"))
         };
         let ok = match alg {
+            a if crate::sec::mldsa::is_ml_dsa(a) => {
+                crate::sec::mldsa::verify(a, k, input.as_bytes(), &sig)
+            }
             "ES256" => {
                 let mut point = vec![0x04];
                 point.extend(member("x")?);
@@ -1392,6 +1395,16 @@ mod tests {
         let set = json!({"keys": [rsa.public_jwk()]});
         let t = rsa.sign_jwt(json!({"typ": "JWT"}), &good).unwrap();
         verify_id_token(&t, &set, IDP, "0oa-agent", None, 1100).unwrap();
+        // ML-DSA-44 (RFC 9964), by an AKP key in the set.
+        let (pq, sign) = crate::sec::mldsa::key_from_seed("ML-DSA-44", &[2u8; 32]);
+        let input = format!(
+            "{}.{}",
+            crate::b64::url_nopad(br#"{"alg":"ML-DSA-44","typ":"JWT"}"#),
+            crate::b64::url_nopad(good.to_string().as_bytes())
+        );
+        let t = format!("{input}.{}", crate::b64::url_nopad(&sign(input.as_bytes())));
+        verify_id_token(&t, &json!({"keys": [pq]}), IDP, "0oa-agent", None, 1100).unwrap();
+        assert!(verify_id_token(&t, &set, IDP, "0oa-agent", None, 1100).is_err());
     }
 
     /// An on-behalf-of exchange's answer (M1b) is an access token, a

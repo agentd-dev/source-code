@@ -86,10 +86,10 @@ Two features are never in a release binary:
 
 | Feature | Default | Release | Adds crates | Enables |
 |---|---|---|---|---|
-| `tls` | yes | yes | `rustls` (with the `ring` provider), `webpki-roots` | Direct `https://` to models, MCP servers and peers; an `https://` listener; mTLS client identities; `security.tls_ca`. The bundled roots mean a `scratch` image trusts public CAs with no system bundle. |
+| `tls` | yes | yes | `rustls` (with the `aws-lc-rs` provider), `webpki-roots` | Direct `https://` to models, MCP servers and peers; an `https://` listener; mTLS client identities; `security.tls_ca`; the post-quantum key exchange X25519MLKEM768 (`security.post_quantum`); ML-DSA signatures (RFC 9964). The bundled roots mean a `scratch` image trusts public CAs with no system bundle. |
 | `a2a` | no | yes | the A2A project's official Rust SDK (`a2a-lf`, `a2a-pb`, `a2a-server-lf`, `a2a-client-lf`), `reqwest`, `tokio`, `axum`, `hyper`, `hyper-util`, `tokio-rustls`, `tower`, `chrono`, `async-trait`, `tokio-stream`, `futures-util` | The A2A listener and everything served on it, outbound A2A peers, and the webhook listener. Implies `tls`. |
 | `cron` | no | yes | none | Five-field UTC cron expressions on `schedule` start nodes. |
-| `oauth` | no | yes | none new (reuses `ring`) | OAuth 2.1 credentials (device, authorization code with PKCE, client credentials, refresh, RFC 8414 and OIDC discovery, `private_key_jwt`) for models, MCP servers and peers; `security.client`, agentd's Client ID Metadata Document, and `agentd --print-client-metadata`; `agentd --login`, and RFC 7009 revocation on `agentd --logout`. |
+| `oauth` | no | yes | none new (reuses `ring` and aws-lc) | OAuth 2.1 credentials (device, authorization code with PKCE, client credentials, refresh, RFC 8414 and OIDC discovery, `private_key_jwt`) for models, MCP servers and peers; `security.client`, agentd's Client ID Metadata Document, and `agentd --print-client-metadata`; `agentd --login`, and RFC 7009 revocation on `agentd --logout`. |
 | `metrics` | no | yes | none | `/metrics` (Prometheus text), `/healthz` and `/readyz` on `observability.metrics_addr`. |
 | `otel` | no | yes | none | OTLP over HTTP/JSON: run traces with GenAI attributes, and log export. |
 | `hot-reload` | no | yes | none | Reload on `SIGHUP`: validate, stage, apply whole or refuse. |
@@ -165,8 +165,10 @@ only through a TLS-terminating sidecar.
 
 The release profile is `opt-level = "z"`, `lto = true`, `codegen-units = 1`,
 `strip = true` and `panic = "abort"`. The build needs a C compiler, because
-`ring`, the TLS crypto provider, compiles C. It needs no CMake: CI fails the
-build if the `aws-lc` provider enters the dependency tree.
+aws-lc, the TLS crypto provider, and `ring` compile C. It needs no CMake:
+`aws-lc-sys` builds with `cc` from its prebuilt bindings, and CI and the
+image set `AWS_LC_SYS_CMAKE_BUILDER=0` so a fall back to CMake fails the build.
+CI also fails it if `rustls` loses `prefer-post-quantum`.
 
 [Build your own agentd](build-your-own.md) covers choosing the features a
 configuration and its workflows need, building them in the builder image

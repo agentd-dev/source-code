@@ -190,6 +190,7 @@ the short one when both are set.
 | `--allow-trifecta` | `security.allow_trifecta` | `AGENTD_ALLOW_TRIFECTA` | `false` |
 | `--zero-trust` | `security.zero_trust` | `AGENTD_ZERO_TRUST` | `false` |
 | `--tls-ca <PATH>` | `security.tls_ca` | `AGENTD_TLS_CA` | bundled roots only |
+| `--post-quantum <preferred\|required>` | `security.post_quantum` | `AGENTD_POST_QUANTUM` | `preferred` |
 | `--aauth-provider`, `--aauth-key-file`, `--aauth-enroll-token`, `--aauth-enroll-assertion-file`, `--aauth-person-server` | `security.aauth.*` | | |
 | `--cgroup <auto\|PATH>` | `security.cgroup.spec` | | off |
 | `--cgroup-memory-max <SIZE>` | `security.cgroup.memory_max` | | |

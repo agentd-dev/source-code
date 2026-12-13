@@ -586,7 +586,7 @@ warning:
   own metadata names, on its origin — `jku`, `x5u`, `jwk` and `x5c` in a
   token's header are never read, and `kid` only picks among them;
 - the algorithm is on the issuer's asymmetric allow-list (RS256, ES256,
-  EdDSA): `none` and every HMAC algorithm are refused, so a public key can
+  EdDSA, ML-DSA-44/65/87): `none` and every HMAC algorithm are refused, so a public key can
   never verify as a shared secret, and a `crit` header is refused;
 - the `typ` is one the issuer's profile allows, and the token is an access
   token for this agent, never an ID token: its `aud` is the listener's
@@ -1092,6 +1092,32 @@ loopback hosts alone, and anything else is exit 2 before any side effect.
 `security.tls_ca` adds a CA to the bundled trust roots for every outbound TLS
 dial, in the daemon and its children. A non-loopback A2A or webhook listener
 must authenticate and serve TLS.
+
+### Post-quantum cryptography
+
+A quantum computer large enough to run Shor's algorithm would break X25519,
+P-256, RSA and Ed25519. Traffic recorded today could be decrypted then, so
+agentd protects key agreement now:
+
+- **TLS.** Every connection, in and out, offers the hybrid X25519MLKEM768
+  first (RFC 10024): its key stays secret while either X25519 or ML-KEM-768
+  holds. A peer without ML-KEM falls back to a classical group unless
+  `security.post_quantum: required`, which offers and accepts only the
+  ML-KEM hybrids, over TLS 1.3, in the daemon and its children. The startup
+  line `tls.key_exchange` names the setting and the groups offered.
+- **Encrypted instructions.** An age file sealed to a post-quantum
+  recipient (`age1pq1…`, the `mlkem768x25519` stanza) opens with an
+  `AGE-SECRET-KEY-PQ-1…` identity in `agent.instruction.decrypt.keys`.
+- **Signatures.** Tokens and keys signed with ML-DSA (`ML-DSA-44`, `-65`,
+  `-87`; RFC 9964) verify wherever agentd checks a JWS: enterprise access
+  tokens (listed in the issuer's `algs`), ID tokens, and WIMSE tokens and
+  proof keys.
+
+What stays classical is set by others: certificates (the WebPKI and your
+CA), the signature formats of AAuth, cosign and the instruction
+specification, and JWE key agreement, whose post-quantum forms are still
+drafts. A forged signature cannot be made from recorded traffic, so these
+can follow their specifications.
 
 Apart from the `exec` runner, and the display client and desktop opener that
 `agentd tui` and `agentd ui` start, every process agentd launches is a re-exec

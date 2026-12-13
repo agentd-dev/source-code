@@ -92,11 +92,14 @@ Kubernetes ConfigMap update renames a symlink and never writes the file's
 inode, so a watch on the file sees nothing. The watcher re-arms after each
 event and sets the same latch `SIGHUP` sets, so there is one reload path.
 
-Cryptography stays mostly off the list. TLS is `rustls` with the `ring`
-provider, and request signing, document signatures and the ciphers behind
-encrypted instructions reuse that same `ring`. `ring` compiles a little C
-and assembly, so building agentd from source needs a C compiler. The
-exceptions are small and specified: SHA-256 and HMAC for content hashes and
+Cryptography stays mostly off the list. TLS is `rustls` with the `aws-lc-rs`
+provider, the one rustls ships with ML-KEM, so every handshake offers the
+post-quantum hybrid X25519MLKEM768 first. The same aws-lc verifies ML-DSA
+signatures and runs the ML-KEM of post-quantum age recipients. Request
+signing, document signatures and the classical ciphers behind encrypted
+instructions use `ring`, which the instruction parser already brings. Both
+compile C and assembly, so building agentd from source needs a C compiler.
+The exceptions are small and specified: SHA-256 and HMAC for content hashes and
 inbound webhook signatures, checked against the published test vectors, and,
 for encrypted instructions, the X25519 ladder and scrypt's Salsa20/8 core,
 written to their RFCs because `ring`'s API cannot import a static recipient
@@ -216,16 +219,18 @@ How to read them:
   that `x402` needs (`k256`, `sha3` and the RustCrypto crates under them):
   the release set's other features add no crate at all, and the five others
   that need cryptography (`aauth`, `sign`, `oci`, `companies`, `xaa`) reuse
-  the `ring` that `rustls` already brings.
+  the `ring` and aws-lc already in the graph.
 - **Start-up is paid per turn.** Seven milliseconds of process start-up is
   negligible next to a model call, and it is why agentd is the wrong tool
   for units of work a few milliseconds long.
 
-The build needs a C compiler for `ring` and nothing more, and one transitive
-default is enough to add a second, larger C and assembly library: a crate
-that asks for `rustls` with default features selects the `aws-lc-rs`
-provider, and Cargo unifies features across the whole graph. CI fails the
-build if `aws-lc` appears anywhere in the tree. `deny.toml` bans wildcard
+The build needs a C compiler for aws-lc and `ring` and nothing more.
+aws-lc is the larger of the two, taken on in v1.35.0 for post-quantum TLS:
+`ring` has no ML-KEM. Its `aws-lc-sys` builds with `cc` from prebuilt
+bindings; an older one fell back to CMake and once hung a release build for
+90 minutes under `cross`, so CI and the image make that fall back an error
+(`AWS_LC_SYS_CMAKE_BUILDER=0`), and CI fails the build if `rustls` loses
+`prefer-post-quantum`. `deny.toml` bans wildcard
 versions and yanked crates and holds a permissive-only licence allow-list
 for the release graph.
 

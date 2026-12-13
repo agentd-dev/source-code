@@ -109,6 +109,7 @@ The short environment name is read under the same `AGENTD_` prefix.
 | `--allow-trifecta` | `security.allow_trifecta` | `AGENTD_ALLOW_TRIFECTA` |
 | `--zero-trust` | `security.zero_trust` | `AGENTD_ZERO_TRUST` |
 | `--tls-ca` | `security.tls_ca` | `AGENTD_TLS_CA` |
+| `--post-quantum` | `security.post_quantum` | `AGENTD_POST_QUANTUM` |
 | `--aauth-provider`, `--aauth-key-file`, `--aauth-enroll-token`, `--aauth-enroll-assertion-file`, `--aauth-person-server` | `security.aauth.*` | — |
 | `--cgroup`, `--cgroup-memory-max`, `--cgroup-pids-max` | `security.cgroup.spec`, `.memory_max`, `.pids_max` | — |
 
@@ -348,7 +349,7 @@ form that names the source.
 | `agent.instruction.unavailable` | `auto \| keep \| freeze \| drain \| exit` | `auto` | live · op | What to do when the source stops answering after startup. |
 | `agent.instruction.machinery` | `live \| reload` | `live` | live · op | When a served (`mcp:`) document's changed servers, skills, workflows and `:::config` apply: as the version arrives (`live`), or at the next reload (`reload`, logged as `instruction.machinery.pending`). The first read at startup always applies them. See [directives](directives.md#how-an-edit-reaches-a-running-agent). |
 | `agent.instruction.unenforceable` | `warn \| refuse \| ignore` | `warn` | live · op | What a `trust` pin that names no key file means at load (its author keys are `instruction://` URIs, or none). `refuse` is exit 2. A key file that cannot be read is always exit 2. |
-| `agent.instruction.decrypt.keys` | list of paths | `[]` | live · op | Recipient key files for an encrypted envelope (age v1 or JWE): an `AGE-SECRET-KEY-1…` identity, 64 hex characters, or base64. Needs `decrypt`. |
+| `agent.instruction.decrypt.keys` | list of paths | `[]` | live · op | Recipient key files for an encrypted envelope (age v1 or JWE): an `AGE-SECRET-KEY-PQ-1…` post-quantum identity (age only), an `AGE-SECRET-KEY-1…` identity, 64 hex characters, or base64. Needs `decrypt`. |
 | `agent.instruction.decrypt.passphrase` | secret | — | live · op | The passphrase for an age scrypt envelope. |
 | `agent.instruction.trust[]` | list of pins | `[]` | **restart** · op | Who may sign the document. Needs `sign`. |
 | `agent.instruction.trust[].uri` | string | — | restart · op | The document the pin applies to (`instruction://…`). |
@@ -1787,6 +1788,7 @@ reload swaps whole or not at all ([Reload classes](#reload-classes)).
 | `security.zero_trust` | bool | `false` | Enforce the zero-trust posture: a configuration that leaves any trust implicit is refused at load, every refusal at once ([Run agentd as a zero-trust agent harness](zero-trust.md#what-the-switch-refuses)). A webhook route defined outside the configuration is refused when its listener starts. |
 | `security.egress` | `open \| closed` | `open` | `closed` refuses any outbound destination the operator's sections do not declare: an MCP dial outside `mcp.servers`, a model endpoint outside `intelligence`, a peer or push target outside `a2a.peers` and `a2a.push.allow`, any other HTTP request outside `http.endpoints`, a Company outside `companies`. `observability.otel.endpoint` is the one exception. |
 | `security.tls_ca` | path | the bundled roots only | Extra PEM CA certificates trusted for every outbound `https://` dial, added to the bundled roots. Needs `tls`. |
+| `security.post_quantum` | `preferred \| required` | `preferred` | The TLS key exchange, in and out. `preferred` offers the post-quantum hybrid X25519MLKEM768 first and falls back to a classical group for a peer without ML-KEM; `required` offers and accepts only the ML-KEM hybrids, over TLS 1.3, and refuses a peer that cannot agree one. Refused as `preferred` under `security.zero_trust` ([Post-quantum cryptography](security.md#post-quantum-cryptography)). Needs `tls`. |
 | `security.workflows.immutable` | bool | `false` | Refuse `workflow.create`, `update` and `delete` at runtime. |
 | `security.policies[]` | list | `[]` | Ordered verdicts on a tool call; the first match wins, no match is allow. |
 | `security.policies[].match.tool` | glob | every tool | Tool name. A Company's operation tool's call also matches as `company.api`'s ([operation tools](#a-companys-operation-tools)). |
@@ -2028,8 +2030,8 @@ audited as `config.reload`; a refused one logs `config.reload.invalid` or
 `config.reload.restart_required` and changes nothing. A reload does not watch
 TLS files: the A2A and webhook listeners re-read a changed `cert`, `key` or
 `client_ca` file at the next connection, with no reload, and keep the last
-good identity when the new files do not load. `security.tls_ca` takes a
-restart. How a reload stages and commits is
+good identity when the new files do not load. `security.tls_ca` and
+`security.post_quantum` take a restart. How a reload stages and commits is
 [How configuration works](configuration-model.md); the operator's view is
 [Operate a running daemon](operations.md).
 

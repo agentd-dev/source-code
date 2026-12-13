@@ -72,6 +72,15 @@ fn tls_server_round_trips_against_a_pinned_ca_client() {
     let mut echo = [0u8; 5];
     tls.read_exact(&mut echo).unwrap();
     assert_eq!(&echo, b"hello");
+    // Both ends are agentd's, so the key was agreed post-quantum: the
+    // X25519MLKEM768 hybrid is offered first and accepted.
+    let group = tls
+        .conn
+        .negotiated_key_exchange_group()
+        .expect("agreed")
+        .name();
+    assert_eq!(group, rustls::NamedGroup::X25519MLKEM768);
+    assert!(net::tls::is_post_quantum(group));
 }
 
 #[test]

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 pub mod harden;
 pub mod landlock; // workers denied the vault and the key files (RFC 0044 P2a)
+#[cfg(any(feature = "tls", feature = "oauth"))]
+pub mod mldsa; // ML-DSA JWS verification (RFC 9964)
 pub mod policy;
 pub mod random;
 pub mod render; // outside text as agentd's security text shows it (RFC 0044 P2b)

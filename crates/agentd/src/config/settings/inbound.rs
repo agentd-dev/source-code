@@ -57,8 +57,16 @@ pub const MAX_CHAIN_DEPTH_CAP: u32 = 16;
 pub const WEBHOOK_LIFETIME: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// The longest `max_lifetime` may say.
 pub const WEBHOOK_LIFETIME_CAP: std::time::Duration = std::time::Duration::from_secs(15 * 60);
-/// The asymmetric algorithms an issuer may sign with.
-pub const ALGS: &[&str] = &["RS256", "ES256", "EdDSA"];
+/// The asymmetric algorithms an issuer may sign with: the classical three
+/// and ML-DSA (RFC 9964, post-quantum).
+pub const ALGS: &[&str] = &[
+    "RS256",
+    "ES256",
+    "EdDSA",
+    "ML-DSA-44",
+    "ML-DSA-65",
+    "ML-DSA-87",
+];
 /// The scheme names the card already gives to other mechanisms.
 const RESERVED_SCHEMES: &[&str] = &["bearer", "mtls", "device_code"];
 

@@ -20,7 +20,7 @@
 
 use serde_json::Value;
 
-use super::{Approval, Egress, EgressPolicy, Loaded, Role, Settings};
+use super::{Approval, Egress, EgressPolicy, Loaded, PostQuantum, Role, Settings};
 use crate::config::ServeTarget;
 
 /// The prefix every refusal carries, so an operator reading the aggregate
@@ -80,6 +80,9 @@ pub fn refusals(loaded: &Loaded) -> Vec<String> {
     // ── where it may go ────────────────────────────────────────────────
     if s.security.egress != Egress::Closed {
         refuse("security.egress is open, so agentd dials any destination — set `security.egress: closed` and declare each endpoint in its section".into());
+    }
+    if s.security.post_quantum != PostQuantum::Required {
+        refuse("security.post_quantum is preferred, so a peer without ML-KEM gets a classical key exchange that traffic recorded today can be decrypted from later — set `security.post_quantum: required`".into());
     }
     let policy = EgressPolicy::of(s);
     let mut plain: Vec<String> = [
@@ -320,7 +323,8 @@ mod tests {
             "mcp": {"servers": [{"name": "tracker", "endpoint": "https://tracker.prod.example.com/mcp",
                 "tags": {"*": ["untrusted_input", "egress"]},
                 "auth": {"kind": "wimse", "sign_response": true}}]},
-            "security": {"zero_trust": true, "egress": "closed", "workflows": {"immutable": true}},
+            "security": {"zero_trust": true, "egress": "closed", "post_quantum": "required",
+                "workflows": {"immutable": true}},
             "a2a": {"listen": "https://0.0.0.0:8443", "url": "https://triage.prod.example.com",
                 "bearer": "{{secret:AGENTD_OPERATOR_TOKEN}}",
                 "tls": {"cert": "/etc/agentd/tls/server.crt", "key": "/etc/agentd/tls/server.key"},
@@ -363,6 +367,7 @@ mod tests {
             "presents nothing as the operator",
             "a2a.listen http://127.0.0.1:8080 is plaintext",
             "security.egress is open",
+            "security.post_quantum is preferred",
             "security.workflows.immutable is off",
             "no audit trail",
         ] {

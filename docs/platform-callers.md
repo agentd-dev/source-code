@@ -100,7 +100,7 @@ the reason and never with the token.
 |---|---|
 | issuer | the token's `iss` equals `issuer` byte for byte |
 | keys | only the pinned `jwks_uri`; `jku`, `x5u`, `jwk` and `x5c` in the header are never read; `kid` only picks among the pinned keys |
-| algorithm | `RS256` or `ES256` by default (`algs` may add `EdDSA`); `none` and every HMAC algorithm are refused |
+| algorithm | `RS256` or `ES256` by default (`algs` may add `EdDSA` and the post-quantum `ML-DSA-44`, `-65`, `-87`); `none` and every HMAC algorithm are refused |
 | `typ` | absent or `JWT`; an `at+jwt` is an access token and is refused unless `typ` lists it |
 | `crit` | refused |
 | `aud` | one of `audiences` |

@@ -21,9 +21,10 @@ path = "src/lib.rs"
 
 [features]
 default = []
-# rustls with the ring provider (no cmake/C build dep) + bundled webpki roots.
+# rustls with the aws-lc-rs provider — the one rustls ships with ML-KEM, so
+# every handshake offers the X25519MLKEM768 hybrid first — + bundled webpki roots.
 tls = ["dep:rustls", "dep:webpki-roots"]
 
 [dependencies]
-rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12", "logging"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum", "tls12", "logging"], optional = true }
 webpki-roots = { version = "1", optional = true }

@@ -257,7 +257,7 @@ with a warning; nothing else in a prompt is processed.
 | `refresh` | `--instruction.refresh` | `auto`, `off`, or a duration. | `auto` |
 | `unavailable` | `--instruction.unavailable` | `auto`, `keep`, `freeze`, `drain`, `exit`. | `auto` |
 | `unenforceable` | `--agent-instruction-unenforceable` | `warn`, `refuse`, `ignore`. | `warn` |
-| `decrypt.keys` | `--agent-instruction-decrypt-keys` | Key files, each an `AGE-SECRET-KEY-1…` identity, 64 hex characters, or base64. | — |
+| `decrypt.keys` | `--agent-instruction-decrypt-keys` | Key files, each an `AGE-SECRET-KEY-PQ-1…` post-quantum identity, an `AGE-SECRET-KEY-1…` identity, 64 hex characters, or base64. | — |
 | `decrypt.passphrase` | `--agent-instruction-decrypt-passphrase` | A `{{secret:NAME}}` reference, for age scrypt envelopes. | — |
 | `trust` | `--agent-instruction-trust` | A list of trust pins. Restart-only. | — |
 

@@ -10,7 +10,8 @@
 //! grants it NOTHING: the trust ladder, the trifecta and the §7.8 wire floor
 //! apply to the plaintext exactly as if it had arrived clear.
 //!
-//! Formats: **age v1** ([`agefile`]) and **JWE Compact** ([`jwe`]). Detection
+//! Formats: **age v1** ([`agefile`]), with its post-quantum hybrid recipient
+//! ([`xwing`]), and **JWE Compact** ([`jwe`]). Detection
 //! lives in the always-compiled [`crate::config::envelope`], so a build
 //! WITHOUT this feature still refuses ciphertext by name.
 
@@ -18,6 +19,7 @@ pub mod agefile;
 pub mod jwe;
 mod scrypt;
 pub mod x25519;
+pub mod xwing;
 
 use crate::config::envelope;
 use crate::config::settings::InstructionDecrypt;
@@ -25,6 +27,8 @@ use crate::config::settings::InstructionDecrypt;
 /// The loaded recipient-key material, resolved from operator config once.
 #[derive(Default)]
 pub struct Keys {
+    /// Post-quantum age identities (`AGE-SECRET-KEY-PQ-1…`, MLKEM768-X25519).
+    pub pq: Vec<xwing::Identity>,
     /// X25519 identities (age identities / JWE ECDH-ES recipients).
     pub x25519: Vec<[u8; 32]>,
     /// Pre-shared content keys (JWE `dir`).
@@ -41,7 +45,11 @@ pub fn maybe_decrypt(bytes: Vec<u8>, cfg: Option<&InstructionDecrypt>) -> Result
         return Ok(bytes);
     }
     let keys = load_keys(cfg)?;
-    if keys.x25519.is_empty() && keys.shared.is_empty() && keys.passphrase.is_none() {
+    if keys.pq.is_empty()
+        && keys.x25519.is_empty()
+        && keys.shared.is_empty()
+        && keys.passphrase.is_none()
+    {
         return Err(
             "the instruction is an encrypted envelope but no recipient key is configured — \
              set agent.instruction.decrypt.keys (and/or …passphrase)"
@@ -60,7 +68,7 @@ pub fn maybe_decrypt(bytes: Vec<u8>, cfg: Option<&InstructionDecrypt>) -> Result
         b
     };
     if head.starts_with(envelope::AGE_MAGIC) || head.starts_with(envelope::AGE_ARMOR) {
-        agefile::decrypt(head, &keys.x25519, keys.passphrase.as_deref())
+        agefile::decrypt(head, &keys.x25519, &keys.pq, keys.passphrase.as_deref())
     } else {
         let text = std::str::from_utf8(head).map_err(|_| "jwe: not UTF-8")?;
         jwe::decrypt(text, &keys.x25519, &keys.shared)
@@ -69,7 +77,8 @@ pub fn maybe_decrypt(bytes: Vec<u8>, cfg: Option<&InstructionDecrypt>) -> Result
 
 /// Load the recipient keys the operator configured. Each `keys` entry is a
 /// file path (0600-style secret hygiene is the operator's) whose content is
-/// one or more of: an `AGE-SECRET-KEY-1…` identity, 64 hex chars, or 43/44
+/// one or more of: an `AGE-SECRET-KEY-PQ-1…` post-quantum identity (age
+/// only), an `AGE-SECRET-KEY-1…` identity, 64 hex chars, or 43/44
 /// chars of base64 — each a 32-byte key usable as BOTH an X25519 identity and
 /// a JWE `dir` shared key (the envelope's algorithm decides which it plays).
 /// `passphrase` resolves `{{secret:…}}` references before use.
@@ -85,6 +94,16 @@ pub fn load_keys(cfg: Option<&InstructionDecrypt>) -> Result<Keys, String> {
         for line in text.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if line.to_ascii_uppercase().starts_with("AGE-SECRET-KEY-PQ-1") {
+                let seed = agefile::parse_pq_identity(line)
+                    .map_err(|e| format!("instruction.decrypt.keys {path}: {e}"))?;
+                keys.pq.push(
+                    xwing::Identity::from_seed(&seed)
+                        .map_err(|e| format!("instruction.decrypt.keys {path}: {e}"))?,
+                );
+                found = true;
                 continue;
             }
             let key = parse_key_line(line)
@@ -147,7 +166,7 @@ mod tests {
     #[test]
     fn an_envelope_with_no_keys_is_refused_naming_the_config() {
         let sk = [2u8; 32];
-        let enc = agefile::encrypt(b"x", &[x25519::public_key(&sk)], None).unwrap();
+        let enc = agefile::encrypt(b"x", &[x25519::public_key(&sk)], &[], None).unwrap();
         let e = maybe_decrypt(enc, None).unwrap_err();
         assert!(e.contains("agent.instruction.decrypt.keys"), "{e}");
     }
@@ -160,11 +179,22 @@ mod tests {
         let cfg = cfg_with_key(dir.path(), &agefile::encode_identity(&sk));
         let doc = b"---\nspec: \"1\"\n---\n# E2EE\n";
 
-        let enc = agefile::encrypt(doc, &[pk], None).unwrap();
+        let enc = agefile::encrypt(doc, &[pk], &[], None).unwrap();
         assert_eq!(maybe_decrypt(enc, Some(&cfg)).unwrap(), doc);
 
         let jwe = jwe::encrypt_ecdh_es(doc, &pk).unwrap();
         assert_eq!(maybe_decrypt(jwe.into_bytes(), Some(&cfg)).unwrap(), doc);
+    }
+
+    #[test]
+    fn a_post_quantum_identity_opens_an_age_file_sealed_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let seed = [11u8; 32];
+        let public = xwing::Identity::from_seed(&seed).unwrap().public();
+        let cfg = cfg_with_key(dir.path(), &agefile::encode_pq_identity(&seed));
+        let doc = b"---\nspec: \"1\"\n---\n# PQ\n";
+        let enc = agefile::encrypt(doc, &[], &[public], None).unwrap();
+        assert_eq!(maybe_decrypt(enc, Some(&cfg)).unwrap(), doc);
     }
 
     #[test]

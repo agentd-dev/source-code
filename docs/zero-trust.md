@@ -95,6 +95,7 @@ mcp:
 
 security:
   egress: closed
+  post_quantum: required
   policies:
     - match: { tool: "tracker.add_comment" }
       action: ask
@@ -159,6 +160,7 @@ verdict becomes a refusal that names it:
 | An `a2a.principals` rule that matches `any` caller with a role | a caller that proved nothing | match by `bearer_ref`, certificate, token issuer or `workload` |
 | A webhook route with no verifier, or `webhooks.default_auth.none` | whoever reaches the port | `auth` on the route (`hmac`, `bearer`, `header`, `jwt` or `workload`), or `webhooks.default_auth` |
 | `security.egress: open` | any destination | `security.egress: closed`, every endpoint declared |
+| `security.post_quantum: preferred` (the default) | that no one records traffic today to decrypt it later | `security.post_quantum: required` |
 | A plaintext `http://` outbound endpoint, loopback included | the path to a local service | `https://` |
 | `security.allow_trifecta` | that the model will not be steered | split the servers |
 | `security.exec.enabled` | local commands outside every check | leave it off |
@@ -222,6 +224,15 @@ prefix, at load and again before the connection
 ([Operator endpoints and closed egress](security.md#operator-endpoints-and-closed-egress)).
 There is no exception list: to allow an endpoint, declare it, which is the
 reviewable change.
+
+`security.post_quantum: required` makes every TLS connection, in and out,
+agree its keys with the post-quantum hybrid X25519MLKEM768 (or
+secp256r1MLKEM768) over TLS 1.3, and refuses a peer that cannot. Without it
+agentd still offers the hybrid first, but a peer without ML-KEM gets a
+classical key exchange, and traffic recorded today could be decrypted by a
+future quantum computer. The major model APIs and CDNs accept the hybrid; an
+internal service whose TLS library predates it does not, so check those
+before you require it.
 
 Outbound, prefer a workload identity to a shared secret. With
 `auth: { kind: wimse }`, every request to an MCP server, an HTTP endpoint or

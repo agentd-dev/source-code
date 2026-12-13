@@ -6187,6 +6187,12 @@ pub struct Security {
     /// Restart-only, so a reload can never turn the posture off.
     pub zero_trust: bool,
     pub tls_ca: Option<String>,
+    /// The TLS key exchange, both directions: `preferred` offers the
+    /// post-quantum hybrid X25519MLKEM768 first and falls back to a
+    /// classical group for a peer without ML-KEM; `required` offers and
+    /// accepts only the hybrids, so a peer that cannot agree a post-quantum
+    /// key is refused. Restart-only.
+    pub post_quantum: PostQuantum,
     pub aauth: Option<AAuth>,
     pub cgroup: Cgroup,
     pub exec: Exec,
@@ -6359,6 +6365,15 @@ pub enum PolicyAction {
     /// real, and every later decision is then built on a fabricated
     /// observation — a strange thing for a fail-closed runtime to ship.
     Shadow,
+}
+
+/// [`Security::post_quantum`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PostQuantum {
+    #[default]
+    Preferred,
+    Required,
 }
 
 /// Whether outbound dials are confined to the service catalog.
@@ -7856,6 +7871,11 @@ pub const ALIASES: &[Alias] = &[
         kind: AliasKind::Set,
     },
     Alias {
+        flag: "--post-quantum",
+        path: "security.post_quantum",
+        kind: AliasKind::Set,
+    },
+    Alias {
         flag: "--aauth-provider",
         path: "security.aauth.provider",
         kind: AliasKind::Set,
@@ -7919,6 +7939,7 @@ pub const ENV_ALIASES: &[(&str, &str)] = &[
     ("METRICS_ADDR", "observability.metrics_addr"),
     ("TRACEPARENT", "observability.traceparent"),
     ("TLS_CA", "security.tls_ca"),
+    ("POST_QUANTUM", "security.post_quantum"),
     ("ALLOW_TRIFECTA", "security.allow_trifecta"),
     ("ZERO_TRUST", "security.zero_trust"),
     ("WATCH_CONFIG", "lifecycle.watch_config"),
@@ -12927,6 +12948,7 @@ pub const RESTART_ONLY_PATHS: &[&str] = &[
     "security.payments.seal_key",
     "security.payments.signer",
     "security.payments.wallets",
+    "security.post_quantum",
     "security.tls_ca",
     "security.workflows",
     // The posture the load is judged by: a reload must not be the way it

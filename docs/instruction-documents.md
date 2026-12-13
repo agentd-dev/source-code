@@ -628,8 +628,9 @@ A document can travel end to end encrypted, so the registry, CDN or bucket
 holds only ciphertext. agentd decrypts it from any source before anything
 reads it. Two envelope formats are supported:
 
-- **age v1**, binary or armored, with X25519 recipients or an scrypt
-  passphrase: `age -r age1… -o agent.md.age agent.md`.
+- **age v1**, binary or armored, with post-quantum recipients (`age1pq1…`,
+  what current `age-keygen` makes), X25519 recipients (`age1…`) or an
+  scrypt passphrase: `age -r age1pq1… -o agent.md.age agent.md`.
 - **JWE Compact**, with `ECDH-ES` (X25519) or `dir`, and `A256GCM` or
   `A128GCM` content encryption.
 
@@ -644,8 +645,12 @@ decrypt:
   passphrase: "{{secret:DOC_PASSPHRASE}}"
 ```
 
-A key file holds an `AGE-SECRET-KEY-1…` identity, 64 hex characters, or
-base64; several entries support rotation. An encrypted document with no key
+A key file holds an `AGE-SECRET-KEY-PQ-1…` post-quantum identity, an
+`AGE-SECRET-KEY-1…` identity, 64 hex characters, or base64; several entries
+support rotation. Prefer a post-quantum identity: a document sealed to an
+X25519 recipient that someone keeps could be opened once a large quantum
+computer exists. The post-quantum recipient is a hybrid of ML-KEM-768 and
+X25519, so it is at least as strong as X25519 alone. An encrypted document with no key
 configured is refused by name, and ciphertext never reaches the model as
 prose. Decrypting grants nothing: the grants, the trust pins and the trifecta
 check apply to the plaintext. The author signature covers the plaintext,

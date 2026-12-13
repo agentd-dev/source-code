@@ -407,6 +407,29 @@ pub fn run_with(loaded: &Loaded, args: &[String], env: &[(String, String)], opts
         );
         return crate::exit::USAGE;
     }
+    // The TLS key exchange, before the first dial or listener for the same
+    // reason: configs are built once and cached.
+    #[cfg(feature = "tls")]
+    {
+        use crate::config::settings::PostQuantum;
+        use crate::net::tls::{KeyExchange, install_key_exchange, key_exchange_groups};
+        let k = match settings.security.post_quantum {
+            PostQuantum::Preferred => KeyExchange::Preferred,
+            PostQuantum::Required => KeyExchange::Required,
+        };
+        if let Err(e) = install_key_exchange(k) {
+            log.error(
+                "proc.exit",
+                json!({"code": crate::exit::USAGE, "err": format!("security.post_quantum: {e}")}),
+            );
+            return crate::exit::USAGE;
+        }
+        log.info(
+            "tls.key_exchange",
+            json!({"post_quantum": match k { KeyExchange::Preferred => "preferred", KeyExchange::Required => "required" },
+                   "groups": key_exchange_groups()}),
+        );
+    }
     // An instance child takes the channel its parent handed it at spawn —
     // the one way it reaches its parent — before anything else is opened.
     #[cfg(unix)]

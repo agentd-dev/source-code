@@ -26,12 +26,13 @@
 # `release_matrix.rs` fails if the two drift: the image and the standalone
 # binaries are the same release and must have the same capabilities.
 # HTTPS is the primary transport for both intelligence and MCP, so `tls` is ON by
-# DEFAULT: rustls with the `ring` provider + bundled webpki roots, so there is no
-# system CA bundle to mount. MCP and A2A are the official SDKs (`rmcp`, and the
-# A2A project's `a2a-lf`/`a2a-pb`/`a2a-server-lf`), which bring an async runtime
-# into the BUILD — but no C: the crypto provider is `ring` everywhere, and the
-# A2A SDK's protoc is a vendored static binary, so the build is pure Rust and
-# needs no cmake or C++ compiler. What
+# DEFAULT: rustls with the `aws-lc-rs` provider (the post-quantum key exchange,
+# X25519MLKEM768) + bundled webpki roots, so there is no system CA bundle to
+# mount. MCP and A2A are the official SDKs (`rmcp`, and the A2A project's
+# `a2a-lf`/`a2a-pb`/`a2a-server-lf`), which bring an async runtime into the
+# BUILD. The C is aws-lc and ring, both built by `cc` (aws-lc from its prebuilt
+# bindings, AWS_LC_SYS_CMAKE_BUILDER=0 below), and the A2A SDK's protoc is a
+# vendored static binary, so the build needs no cmake or C++ compiler. What
 # ships is one static musl binary on an empty base, a few MB, no shell, no libc,
 # no package manager. Nothing to attack.
 #
@@ -85,9 +86,11 @@ FROM rust:1.96-alpine@sha256:a41f7740f8b45d45795624eec13a8b42263cc700f19f7e4e86e
 # that host target, which is exactly what each buildx platform wants — so one
 # Dockerfile produces native-static amd64 AND arm64 images.
 #
-# `musl-dev` is the only build package needed: `ring` ships prebuilt assembly and
-# the rest of the graph is pure Rust. No cmake, no C++ compiler.
+# `musl-dev` is the only build package needed: `ring` and aws-lc compile their C
+# and assembly with the image's `cc`, and the rest of the graph is pure Rust. No
+# cmake, no C++ compiler — and a fall back to CMake is an error, not a slow build.
 RUN apk add --no-cache musl-dev
+ENV AWS_LC_SYS_CMAKE_BUILDER=0
 
 # ---- cargo-deny (throwaway) ------------------------------------------------
 # The supply-chain gate CI runs, at the version CI pins (ci.yml's deny job;

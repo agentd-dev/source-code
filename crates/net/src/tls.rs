@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! TLS wiring for `https://` transports — both directions. [feature: tls]
 //!
-//! rustls with the **ring** crypto provider (no cmake/C build dep). The
+//! rustls with the **aws-lc-rs** crypto provider, so every handshake offers
+//! the post-quantum hybrid X25519MLKEM768 first ([`install_key_exchange`]
+//! makes it the only one). The
 //! **client** side validates against bundled `webpki-roots` (so a scratch
 //! container has trust anchors without a system cert store) or, for private
 //! deployments, against a pinned CA ([`connect_with_ca`]); the **server** side
@@ -33,6 +35,80 @@ pub type TlsStream = StreamOwned<ClientConnection, TcpStream>;
 /// deployment's replacement for the system CA bundle a scratch container lacks),
 /// while per-peer material (a [`ClientIdentity`]) stays a parameter.
 static EXTRA_CA: OnceLock<Vec<CertificateDer<'static>>> = OnceLock::new();
+
+/// Which key exchanges agentd's TLS offers and accepts, in both directions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum KeyExchange {
+    /// The post-quantum hybrid X25519MLKEM768 first, then the classical
+    /// groups for a peer that has no ML-KEM. The default.
+    #[default]
+    Preferred,
+    /// Only the hybrids (X25519MLKEM768, secp256r1MLKEM768), so only TLS 1.3:
+    /// a peer that cannot agree a post-quantum key is refused, never
+    /// downgraded.
+    Required,
+}
+
+static KEY_EXCHANGE: OnceLock<KeyExchange> = OnceLock::new();
+
+/// Set the process-wide [`KeyExchange`], once, at startup, before the first
+/// dial or listener (configs are built once and cached). The same value
+/// again is a no-op; a different one is an error — restart to change it.
+pub fn install_key_exchange(k: KeyExchange) -> io::Result<()> {
+    match KEY_EXCHANGE.set(k) {
+        Ok(()) => Ok(()),
+        Err(_) if KEY_EXCHANGE.get() == Some(&k) => Ok(()),
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "tls: the key exchange is already set; restart to change it",
+        )),
+    }
+}
+
+/// The [`KeyExchange`] in force.
+pub fn key_exchange() -> KeyExchange {
+    KEY_EXCHANGE.get().copied().unwrap_or_default()
+}
+
+/// The key-exchange groups offered, in preference order, by name — what
+/// the startup line reports.
+pub fn key_exchange_groups() -> Vec<String> {
+    provider()
+        .kx_groups
+        .iter()
+        .map(|g| format!("{:?}", g.name()))
+        .collect()
+}
+
+/// Whether the group a connection agreed is post-quantum (an ML-KEM hybrid
+/// or ML-KEM alone).
+pub fn is_post_quantum(group: rustls::NamedGroup) -> bool {
+    use rustls::NamedGroup as G;
+    matches!(
+        group,
+        G::X25519MLKEM768 | G::secp256r1MLKEM768 | G::MLKEM768 | G::MLKEM1024
+    )
+}
+
+/// The aws-lc-rs provider with the groups [`key_exchange`] allows.
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    let mut p = rustls::crypto::aws_lc_rs::default_provider();
+    if key_exchange() == KeyExchange::Required {
+        use rustls::crypto::aws_lc_rs::kx_group;
+        p.kx_groups = vec![kx_group::X25519MLKEM768, kx_group::SECP256R1MLKEM768];
+    }
+    Arc::new(p)
+}
+
+/// TLS 1.3 alone when a post-quantum key is required: TLS 1.2 has no
+/// ML-KEM group, so offering it would only be a way to fail later.
+fn versions() -> &'static [&'static rustls::SupportedProtocolVersion] {
+    static TLS13_ONLY: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13];
+    match key_exchange() {
+        KeyExchange::Preferred => rustls::DEFAULT_VERSIONS,
+        KeyExchange::Required => TLS13_ONLY,
+    }
+}
 
 /// Install additional PEM CA certificate(s) — an internal / cluster-local CA —
 /// as process-wide trust anchors for **outbound** TLS, ADDED to the bundled
@@ -166,11 +242,10 @@ pub fn connect_with_ca(
     identity: Option<&ClientIdentity>,
 ) -> io::Result<TlsStream> {
     let roots = roots_from_pem(ca_pem)?;
-    let builder =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .expect("ring provides TLS 1.2 + 1.3")
-            .with_root_certificates(roots);
+    let builder = ClientConfig::builder_with_provider(provider())
+        .with_protocol_versions(versions())
+        .expect("aws-lc-rs provides the versions the key exchange allows")
+        .with_root_certificates(roots);
     let config = match identity {
         None => Arc::new(builder.with_no_client_auth()),
         Some(id) => Arc::new(
@@ -373,10 +448,10 @@ fn build_server_config_with(
     client_ca_pem: Option<&[u8]>,
     optional: &[Vec<u8>],
 ) -> io::Result<Arc<ServerConfig>> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = provider();
     let builder = ServerConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .expect("ring provides TLS 1.2 + 1.3");
+        .with_protocol_versions(versions())
+        .expect("aws-lc-rs provides the versions the key exchange allows");
     let builder = if client_ca_pem.is_none() && optional.is_empty() {
         builder.with_no_client_auth()
     } else {
@@ -628,7 +703,7 @@ pub fn peer_identity(stream: &ServerTlsStream) -> Option<crate::x509::PeerIdenti
 }
 
 /// The client config [`connect`] dials with — the bundled roots and the
-/// [`install_extra_ca`] anchors on the ring provider, plus `identity` as the
+/// [`install_extra_ca`] anchors on the aws-lc-rs provider, plus `identity` as the
 /// mTLS client certificate when `Some` — for a caller that hands TLS to
 /// another HTTP client (the A2A SDK's reqwest) rather than dialling here.
 pub fn client_config_for(identity: Option<&ClientIdentity>) -> io::Result<Arc<ClientConfig>> {
@@ -638,7 +713,7 @@ pub fn client_config_for(identity: Option<&ClientIdentity>) -> io::Result<Arc<Cl
     }
 }
 
-/// Build a per-identity mTLS config (the same root store + ring provider, plus
+/// Build a per-identity mTLS config (the same root store + provider, plus
 /// the client cert/key). Not cached — client identities vary per endpoint and
 /// connections are infrequent.
 fn mtls_config(id: &ClientIdentity) -> io::Result<Arc<ClientConfig>> {
@@ -646,17 +721,16 @@ fn mtls_config(id: &ClientIdentity) -> io::Result<Arc<ClientConfig>> {
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     extend_with_extra_ca(&mut roots);
     let key = id.key.clone_key();
-    let config =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .expect("ring provides TLS 1.2 + 1.3")
-            .with_root_certificates(roots)
-            .with_client_auth_cert(id.certs.clone(), key)
-            .map_err(|e| io::Error::other(format!("mtls: bad client identity: {e}")))?;
+    let config = ClientConfig::builder_with_provider(provider())
+        .with_protocol_versions(versions())
+        .expect("aws-lc-rs provides the versions the key exchange allows")
+        .with_root_certificates(roots)
+        .with_client_auth_cert(id.certs.clone(), key)
+        .map_err(|e| io::Error::other(format!("mtls: bad client identity: {e}")))?;
     Ok(Arc::new(config))
 }
 
-/// Build the client config once (root store + ring provider) and reuse it.
+/// Build the client config once (root store + provider) and reuse it.
 /// Incorporates the [`install_extra_ca`] anchors present at FIRST use — which is
 /// why install must precede the first dial (documented there).
 fn client_config() -> Arc<ClientConfig> {
@@ -666,13 +740,11 @@ fn client_config() -> Arc<ClientConfig> {
             let mut roots = RootCertStore::empty();
             roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
             extend_with_extra_ca(&mut roots);
-            let config = ClientConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .expect("ring provides TLS 1.2 + 1.3")
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+            let config = ClientConfig::builder_with_provider(provider())
+                .with_protocol_versions(versions())
+                .expect("aws-lc-rs provides the versions the key exchange allows")
+                .with_root_certificates(roots)
+                .with_no_client_auth();
             Arc::new(config)
         })
         .clone()

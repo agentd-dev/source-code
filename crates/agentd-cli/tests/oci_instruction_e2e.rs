@@ -196,7 +196,7 @@ fn an_encrypted_artifact_pulls_and_decrypts_in_one_pass() {
     use agentd::config::decrypt::{agefile, x25519};
     let sk = [31u8; 32];
     let pk = x25519::public_key(&sk);
-    let enc = agefile::encrypt(DOC.as_bytes(), &[pk], None).unwrap();
+    let enc = agefile::encrypt(DOC.as_bytes(), &[pk], &[], None).unwrap();
     let port = mock_registry(enc);
 
     let key_path = common::unique_path("oci-age-key", "txt");

@@ -5,6 +5,35 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 [Keep a Changelog](https://keepachangelog.com); versions are the released git tags
 (`vX.Y.Z`) and the published image `ghcr.io/agentd-dev/agentd:X.Y.Z`.
 
+## Unreleased — post-quantum
+
+- **TLS agrees post-quantum keys.** Every connection, in and out, now offers
+  the hybrid X25519MLKEM768 (RFC 10024) first: its key stays secret while
+  either X25519 or ML-KEM-768 holds, so traffic recorded today cannot be
+  decrypted by a future quantum computer. TLS's crypto provider is now
+  aws-lc (`aws-lc-rs`), the rustls provider with ML-KEM; `ring` had none.
+  Building from source still needs only a C compiler: `aws-lc-sys` builds
+  with `cc`, and CI and the image make a fall back to CMake an error.
+- **`security.post_quantum: preferred | required`** (`--post-quantum`,
+  `AGENTD_POST_QUANTUM`). `preferred`, the default, falls back to a
+  classical group for a peer without ML-KEM. `required` offers and accepts
+  only the ML-KEM hybrids, over TLS 1.3, in the daemon and its children, and
+  refuses a peer that cannot agree one. Restart-only. The startup line
+  `tls.key_exchange` names the setting and the groups offered.
+- **`security.zero_trust` refuses `security.post_quantum: preferred`.** A
+  zero-trust configuration now needs `post_quantum: required`.
+- **Post-quantum encrypted instructions.** An age file sealed to an
+  `age1pq1…` recipient (the `mlkem768x25519` stanza, HPKE over
+  MLKEM768-X25519), which current `age-keygen` makes by default, opens with
+  an `AGE-SECRET-KEY-PQ-1…` identity in `agent.instruction.decrypt.keys`.
+  Checked against every C2SP CCTV vector for the stanza and the age spec's
+  own key. Stanza bodies must now be canonical base64, as the spec says.
+- **ML-DSA signatures (RFC 9964).** `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87`,
+  with `AKP` keys, verify wherever agentd checks a JWS: enterprise access
+  tokens and platform assertions (add them to the issuer's `algs`), ID
+  tokens (`xaa`), and WIMSE tokens and proof keys, where agentd's own key may
+  be ML-DSA too. Checked against the RFC's examples.
+
 ## v1.34.0 — zero trust, enforced
 
 - **Zero trust, enforced: `security.zero_trust`.** With it on (or

@@ -34,6 +34,7 @@ fn bogus_payload() -> SpawnPayload {
         mcp_servers: Vec::new(),
         a2a_peers: Vec::new(),
         tls_ca: None,
+        post_quantum_required: false,
         user_agent: None,
         aauth: None,
         limits: Limits {

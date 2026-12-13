@@ -216,7 +216,8 @@ by an operator under a name — never by copying the bearer.
 
 For a zero-trust deployment set `security.zero_trust: true` (`--zero-trust`):
 the load then refuses every implicit trust — the credential-less loopback
-operator, plaintext listeners and endpoints, open egress, unauthenticated
+operator, plaintext listeners and endpoints, open egress, a classical TLS
+key exchange (`security.post_quantum: required` fixes it), unauthenticated
 webhook routes, mutable workflows, no audit trail, an unverified remote
 instruction — and names the setting that fixes each. Read the refusals and
 fix the configuration; never turn the switch off to get past them. See

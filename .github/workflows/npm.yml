@@ -57,20 +57,30 @@ jobs:
         env:
           AGENTD_E2E_BIN: ${{ github.workspace }}/target/debug/agentd
 
+  # It holds no token: npm trusted publishing trades this job's GitHub OIDC
+  # identity (this repository, this workflow file, the `release` environment)
+  # for a one-use publish credential, and the same identity signs the
+  # provenance statement (the repository is public). It needs npm 11.5.1 or
+  # later on Node 22.14 or later.
   publish:
     needs: contract
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: read
-      id-token: write # npm provenance (a signed link from package to this build)
+      id-token: write # trusted publishing and npm provenance
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
+          node-version: "22.x"
           cache: npm
           cache-dependency-path: interface/package-lock.json
+      - name: npm with trusted publishing (11.5.1 or later)
+        run: |
+          npm install -g npm@latest
+          node --version
+          npm --version
 
       - run: npm ci
         working-directory: interface
@@ -102,11 +112,9 @@ jobs:
       - name: Publish
         if: github.event_name == 'push' || inputs.dry_run == false
         working-directory: interface
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish --access public --provenance
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: npm-tarball
           path: ${{ runner.temp }}/*.tgz

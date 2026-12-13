@@ -5,9 +5,23 @@ name: release
 # and the builder image it is built in (both cosign-signed, SBOM-attested), and
 # a SHA256SUMS. (For a Debian/systemd host, `packaging/` ships a hardened unit +
 # env for a manual install.)
+#
+# It is also the ONE workflow that publishes to crates.io, because a crates.io
+# trusted publisher names exactly one workflow file. Dispatched by hand it
+# publishes one library crate on its own schedule, between agentd releases,
+# and builds nothing else:
+#
+#   gh workflow run release.yml -f crate=agentd-mcp
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      crate:
+        description: "The library crate to publish (agentd-core and agentd-cli are versioned by the tag)"
+        required: true
+        type: choice
+        options: [agentd-net, agentd-mcp]
 
 # Least privilege per job; the container and builder jobs add packages +
 # id-token for GHCR push + keyless signing.
@@ -72,6 +86,7 @@ jobs:
   # docker via `cross` so amd64 and arm64 both produce a fully static musl ELF.
   binaries:
     needs: [deny]
+    if: github.event_name == 'push'
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -190,6 +205,7 @@ jobs:
   # is: builder_image.rs holds the two jobs' tags and signing steps equal.
   builder:
     needs: [deny]
+    if: github.event_name == 'push'
     permissions:
       contents: read
       packages: write
@@ -271,19 +287,39 @@ jobs:
   #      `agentd-core = "<this version>"`; publishing them back to back fails
   #      because the sparse index has not caught up. Order is net → mcp → core
   #      → cli, each waiting for its predecessor to be resolvable.
+  #
+  # It holds no token: crates.io trusted publishing trades this job's GitHub
+  # OIDC identity (this repository, this workflow file, the `release`
+  # environment) for a token that lives 30 minutes. `id-token: write` is
+  # granted here and in the signing jobs, nowhere else. Dispatched by hand,
+  # only `deny` runs before it, and it tests the one crate it publishes.
   crates:
-    needs: [binaries, builder, container]
+    needs: [deny, binaries, builder, container]
+    if: >-
+      !cancelled() && needs.deny.result == 'success' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (needs.binaries.result == 'success' && needs.builder.result == 'success' &&
+        needs.container.result == 'success'))
     permissions:
       contents: read
+      id-token: write
+    environment: release
     runs-on: ubuntu-latest
+    env:
+      CRATE: ${{ inputs.crate }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: test the crate, every feature on
+        if: github.event_name == 'workflow_dispatch'
+        run: cargo test -p "$CRATE" --all-features --locked --no-fail-fast
 
       # A tag that disagrees with the manifests would publish a version nobody
       # can reproduce from the tag. Fail before the irreversible step, not after.
       - name: the tag and the manifests must agree
+        if: github.event_name == 'push'
         run: |
           set -euo pipefail
           tag="${{ github.ref_name }}"
@@ -296,9 +332,42 @@ jobs:
           fi
           echo "tag $tag matches agentd-core $got"
 
+      # What is missing from the index, asked BEFORE any credential:
+      # "nothing to publish" is the normal case for agentd-net and agentd-mcp,
+      # and a release that only moves core + cli must not need a token to
+      # decide it has nothing to do.
+      - name: what this run must publish
+        id: todo
+        run: |
+          set -euo pipefail
+          on_index() {
+            [ "$(curl -sS -o /dev/null -w '%{http_code}' \
+                 -H 'user-agent: agentd-release (agent@agentd.dev)' \
+                 "https://crates.io/api/v1/crates/$1/$2")" = "200" ]
+          }
+          version_of() {
+            cargo metadata --no-deps --format-version 1 \
+              | jq -r ".packages[] | select(.name==\"$1\") | .version"
+          }
+          crates="${CRATE:-agentd-net agentd-mcp agentd-core agentd-cli}"
+          todo=""
+          for c in $crates; do
+            v=$(version_of "$c")
+            if on_index "$c" "$v"; then echo "$c $v is already on crates.io"
+            else echo "$c $v needs publishing"; todo="$todo $c"; fi
+          done
+          echo "crates=${todo# }" >> "$GITHUB_OUTPUT"
+
+      - name: trade the OIDC identity for a crates.io token
+        if: steps.todo.outputs.crates != ''
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
       - name: publish in dependency order
+        if: steps.todo.outputs.crates != ''
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          PUBLISH: ${{ steps.todo.outputs.crates }}
         run: |
           set -euo pipefail
 
@@ -314,38 +383,13 @@ jobs:
           }
 
           crates="agentd-net agentd-mcp agentd-core agentd-cli"
-
-          # What is actually missing from the index? Asked BEFORE credentials,
-          # because "nothing to publish" is the normal case for agentd-net and
-          # agentd-mcp — they change far more rarely than the runtime, and a
-          # release that only moves core + cli must not demand a token to
-          # decide it has nothing to do.
-          todo=""
-          for c in $crates; do
-            v=$(version_of "$c")
-            if on_index "$c" "$v"; then
-              echo "$c $v is already on crates.io"
-            else
-              echo "$c $v needs publishing"
-              todo="$todo $c"
-            fi
-          done
-          if [ -z "$todo" ]; then
-            echo "every crate at this tag is already on crates.io — nothing to publish"
-            exit 0
-          fi
-
-          if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
-            echo "::error::CARGO_REGISTRY_TOKEN is not set, and$todo still need publishing."
-            echo "::error::Add it with: gh secret set CARGO_REGISTRY_TOKEN --repo ${{ github.repository }}"
-            exit 1
-          fi
+          todo=" $PUBLISH "
 
           # Dependency order, not the order they were found missing:
           # agentd-cli pins agentd-core at this exact version, so core must be
           # resolvable on the sparse index before cli is uploaded.
           for c in $crates; do
-            case " $todo " in *" $c "*) ;; *) continue ;; esac
+            case "$todo" in *" $c "*) ;; *) continue ;; esac
             v=$(version_of "$c")
             echo "publishing $c $v"
             cargo publish -p "$c" --locked

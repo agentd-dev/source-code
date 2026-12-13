@@ -550,7 +550,7 @@ fn wrap64(b64: &str) -> String {
         .chunks(64)
         .map(|c| std::str::from_utf8(c).expect("base64 is ASCII"))
         .collect();
-    if b64.len() % 64 == 0 {
+    if b64.len().is_multiple_of(64) {
         format!("{}\n", lines.join("\n"))
     } else {
         lines.join("\n")

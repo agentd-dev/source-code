@@ -961,7 +961,7 @@ agent: {{name: zt, instruction: You are a test agent., preflight: never}}
 intelligence: {{endpoints: mock:final}}
 store: {{kind: memory}}
 lifecycle: {{run_until: drained}}
-security: {{zero_trust: true, egress: closed, workflows: {{immutable: true}}}}
+security: {{zero_trust: true, egress: closed, post_quantum: required, workflows: {{immutable: true}}}}
 observability:
   log_level: info
   audit:

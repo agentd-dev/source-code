@@ -30,7 +30,12 @@ fn free_port() -> u16 {
         .port()
 }
 
-struct Daemon(Child, std::path::PathBuf, tempfile::TempDir);
+/// The child, its log, and the directory both live in (kept until drop).
+struct Daemon(
+    Child,
+    std::path::PathBuf,
+    #[allow(dead_code)] tempfile::TempDir,
+);
 
 impl Daemon {
     fn log(&self) -> String {
@@ -54,7 +59,7 @@ fn start(extra: &[&str]) -> (Daemon, u16) {
         format!(
             "agent: {{ name: pq }}\nstore: {{ kind: memory }}\n\
              intelligence: {{ endpoints: \"mock:final\", model: mock }}\n\
-             a2a:\n  listen: https://127.0.0.1:{port}\n  bearer: pq-test-token\n\
+             a2a:\n  listen: https://127.0.0.1:{port}\n  bearer: \"{{{{secret:PQ_E2E_TOKEN}}}}\"\n\
              \x20 tls: {{ cert: \"{}\", key: \"{}\" }}\n",
             fixture("server.pem"),
             fixture("server.key")
@@ -65,6 +70,7 @@ fn start(extra: &[&str]) -> (Daemon, u16) {
     let child = Command::new(env!("CARGO_BIN_EXE_agentd"))
         .args(["--config", &cfg.display().to_string()])
         .args(extra)
+        .env("PQ_E2E_TOKEN", "pq-test-token")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(std::fs::File::create(&log).unwrap()))
@@ -184,5 +190,5 @@ fn an_unknown_value_is_refused_at_load() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(String::from_utf8_lossy(&out.stderr).contains("post_quantum"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("maybe"));
 }

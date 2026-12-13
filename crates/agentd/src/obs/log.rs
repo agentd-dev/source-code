@@ -334,6 +334,7 @@ pub const EVENT_FAMILIES: &[&str] = &[
     "subagent",
     "test",
     "timer",
+    "tls",
     "tool",
     "turn",
     "ui",

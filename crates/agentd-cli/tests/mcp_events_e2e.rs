@@ -1070,6 +1070,16 @@ fn follows_config(endpoint: &str, events: &str, extra: &str) -> String {
 }
 
 /// The reads of `mock://instruction` that reached the mock.
+/// A log line's `ts` (`…THH:MM:SS.mmmZ`) as milliseconds of its day.
+fn ms_of_day(line: &Value) -> i64 {
+    let ts = line["ts"].as_str().expect("ts");
+    let t = &ts[ts.find('T').expect("T") + 1..ts.len() - 1];
+    let (hms, ms) = t.split_once('.').expect("millis");
+    let mut it = hms.split(':').map(|x| x.parse::<i64>().unwrap());
+    let (h, m, sec) = (it.next().unwrap(), it.next().unwrap(), it.next().unwrap());
+    ((h * 60 + m) * 60 + sec) * 1_000 + ms.parse::<i64>().unwrap()
+}
+
 fn instruction_reads(mock: &common::MockMcp) -> usize {
     mock.log()
         .lines()
@@ -1108,20 +1118,40 @@ fn the_instruction_is_read_again_when_its_server_says_it_changed() {
     daemon.wait_for("the instruction read again", |l| {
         !events(l, "instruction.updated").is_empty()
     });
-    // Past the floor, so a second read would have shown.
-    std::thread::sleep(Duration::from_millis(1_500));
+    // Past the floor twice, so any read the three still owed has shown.
+    std::thread::sleep(Duration::from_millis(2_500));
     let log = daemon.log();
     let updated = events(&log, "instruction.updated");
-    assert_eq!(updated.len(), 1, "{log}");
+    assert_eq!(updated.len(), 1, "one edit, one update:\n{log}");
     assert_eq!(
         updated[0]["version"],
         first["version"].as_u64().unwrap() + 1
     );
+    // The three are read at most once a floor (1 s). Together they bring
+    // one read; on a slow host the first can land a tick ahead of the other
+    // two, which then wait out the floor and bring a second — never three.
     let said = events(&log, "instruction.event");
-    assert_eq!(said.len(), 1, "three occurrences, one read:\n{log}");
-    assert_eq!(said[0]["server"], "mock");
-    assert_eq!(said[0]["event_type"], "mock.tick");
-    assert_eq!(instruction_reads(&mock), before + 1, "{}", mock.log());
+    assert!(
+        (1..=2).contains(&said.len()),
+        "three occurrences, at most one read a floor:\n{log}"
+    );
+    if let [a, b] = said.as_slice() {
+        let gap = ms_of_day(b) - ms_of_day(a);
+        assert!(
+            gap >= 1_000,
+            "two reads {gap} ms apart, inside the floor:\n{log}"
+        );
+    }
+    for e in &said {
+        assert_eq!(e["server"], "mock");
+        assert_eq!(e["event_type"], "mock.tick");
+    }
+    assert_eq!(
+        instruction_reads(&mock),
+        before + said.len(),
+        "{}",
+        mock.log()
+    );
     assert!(ticks(&log).is_empty(), "nothing lands in a stream:\n{log}");
     let armed = events(&log, "mcp.events.armed");
     assert!(

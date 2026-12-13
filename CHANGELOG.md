@@ -5,7 +5,7 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 [Keep a Changelog](https://keepachangelog.com); versions are the released git tags
 (`vX.Y.Z`) and the published image `ghcr.io/agentd-dev/agentd:X.Y.Z`.
 
-## Unreleased — post-quantum
+## v1.35.0 — post-quantum
 
 - **TLS agrees post-quantum keys.** Every connection, in and out, now offers
   the hybrid X25519MLKEM768 (RFC 10024) first: its key stays secret while
@@ -33,6 +33,9 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   tokens and platform assertions (add them to the issuer's `algs`), ID
   tokens (`xaa`), and WIMSE tokens and proof keys, where agentd's own key may
   be ML-DSA too. Checked against the RFC's examples.
+- `agentd-core` and `agentd-cli` 1.35.0; `agentd-net` 4.1.0 (the aws-lc
+  provider and `tls::KeyExchange`, `install_key_exchange`,
+  `key_exchange_groups`, `is_post_quantum`). `agentd-mcp` 6.0.0 is unchanged.
 
 ## v1.34.0 — zero trust, enforced
 

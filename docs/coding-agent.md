@@ -59,7 +59,7 @@ agentd --version
 
 ```text
 /home/you/.cargo/bin/agentd
-agentd 1.34.0
+agentd 1.35.0
 ```
 
 > **Note.** A release binary leaves out `exec`, so it refuses

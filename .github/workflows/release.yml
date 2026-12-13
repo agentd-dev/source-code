@@ -15,13 +15,13 @@ permissions:
   contents: read
 
 # Release artifacts ship the full cloud-native surface on the HTTPS-everywhere
-# transport (`tls` is a default feature — rustls/ring with bundled roots, so the
+# transport (`tls` is a default feature — rustls/aws-lc with bundled roots, so the
 # static binary trusts public CAs with no system bundle): the A2A HTTPS listener
 # with mTLS/bearer principals (RFC 0029), /healthz+/readyz+/metrics, UTC-cron
 # scheduling, OTLP traces+logs, SIGHUP/inotify config hot-reload, and the AAuth
 # [DRAFT] agent-identity client (`--features aauth`). AAuth ships in the
-# artifact because its crypto (`ring`) is ALREADY linked by rustls (the `tls`
-# default) — zero marginal dependency, so the minimalism moat is untouched.
+# artifact because its crypto (`ring`, which instruction-md links) is ALREADY
+# in the graph — zero marginal dependency, so the minimalism moat is untouched.
 # CEL (`--features cel`) is the one shipped feature that buys a crate for
 # config expressiveness alone (`cel-interpreter`, ~1.8 MiB), because a binary
 # without it refuses every `when:` guard at config validation (an
@@ -36,8 +36,8 @@ permissions:
 # nothing without `identity.*` and `security.experimental.id_jag`, and `x402`
 # nothing without `security.payments`. A release binary not told to use them
 # serves the same card, logs the same lines and writes the same files as one
-# built without them. `companies` and `xaa` reuse the `ring` rustls already
-# links; `x402` buys `k256` and `sha3` (secp256k1 and Keccak-256, which `ring`
+# built without them. `companies` and `xaa` reuse the `ring` already in the
+# graph; `x402` buys `k256` and `sha3` (secp256k1 and Keccak-256, which `ring`
 # lacks) and the 28 RustCrypto crates under them.
 env:
   FEATURES: "a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse"

@@ -99,12 +99,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           cargo build -p agentd-cli --all-features
-          ./scripts/gen-schemas.sh
+          ./tools/ci/gen-schemas.sh
           stale=$(git status --porcelain -- apps/site/public/schema apps/site/lib/workflow-nodes.json apps/site/public/a2a apps/site/lib/extensions.json)
           if [ -n "$stale" ]; then
             echo "$stale"
             git diff -- apps/site/public/schema apps/site/lib/workflow-nodes.json apps/site/public/a2a apps/site/lib/extensions.json
-            echo "::error::the published schemas are stale — run ./scripts/gen-schemas.sh and commit"
+            echo "::error::the published schemas are stale — run ./tools/ci/gen-schemas.sh and commit"
             exit 1
           fi
 

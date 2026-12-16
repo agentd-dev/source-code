@@ -7,8 +7,8 @@
 # and only there. That gap has produced two red builds on main; this script
 # closes it.
 #
-#   ./scripts/ci-gate.sh          # everything
-#   ./scripts/ci-gate.sh quick    # fmt + clippy matrix + cargo deny (no test run)
+#   ./tools/ci/ci-gate.sh          # everything
+#   ./tools/ci/ci-gate.sh quick    # fmt + clippy matrix + cargo deny (no test run)
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -206,7 +206,7 @@ if [ "${1:-}" != "quick" ]; then
 
   step "published schemas are current"
   cargo build -p agentd-cli --all-features >/dev/null 2>&1
-  ./scripts/gen-schemas.sh >/dev/null
+  ./tools/ci/gen-schemas.sh >/dev/null
   # The paths ci.yml compares. `git status` so an uncommitted NEW file (a new
   # extension's bundle) is stale too, not only a changed one.
   stale=$(git status --porcelain -- apps/site/public/schema apps/site/lib/workflow-nodes.json \

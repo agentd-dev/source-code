@@ -12,7 +12,7 @@
 // binary — `stream`, `correlate`, `message` and the three
 // `memory.push`/`shift`/`pop` — which the palette could not offer and
 // `validate.js` rejected as unknown on import. Regenerate with:
-//   cargo build -p agentd-cli --all-features && ./scripts/gen-schemas.sh
+//   cargo build -p agentd-cli --all-features && ./tools/ci/gen-schemas.sh
 // It carries each entry's `category` across and re-derives `kind`; a NEW kind
 // arrives with no category at all (the script prints a NOTE naming it), and an
 // entry without one is invisible to the palette — `kindsInCategory` filters it

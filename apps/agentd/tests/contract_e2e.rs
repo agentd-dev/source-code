@@ -182,7 +182,7 @@ fn schemas_are_complete_and_fixtures_validate() {
     assert_eq!(
         registry,
         read_json("apps/site/lib/extensions.json"),
-        "apps/site/lib/extensions.json is stale: run ./scripts/gen-schemas.sh"
+        "apps/site/lib/extensions.json is stale: run ./tools/ci/gen-schemas.sh"
     );
     let entries = registry.as_array().unwrap();
     let names: Vec<&str> = entries
@@ -215,7 +215,7 @@ fn schemas_are_complete_and_fixtures_validate() {
         assert_eq!(
             bundle,
             read_json(&format!("apps/site/public/{path}/schema.json")),
-            "apps/site/public/{path}/schema.json is stale: run ./scripts/gen-schemas.sh"
+            "apps/site/public/{path}/schema.json is stale: run ./tools/ci/gen-schemas.sh"
         );
         assert_eq!(bundle["$id"], entry["schema"], "{name}");
         assert_eq!(

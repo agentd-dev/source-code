@@ -9,4 +9,4 @@ uvicorn==0.54.0
 # and the floors make that a fact osv-scanner can check).
 anyio>=4.14.2
 certifi>=2026.10.18
-idna>=3.15
+idna>=3.22

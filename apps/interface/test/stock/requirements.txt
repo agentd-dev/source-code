@@ -2,7 +2,7 @@
 # to, pinned: a new SDK release is a new reading of the spec, and adopting it
 # is a change made on purpose. uvicorn serves the hello-world sample, as the
 # sample itself does.
-a2a-sdk[http-server]==1.1.5
+a2a-sdk[http-server]==1.4.1
 uvicorn==0.54.0
 # Floors under the SDK's own dependencies, above their published advisories
 # (the SDK allows the vulnerable versions; pip would pick newer ones anyway,

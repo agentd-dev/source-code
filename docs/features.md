@@ -56,7 +56,7 @@ Each tracks a draft or a young protocol, so its guide calls it a preview:
   ([Pay for things with x402](pay-with-x402.md),
   [RFC 0049](rfcs/0049-paying-for-things.md)). It pays only within the
   spend policy an operator declares in `security.payments`
-  ([ADR 0003](rfcs/adr/0003-no-payment-without-a-spend-policy.md)).
+  ([ADR 0003](adrs/0003-no-payment-without-a-spend-policy.md)).
 - `wimse`, agentd as a WIMSE workload — proving its identity to the servers
   it calls and verifying the workloads that call it
   ([WIMSE workload identity](wimse.md),

@@ -602,7 +602,7 @@ fn ci_exercises_the_builder_without_a_second_release_build() {
     let ci = read(".github/workflows/ci.yml");
     let image = &job(&ci, "image");
     assert!(
-        image.contains("          target: builder\n"),
+        image.contains("docker buildx build --target builder --load -t agentd-builder:ci ."),
         "ci.yml's image job builds the builder"
     );
     for needed in [
@@ -621,7 +621,7 @@ fn ci_exercises_the_builder_without_a_second_release_build() {
     // One release build: the builder stage pre-warms it, and the official
     // build reuses the builder from the same buildx cache.
     assert_eq!(
-        image.matches("docker/build-push-action").count(),
+        image.matches("docker buildx build").count(),
         2,
         "the image job builds the builder and the image, once each"
     );

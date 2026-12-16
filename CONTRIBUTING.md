@@ -13,7 +13,9 @@ Instead, sign off every commit with the **Developer Certificate of Origin**
 git commit -s -m "your message"   # appends a Signed-off-by: line
 ```
 
-CI enforces a `Signed-off-by` line on every commit in a PR.
+`pr.yml` checks for a `Signed-off-by` line on every commit in a PR, and that
+the PR title is a conventional commit (`feat: …`, `fix(mcp): …`): the
+title becomes the squash-merge commit.
 
 ## Source headers
 
@@ -75,6 +77,29 @@ crate_universe. After a dependency change, re-pin its lock with
 `VERSION` in the crate's `BUILD.bazel` too; `release_matrix.rs` holds them
 equal. A new feature goes into `tools/bazel/features/Cargo.toml` and
 `tools/bazel/defs.bzl`, which the same test checks.
+
+### CI
+
+`.github/workflows/ci.yml` runs Bazel (`lint`, `build-test`), the cargo loop
+(`test`, the per-feature `features` rows, `static-binary`), the clients
+(`interface`, `contract`), the container (`image`), `deny`, and `policy`:
+actionlint and zizmor on the workflows, gitleaks over the history and
+osv-scanner over every lockfile. `gate` passes only when all of them do.
+The tools `policy` runs are pinned in `tools/tools.lock.json`:
+
+```sh
+bazel run @multitool//tools/actionlint:cwd
+bazel run @multitool//tools/zizmor:cwd -- --offline .github/workflows
+bazel run @multitool//tools/gitleaks:cwd -- git --redact --no-banner .
+bazel run @multitool//tools/osv-scanner:cwd -- scan source --config=osv-scanner.toml --recursive .
+```
+
+A workflow pins every action to a commit SHA with its tag in a comment, from
+`actions/*`, `github/*`, `tsok-org/.github` or a short allowlist; sets
+`permissions: {}` at the top and asks per job for what it needs; and passes
+event data to `run:` through `env:`. Dependabot (`.github/dependabot.yml`)
+opens the update PRs, and `pr.yml`'s `lock` job repins the Bazel locks on
+them.
 
 By submitting a contribution you agree it is licensed under AGPL-3.0-only and
 that you have signed off the DCO.

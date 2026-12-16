@@ -4,3 +4,9 @@
 # sample itself does.
 a2a-sdk[http-server]==1.1.5
 uvicorn==0.54.0
+# Floors under the SDK's own dependencies, above their published advisories
+# (the SDK allows the vulnerable versions; pip would pick newer ones anyway,
+# and the floors make that a fact osv-scanner can check).
+anyio>=4.14.2
+certifi>=2026.10.18
+idna>=3.15

@@ -15,7 +15,7 @@ exports_files([
 # not part of it.
 filegroup(
     name = "repo_files",
-    srcs = glob(
+    srcs = ["//tools:files"] + glob(
         [
             "*",
             ".github/**",
@@ -26,8 +26,6 @@ filegroup(
             "examples/**",
             "packaging/**",
             "skills/**",
-            "tools/bench/**",
-            "tools/ci/**",
         ],
         exclude = [
             "**/node_modules/**",

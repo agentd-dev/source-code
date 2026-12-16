@@ -1,0 +1,86 @@
+# Dependency update PRs (tsok engineering practice 7.6). Dependabot is
+# built into GitHub: no third-party service and no token.
+#
+# - Minor and patch updates come as one grouped PR per ecosystem each week.
+#   Major updates come as one PR each. Security updates come at once.
+# - Titles are conventional commits ("build(deps): ..."), so pr.yml accepts them.
+# - A Cargo.lock change also needs Cargo.bazel.lock.json and MODULE.bazel.lock.
+#   The "lock" job in pr.yml repins them on each Dependabot PR and approves
+#   the runs on its commit.
+# - Not covered: tools/tools.lock.json (rules_multitool), .bazelversion and
+#   the Rust pin (rust-toolchain.toml with MODULE.bazel). Update them by hand.
+version: 2
+
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      cargo:
+        update-types: [minor, patch]
+
+  # Two packages, each with its own package-lock.json.
+  - package-ecosystem: npm
+    directories: [/apps/site, /apps/interface]
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      npm:
+        update-types: [minor, patch]
+
+  # The official A2A Python SDK the interop tests use. Its pin is
+  # deliberate (a new SDK release is a new reading of the spec), so its
+  # updates come one PR each; the floors under its dependencies move freely.
+  - package-ecosystem: pip
+    directory: /apps/interface/test/stock
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: docker
+    directories: [/, /apps/interface, /examples/docker]
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      docker:
+        update-types: [minor, patch]
+
+  - package-ecosystem: bazel
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      bazel:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions:
+        update-types: [minor, patch]

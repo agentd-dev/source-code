@@ -1,0 +1,108 @@
+# PR hygiene: a conventional-commit title (the squash-merge commit message)
+# and a DCO sign-off on every commit: agentd is AGPL-3.0-only, inbound =
+# outbound, so the sign-off, not a CLA, is the provenance (CONTRIBUTING.md).
+# On Dependabot PRs, the `lock` job repins the Bazel lock files.
+name: PR
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      - uses: tsok-org/.github/actions/pr-title@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          title: ${{ github.event.pull_request.title }}
+
+  dco:
+    # Dependabot commits carry no sign-off; the bot is not a contributor.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Every commit has a Signed-off-by line
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          bad=0
+          for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            git log -1 --format=%B "$c" | grep -qiE '^Signed-off-by: .+ <.+@.+>' \
+              || { echo "::error::$c has no DCO sign-off; use 'git commit -s' (see CONTRIBUTING.md)"; bad=1; }
+          done
+          exit "$bad"
+
+  lock:
+    # A Dependabot PR changes Cargo.lock or MODULE.bazel but not the Bazel
+    # lock files, so CI (--lockfile_mode=error) would fail. Repin them and
+    # push the change. The repo holds runs from a first-time contributor
+    # (github-actions[bot] here) for approval, so approve the runs on the
+    # new head. Only this job's own lock-file commit is approved.
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          persist-credentials: false
+      - uses: tsok-org/.github/actions/setup-bazel@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          github-token: ${{ github.token }}
+          cache-key: lock
+      - name: Repin the Bazel lock files
+        env:
+          CARGO_BAZEL_REPIN: "1"
+        run: bazel mod deps --lockfile_mode=update
+      - name: Push the repin and approve its runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- Cargo.bazel.lock.json MODULE.bazel.lock; then
+            echo "Lock files are current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -s -m "build(deps): repin the Bazel lock files" -- Cargo.bazel.lock.json MODULE.bazel.lock
+          sha="$(git rev-parse HEAD)"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+            push "https://github.com/${REPO}.git" "HEAD:refs/heads/${HEAD_REF}"
+          approved=0
+          for _ in $(seq 1 18); do
+            sleep 10
+            for id in $(gh api "repos/${REPO}/actions/runs?head_sha=${sha}&status=action_required" --jq '.workflow_runs[].id'); do
+              gh api -X POST "repos/${REPO}/actions/runs/${id}/approve" >/dev/null
+              echo "approved run ${id}"
+              approved=$((approved + 1))
+            done
+            [ "$approved" -ge 3 ] && exit 0
+          done
+          [ "$approved" -gt 0 ] || { echo "::error::no held run to approve on ${sha}"; exit 1; }

@@ -1,0 +1,129 @@
+# Every night: checks that can fail without a new commit. A new RustSec or
+# OSV advisory affects a release that did not change. GitHub notifies the
+# user who last changed the schedule when a scheduled run fails.
+#
+# By hand (workflow_dispatch) it can also run the BFCL benchmark, which
+# spends real API tokens (the OPENAI_API_KEY secret). It never runs on a
+# schedule, a push or a PR: a fork PR gets no secrets, and this never
+# auto-runs. Put a spend cap on the key.
+#
+#   gh workflow run nightly.yml -f bench=true -f model=gpt-4o-mini -f category=simple
+name: Nightly
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+    inputs:
+      bench:
+        description: "Run the BFCL benchmark (spends API tokens)"
+        type: boolean
+        default: false
+      model:
+        description: "OpenAI model id (gpt-4o-mini, gpt-4.1-mini, gpt-5.1, …)"
+        default: "gpt-4o-mini"
+      category:
+        description: "BFCL category"
+        type: choice
+        default: "simple"
+        options: ["simple", "multiple", "parallel"]
+      n_tasks:
+        description: "number of tasks (cost scales with this)"
+        default: "20"
+      repeats:
+        description: "runs per task (k for pass^k reliability)"
+        default: "1"
+
+permissions: {}
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  advisories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      CARGO_DENY_VERSION: "0.19.5"
+      CARGO_DENY_SHA256: 5ea64ae09959b5fe1072d898f95caaa89b374678ba6728d5e9ed1366745479b0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      # The same pinned cargo-deny as ci.yml's deps job.
+      - name: Install cargo-deny
+        run: |
+          name="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
+          curl -sSfL -o "$RUNNER_TEMP/deny.tgz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/${name}.tar.gz"
+          echo "${CARGO_DENY_SHA256}  $RUNNER_TEMP/deny.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/deny.tgz" -C "$RUNNER_TEMP"
+          install -m 0755 "$RUNNER_TEMP/${name}/cargo-deny" "$HOME/.cargo/bin/cargo-deny"
+      - run: cargo deny check advisories
+      - uses: tsok-org/.github/actions/setup-bazel@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          github-token: ${{ github.token }}
+          cache-key: nightly
+      - run: bazel run @multitool//tools/osv-scanner:cwd -- scan source --config=osv-scanner.toml --recursive .
+
+  # The BFCL function-calling benchmark (tools/bench) against a real model:
+  # a slice of the Berkeley Function Calling Leaderboard, converted to tasks,
+  # run through the real agentd binary, scored pass@1 and pass^k.
+  bench:
+    if: github.event_name == 'workflow_dispatch' && inputs.bench
+    name: BFCL ${{ inputs.category }} × ${{ inputs.model }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      MODEL: ${{ inputs.model }}
+      CATEGORY: ${{ inputs.category }}
+      N_TASKS: ${{ inputs.n_tasks }}
+      REPEATS: ${{ inputs.repeats }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      # agentd talks MCP; the bench runner drives the real binary per task.
+      - name: Build agentd
+        run: cargo build -p agentd-cli
+      - name: Fetch + convert a BFCL slice
+        run: |
+          set -euo pipefail
+          BASE="https://raw.githubusercontent.com/ShishirPatil/gorilla/main/berkeley-function-call-leaderboard/bfcl_eval/data"
+          # `simple` ships as BFCL_v4_simple_python.json; the rest as BFCL_v4_<cat>.json.
+          if [ "$CATEGORY" = "simple" ]; then FILE="simple_python"; else FILE="$CATEGORY"; fi
+          # Download in full first — `curl | head` trips pipefail (head closes the
+          # pipe early → curl exit 23). Then slice N tasks (the files are JSON-lines).
+          curl -sSf "$BASE/BFCL_v4_${FILE}.json"                 -o q_full.json
+          curl -sSf "$BASE/possible_answer/BFCL_v4_${FILE}.json" -o a_full.json
+          head -n "$N_TASKS" q_full.json > q.json
+          head -n "$N_TASKS" a_full.json > a.json
+          python3 tools/bench/bfcl.py --questions q.json --answers a.json \
+            --intelligence https://api.openai.com/v1/chat/completions \
+            --model "$MODEL" --out tools/bench/tasks/bfcl_run.jsonl
+          echo "converted $(wc -l < tools/bench/tasks/bfcl_run.jsonl) tasks"
+      - name: Run the benchmark
+        env:
+          AGENTD_INTELLIGENCE_TOKEN: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          python3 tools/bench/run.py --tasks tools/bench/tasks/bfcl_run.jsonl \
+            --repeats "$REPEATS" --config "${MODEL}_${CATEGORY}" \
+            --timeout 90 --out scorecard.json
+      - name: Summarize
+        if: always()
+        run: |
+          if [ -f scorecard.json ]; then
+            python3 -c "import json;s=json.load(open('scorecard.json'))['summary'];print('::notice title=BFCL::pass@1=%.0f%% pass^k=%.0f%% cost/solved=%s tok over %d tasks'%(s['pass_at_1']*100,s['pass_hat_k']*100,s.get('cost_per_solved_tokens'),s['tasks']))" || true
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bfcl-${{ inputs.model }}-${{ inputs.category }}
+          path: scorecard.json

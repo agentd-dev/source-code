@@ -1,9 +1,25 @@
-name: ci
+# CI for agentd (a public repo, type C: Bazel on GitHub-hosted runners).
+# Standard: tsok engineering practice §7. The shared actions come from
+# tsok-org/.github v6, pinned by commit SHA with the tag as a comment.
+#
+# agentd is a Linux-native daemon (PR_SET_PDEATHSIG, the subreaper, waitpid,
+# cgroups, unix sockets), so CI is Linux-only. Bazel (lint, build-test)
+# builds and tests every target; the cargo jobs keep the cargo loop, the
+# per-feature builds and the clients honest. `gate` is the one check a
+# branch rule needs: "CI / gate".
+name: CI
 
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
+  merge_group:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -12,36 +28,102 @@ env:
   # died with SIGBUS / "No space left on device").
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
-permissions:
-  contents: read
-
 jobs:
-  # Format, lint, and the full test suite. agentd is a Linux-native daemon
-  # (PR_SET_PDEATHSIG, the subreaper, waitpid, cgroups, unix sockets), so CI is
-  # Linux-only — there is no macOS/Windows runtime target. `--all-features` so the
-  # feature-gated modules (tls/a2a/cron/metrics/otel/…) are linted and tested
-  # too; without it a gated module can rot unseen.
-  gate:
-    runs-on: ubuntu-latest
+  # clippy and rustfmt over every Bazel target, through the rules_rust aspects.
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
       # The runner's preinstalled toolchains agentd never uses (.NET, Android,
-      # GHC, CodeQL), about 25G: with them, building every agentd-cli test
-      # binary of a feature row outgrew the disk (the linker died with SIGBUS).
+      # GHC, CodeQL), about 25G: without removing them a test build of every
+      # agentd-cli binary outgrew the disk (the linker died with SIGBUS).
       - name: room on the runner's disk
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+          persist-credentials: false
+      - uses: tsok-org/.github/actions/setup-bazel@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          github-token: ${{ github.token }}
+          cache-key: lint
+      - run: bazel build //... --config=ci --config=lint --config=fmt
+
+  # Every Bazel test target, and the static x86_64 musl release binary,
+  # checked for what it claims to be.
+  build-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      # The runner's preinstalled toolchains agentd never uses (.NET, Android,
+      # GHC, CodeQL), about 25G: without removing them a test build of every
+      # agentd-cli binary outgrew the disk (the linker died with SIGBUS).
+      - name: room on the runner's disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: tsok-org/.github/actions/setup-bazel@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          github-token: ${{ github.token }}
+          cache-key: test
+      - run: bazel test //... --config=ci
+      - name: the static release binary
+        run: |
+          bazel build //apps/agentd:agentd_release --config=ci --config=release \
+            --config=x86_64-unknown-linux-musl
+          bin=$(bazel cquery //apps/agentd:agentd_release --config=ci --config=release \
+            --config=x86_64-unknown-linux-musl --output=files 2>/dev/null)
+          file "$bin"
+          file "$bin" | grep -q 'x86-64.*static' || { echo "::error::not a static x86-64 binary"; exit 1; }
+          "$bin" --build-info | grep -q '"target": "x86_64-unknown-linux-musl"'
+
+  # The cargo loop (practice §4.9): format, lint and the whole workspace
+  # under all features, the pinned spec drift checks, and the published
+  # schemas. `--all-features` so the feature-gated modules are linted and
+  # tested too; without it a gated module can rot unseen.
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      # The runner's preinstalled toolchains agentd never uses (.NET, Android,
+      # GHC, CodeQL), about 25G: without removing them a test build of every
+      # agentd-cli binary outgrew the disk (the linker died with SIGBUS).
+      - name: room on the runner's disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The toolchain, components and targets in rust-toolchain.toml.
+      - run: rustup toolchain install
+      # The crates cargo downloads, not the build: target dirs are too large
+      # for the repository's cache, and the Bazel jobs keep the build cache.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-test-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-test-
       # The instruction.md specification, so the registry the instruction-md
       # SDK reads documents by is checked against the PUBLISHED one rather
       # than trusted. Without this the drift check skips here and runs only
       # where a maintainer happens to have a sibling checkout.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           repository: instruction-md/specification
           # The spec revision the SDK's registry was taken from
           # (instruction_md::SPEC_COMMIT; a test holds the two equal). Moving
@@ -55,8 +137,9 @@ jobs:
       # was taken from (libs/core/tests/companies/vendor/PIN), for the
       # same reason. The ref moves only with a re-pin, in the same commit as
       # the PIN; a test holds the two equal.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           repository: personal-agent-protocol/personal-agent-protocol
           ref: 95fcbf22c5991a0090061aed3dbeb68c0ea575e0
           path: .companies-draft
@@ -108,23 +191,61 @@ jobs:
             exit 1
           fi
 
+  # Workflow lint and security audit, a secret scan of the whole history
+  # (.gitleaksignore lists the test fixtures it finds), and OSV advisories. release.yml, npm.yml
+  # and publish-crate.yml join actionlint and zizmor when the release PR
+  # rewrites them.
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: tsok-org/.github/actions/setup-bazel@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          github-token: ${{ github.token }}
+          cache-key: policy
+      - name: actionlint and zizmor
+        run: |
+          set -euo pipefail
+          files=()
+          for f in .github/workflows/*.yml; do
+            case "$(basename "$f")" in release.yml|npm.yml|publish-crate.yml) continue ;; esac
+            files+=("$f")
+          done
+          bazel run @multitool//tools/actionlint:cwd -- "${files[@]}"
+          bazel run @multitool//tools/zizmor:cwd -- --offline --min-severity=low "${files[@]}"
+      - run: bazel run @multitool//tools/gitleaks:cwd -- git --redact --no-banner .
+      # Every lockfile (Cargo, npm, pip) against OSV; osv-scanner.toml names
+      # what it ignores and why.
+      - run: bazel run @multitool//tools/osv-scanner:cwd -- scan source --config=osv-scanner.toml --recursive .
+
   # The supply-chain gate (deny.toml): advisories, bans, licences, sources,
   # over the graph the release ships (deny.toml's `[graph] features` is
   # release.yml's FEATURES, held there by release_matrix.rs). A pinned,
-  # checksum-verified cargo-deny release rather than cargo-deny-action: the
-  # action floats with its major tag and defaults to `--all-features`, so CI
-  # would judge a different graph, with a different cargo-deny, than
-  # `tools/ci/ci-gate.sh` does locally. Both run the same
-  # command line, and ci-gate.sh reads CARGO_DENY_VERSION from here and says
-  # when the local cargo-deny is another version.
+  # checksum-verified cargo-deny: tools/ci/ci-gate.sh reads
+  # CARGO_DENY_VERSION from here and says when the local one differs.
+  # release.yml runs this job again at tag time, line for line
+  # (builder_image.rs holds the two equal). osv-scanner, the other half of
+  # the dependency check, runs in `policy`.
   deny:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
     env:
       CARGO_DENY_VERSION: "0.19.5"
       CARGO_DENY_SHA256: 5ea64ae09959b5fe1072d898f95caaa89b374678ba6728d5e9ed1366745479b0
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The toolchain, components and targets in rust-toolchain.toml.
+      - run: rustup toolchain install
       - name: Install cargo-deny
         run: |
           name="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
@@ -135,38 +256,6 @@ jobs:
           install -m 0755 "$RUNNER_TEMP/${name}/cargo-deny" "$HOME/.cargo/bin/cargo-deny"
       - run: cargo deny check
 
-  # The Bazel build (MODULE.bazel, practice §4): every test target, clippy
-  # and rustfmt through the rules_rust aspects, and the static x86_64 musl
-  # release binary, which is checked for what it claims to be. bazelisk is
-  # on the runner; .bazelversion picks Bazel. The disk cache is keyed on
-  # the lock files, so a dependency change starts it fresh.
-  bazel:
-    runs-on: ubuntu-latest
-    steps:
-      - name: room on the runner's disk
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/bazel-disk
-          key: bazel-${{ hashFiles('MODULE.bazel.lock', 'Cargo.bazel.lock.json', '.bazelversion') }}
-          restore-keys: bazel-
-      - name: test
-        run: bazel test //... --config=ci --disk_cache=~/.cache/bazel-disk
-      - name: clippy and rustfmt
-        run: bazel build //... --config=ci --config=lint --config=fmt --disk_cache=~/.cache/bazel-disk
-      - name: the static release binary
-        run: |
-          bazel build //apps/agentd:agentd_release --config=ci --config=release \
-            --config=x86_64-unknown-linux-musl --disk_cache=~/.cache/bazel-disk
-          bin=$(bazel cquery //apps/agentd:agentd_release --config=release \
-            --config=x86_64-unknown-linux-musl --output=files 2>/dev/null)
-          file "$bin"
-          file "$bin" | grep -q 'x86-64.*static' || { echo "::error::not a static x86-64 binary"; exit 1; }
-          "$bin" --build-info | grep -q '"target": "x86_64-unknown-linux-musl"'
-
   # The display clients (apps/interface/): a separate Node package, gated on every
   # push like the daemon — a change on either side of the wire can break the
   # other, so neither side's gate is filtered to its own paths. Build first:
@@ -174,7 +263,10 @@ jobs:
   # frames are the TUI rendered for the docs; generating them runs the real
   # components, so a render that throws fails here.
   interface:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
     strategy:
       matrix:
         node: [20, 22]
@@ -182,8 +274,10 @@ jobs:
       run:
         working-directory: apps/interface
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -203,17 +297,32 @@ jobs:
   # it publishes. CI=true turns a missing prerequisite into a failure rather
   # than a skip, so this job cannot pass by running nothing.
   contract:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The toolchain, components and targets in rust-toolchain.toml.
+      - run: rustup toolchain install
+      # The crates cargo downloads, not the build: target dirs are too large
+      # for the repository's cache, and the Bazel jobs keep the build cache.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-contract-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-contract-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/interface/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip
@@ -245,7 +354,10 @@ jobs:
   # operator is likely to ship must build + test clean on its own (feature
   # unification under `--all-features` can hide a broken solo build).
   features:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -277,32 +389,45 @@ jobs:
           - "--features wimse,a2a" # …with the A2A listener and webhooks it verifies callers at
           - "--features a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse" # the release-artifact set, exactly (pinned by release_matrix.rs)
           - "--all-features"
+    env:
+      FEATURES: ${{ matrix.features }}
     steps:
       # The runner's preinstalled toolchains agentd never uses (.NET, Android,
-      # GHC, CodeQL), about 25G: with them, building every agentd-cli test
-      # binary of a feature row outgrew the disk (the linker died with SIGBUS).
+      # GHC, CodeQL), about 25G: without removing them a test build of every
+      # agentd-cli binary outgrew the disk (the linker died with SIGBUS).
       - name: room on the runner's disk
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
+          persist-credentials: false
+      # The toolchain, components and targets in rust-toolchain.toml.
+      - run: rustup toolchain install
+      # The crates cargo downloads, not the build: target dirs are too large
+      # for the repository's cache, and the Bazel jobs keep the build cache.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-features-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-features-
       # Per-feature lint: --all-features unification hides a solo-build clippy
       # error (a dead test helper, a duplicated cfg_attr) — each combo must lint
       # clean on its own, not just compile.
       # The feature graphs of the engine and the CLI shell are isomorphic (the
       # CLI mirrors + forwards); each matrix row gates BOTH crates so a drift
       # between them fails loudly.
-      - run: cargo clippy -p agentd-core --all-targets ${{ matrix.features }} -- -D warnings
+      # The row's flags arrive through env, split into words here.
+      - run: read -ra f <<<"$FEATURES"; cargo clippy -p agentd-core --all-targets "${f[@]}" -- -D warnings
       - if: ${{ !cancelled() }}
-        run: cargo clippy -p agentd-cli --all-targets ${{ matrix.features }} -- -D warnings
+        run: read -ra f <<<"$FEATURES"; cargo clippy -p agentd-cli --all-targets "${f[@]}" -- -D warnings
       - if: ${{ !cancelled() }}
-        run: cargo test -p agentd-core ${{ matrix.features }} --no-fail-fast
+        run: read -ra f <<<"$FEATURES"; cargo test -p agentd-core "${f[@]}" --no-fail-fast
       - if: ${{ !cancelled() }}
-        run: cargo test -p agentd-cli ${{ matrix.features }} --no-fail-fast
+        run: read -ra f <<<"$FEATURES"; cargo test -p agentd-cli "${f[@]}" --no-fail-fast
 
   # What ships is one static binary on an empty base. That is now the claim
   # worth guarding: MCP and A2A are the official SDKs (`rmcp`, and the A2A
@@ -315,15 +440,28 @@ jobs:
   # to CMake — what once hung a release build for 90 minutes under `cross` —
   # a build error here.
   static-binary:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
     env:
       AWS_LC_SYS_CMAKE_BUILDER: "0"
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          targets: x86_64-unknown-linux-musl
-      - uses: Swatinem/rust-cache@v2
+          persist-credentials: false
+      # The toolchain, components and targets in rust-toolchain.toml.
+      - run: rustup toolchain install
+      # The crates cargo downloads, not the build: target dirs are too large
+      # for the repository's cache, and the Bazel jobs keep the build cache.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-static-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-static-
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
       # The post-quantum key exchange is a property of the provider: a crate
       # that swapped it, or a rustls without `prefer-post-quantum`, would
@@ -357,17 +495,16 @@ jobs:
   # it from the same buildx cache and finds it current, so there is one
   # release build here.
   image:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - name: Build the builder image (amd64, load locally)
-        uses: docker/build-push-action@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          context: .
-          target: builder
-          load: true
-          tags: agentd-builder:ci
+          persist-credentials: false
+      - name: Build the builder image (amd64, load locally)
+        run: docker buildx build --target builder --load -t agentd-builder:ci .
       # What it offers, and that it refuses outside the allow-list before it
       # compiles anything: exit 2, a reason, and no cargo output.
       - name: Smoke-test the builder
@@ -388,11 +525,7 @@ jobs:
           unknown=no-such-feature
           refused --features "$unknown"
       - name: Build image (amd64, load locally)
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          load: true
-          tags: agentd:ci
+        run: docker buildx build --load -t agentd:ci .
       # A turn, not only --version: agentd is PID 1 in the container, and a
       # subagent's view of its parent is what that changes. The label says
       # what --build-info says.
@@ -408,3 +541,15 @@ jobs:
             echo "::error::the image is labelled dev.agentd.features=$label and its binary reports $have"
             exit 1
           fi
+
+  gate:
+    # The ONE required check: "CI / gate". Do not rename this job.
+    if: always()
+    needs: [lint, build-test, test, policy, deny, interface, contract, features, static-binary, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: tsok-org/.github/actions/gate@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          results: ${{ toJSON(needs) }}

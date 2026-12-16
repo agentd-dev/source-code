@@ -11,6 +11,15 @@ bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "rules_cc", version = "0.2.30")
 bazel_dep(name = "rules_rust", version = "0.75.0")
+
+bazel_dep(name = "rules_multitool", version = "1.11.1")
+
+# Pinned CLI tools for CI and people (actionlint, zizmor, gitleaks,
+# osv-scanner): bazel run @multitool//tools/<name>:cwd -- <args>.
+# Dependabot does not move tools/tools.lock.json; update it by hand.
+multitool = use_extension("@rules_multitool//multitool:extension.bzl", "multitool")
+multitool.hub(lockfile = "//tools:tools.lock.json")
+use_repo(multitool, "multitool")
 bazel_dep(name = "toolchains_musl", version = "0.2.0")
 
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")

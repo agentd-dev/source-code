@@ -30,7 +30,7 @@ client.
 
 ## Get the bundle
 
-`.github/workflows/hosted-ui.yml` builds two artifacts on every push to `main`
+The `ui` jobs of `.github/workflows/deploy.yml` build two artifacts on every push to `main`
 that touches the clients, and on release tags:
 
 - **`agentd-ui-static.tar.gz`** with `SHA256SUMS.ui`, attached to the workflow

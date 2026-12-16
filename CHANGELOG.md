@@ -41,6 +41,12 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   native runner. The interop tests' Python dependencies, `anyhow` and
   `rustix` moved past their advisories.
 
+- **Repository guides.** `AGENTS.md` (with `CLAUDE.md` importing it) says
+  how to build, test and change this repository; `.github/CODEOWNERS`,
+  `lefthook.yml` (gitleaks, rustfmt, actionlint, DCO) and an ADR template
+  are added. The decision records moved from `docs/rfcs/adr/` to
+  `docs/adrs/`, and ADR 0004 records that agentd is AGPL-3.0-only.
+
 ## v1.35.0 — post-quantum
 
 - **TLS agrees post-quantum keys.** Every connection, in and out, now offers

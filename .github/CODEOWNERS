@@ -1,0 +1,6 @@
+# Owners review every change.
+*                       @AndriiTsok
+/.github/               @AndriiTsok
+/MODULE.bazel           @AndriiTsok
+/deny.toml              @AndriiTsok
+/LICENSE                @AndriiTsok

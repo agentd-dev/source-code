@@ -96,13 +96,14 @@ these rather than redefining them.
 
 ## Decision records
 
-Short records of decisions that cut across RFCs, in [adr/](adr/):
+Short records of decisions that cut across RFCs, in [docs/adrs/](../adrs/):
 
 | ADR | Decision | Status |
 |---|---|---|
-| [0001](adr/0001-mcp-extensions-client-side-only.md) | MCP extensions: agentd implements the client side only | Accepted (2026-10-18, the user) |
-| [0002](adr/0002-the-standards-strip-lists-what-ships.md) | The standards strip on agentd.dev lists what the release binaries speak | Accepted (2026-10-19) |
-| [0003](adr/0003-no-payment-without-a-spend-policy.md) | No payment without a spend policy | Accepted (2026-10-22: the user's RFC 0048 Q3 answer accepted payments under it; met by RFC 0049) |
+| [0001](../adrs/0001-mcp-extensions-client-side-only.md) | MCP extensions: agentd implements the client side only | Accepted (2026-10-18, the user) |
+| [0002](../adrs/0002-the-standards-strip-lists-what-ships.md) | The standards strip on agentd.dev lists what the release binaries speak | Accepted (2026-10-19) |
+| [0003](../adrs/0003-no-payment-without-a-spend-policy.md) | No payment without a spend policy | Accepted (2026-10-22: the user's RFC 0048 Q3 answer accepted payments under it; met by RFC 0049) |
+| [0004](../adrs/0004-agentd-is-agpl-3.0-only.md) | agentd is AGPL-3.0-only | Accepted (2026-12-16) |
 
 ## Supporting research (non-normative)
 

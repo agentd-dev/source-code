@@ -2006,7 +2006,7 @@ With the `x402` feature agentd pays with x402 — for HTTP resources, MCP
 tool calls and A2A peers' tasks, on EVM chains and Solana — and only
 within the spend policy of `security.payments`
 ([RFC 0049](rfcs/0049-paying-for-things.md), under
-[ADR 0003](rfcs/adr/0003-no-payment-without-a-spend-policy.md)). An agent
+[ADR 0003](adrs/0003-no-payment-without-a-spend-policy.md)). An agent
 that can pay can be talked into paying — by a prompt, a tool result or a
 server's own text — so each of ADR 0003's rules is a check agentd makes
 before anything is signed:

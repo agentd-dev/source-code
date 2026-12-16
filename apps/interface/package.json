@@ -39,7 +39,7 @@
   "devDependencies": {
     "@a2ui/react": "0.17.0",
     "@a2ui/web_core": "0.17.0",
-    "@types/node": "^22.10.0",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "ajv": "^8.20.0",

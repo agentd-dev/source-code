@@ -26,7 +26,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1 — build
 # ---------------------------------------------------------------------------
-FROM rust:1.96-bookworm AS build
+FROM rust:1.100-bookworm AS build
 
 # Capability surface is compile-time. The default build links `tls` (the
 # transport). Override to add opt-in surfaces, e.g.

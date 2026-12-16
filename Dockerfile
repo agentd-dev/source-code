@@ -80,7 +80,7 @@ ARG BUILD_INFO_FEATURES="a2a,aauth,cel,companies,config-watch,cron,decrypt,hot-r
 # The digest is the multi-arch index's, so each buildx platform resolves its
 # own image under it and a moved tag cannot change what a build compiles with.
 # 1.96 is the crates' rust-version.
-FROM rust:1.96-alpine@sha256:a41f7740f8b45d45795624eec13a8b42263cc700f19f7e4e86e04d3dda08a479 AS toolchain
+FROM rust:1.99-alpine@sha256:44819b27be4c97b0e4d7203bd2e02c4820f97700211b6a37fb4c246a2de59383 AS toolchain
 # Alpine's host target IS <arch>-unknown-linux-musl, so the release binary is
 # static (crt-static is on for musl). Building WITHOUT an explicit --target uses
 # that host target, which is exactly what each buildx platform wants — so one

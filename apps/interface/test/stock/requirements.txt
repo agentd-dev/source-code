@@ -8,5 +8,5 @@ uvicorn==0.54.0
 # (the SDK allows the vulnerable versions; pip would pick newer ones anyway,
 # and the floors make that a fact osv-scanner can check).
 anyio>=4.14.2
-certifi>=2026.10.18
+certifi>=2026.11.20
 idna>=3.15

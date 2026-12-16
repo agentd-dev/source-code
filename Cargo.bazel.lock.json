@@ -1,5 +1,5 @@
 {
-  "checksum": "a1cc27b289aab6ef7edaed9b0d1c85a6aec270795616c6402cbb6b6e7a5cd00f",
+  "checksum": "5bd240af7a29ef7706078cade9c2aa95b5a49e749c416a0631a39c62efd421ca",
   "conditions": {
     "aarch64-pc-windows-gnullvm": [],
     "aarch64-unknown-linux-gnu": [
@@ -111,7 +111,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "a2a-lf 0.4.2",
+            "id": "a2a-lf 0.4.3",
             "target": "a2a"
           },
           {
@@ -198,7 +198,7 @@
       ],
       "version": "0.2.9"
     },
-    "a2a-lf 0.4.2": {
+    "a2a-lf 0.4.3": {
       "common_attrs": {
         "deps": [
           {
@@ -237,8 +237,8 @@
       "package_url": "https://github.com/a2aproject/a2a-rs",
       "repository": {
         "Http": {
-          "sha256": "c9bdc39f79399c01ec4df5da3b653e31b3bac52214ca3d8331d6f059c273b5b8",
-          "url": "https://static.crates.io/crates/a2a-lf/0.4.2/download"
+          "sha256": "f28300b03cd5de82c7d2547ea6afa43c59ad435ac91f69fbfffbe7442d52dab0",
+          "url": "https://static.crates.io/crates/a2a-lf/0.4.3/download"
         }
       },
       "targets": [
@@ -249,7 +249,7 @@
           }
         }
       ],
-      "version": "0.4.2"
+      "version": "0.4.3"
     },
     "a2a-pb 0.3.2": {
       "build_script_attrs": {
@@ -277,7 +277,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "a2a-lf 0.4.2",
+            "id": "a2a-lf 0.4.3",
             "target": "a2a"
           },
           {
@@ -351,11 +351,119 @@
       ],
       "version": "0.3.2"
     },
+    "a2a-pb 0.4.0": {
+      "build_script_attrs": {
+        "build_script_env": {
+          "PROTOC": "$(execpath @crates__protoc-bin-vendored-linux-x86_64-3.2.0//:bin/protoc)"
+        },
+        "data": [
+          "@crates__protoc-bin-vendored-linux-x86_64-3.2.0//:bin/protoc"
+        ],
+        "deps": [
+          {
+            "id": "pbjson-build 0.9.0",
+            "target": "pbjson_build"
+          },
+          {
+            "id": "prost 0.14.4",
+            "target": "prost"
+          },
+          {
+            "id": "prost-types 0.14.4",
+            "target": "prost_types"
+          },
+          {
+            "id": "protoc-bin-vendored 3.2.0",
+            "target": "protoc_bin_vendored"
+          },
+          {
+            "id": "tonic-prost-build 0.14.6",
+            "target": "tonic_prost_build"
+          }
+        ]
+      },
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "a2a-lf 0.4.3",
+            "target": "a2a"
+          },
+          {
+            "id": "chrono 0.4.45",
+            "target": "chrono"
+          },
+          {
+            "id": "pbjson 0.9.0",
+            "target": "pbjson"
+          },
+          {
+            "id": "pbjson-types 0.9.0",
+            "target": "pbjson_types"
+          },
+          {
+            "id": "prost 0.14.4",
+            "target": "prost"
+          },
+          {
+            "id": "prost-types 0.14.4",
+            "target": "prost_types"
+          },
+          {
+            "id": "serde 1.0.228",
+            "target": "serde"
+          },
+          {
+            "id": "serde_json 1.0.157",
+            "target": "serde_json"
+          },
+          {
+            "id": "tonic 0.14.6",
+            "target": "tonic"
+          },
+          {
+            "id": "tonic-prost 0.14.6",
+            "target": "tonic_prost"
+          }
+        ],
+        "edition": "2024",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "a2a_pb",
+      "license": "Apache-2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "name": "a2a-pb",
+      "package_url": "https://github.com/a2aproject/a2a-rs",
+      "repository": {
+        "Http": {
+          "sha256": "331267ee0dafe9e24927cbeb8bea39f88d77ff80c8e17db8de382956be5344c7",
+          "url": "https://static.crates.io/crates/a2a-pb/0.4.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "a2a_pb",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "0.4.0"
+    },
     "a2a-server-lf 0.5.3": {
       "common_attrs": {
         "deps": [
           {
-            "id": "a2a-lf 0.4.2",
+            "id": "a2a-lf 0.4.3",
             "target": "a2a"
           },
           {
@@ -600,11 +708,11 @@
             },
             {
               "alias": "a2a_types",
-              "id": "a2a-lf 0.4.2",
+              "id": "a2a-lf 0.4.3",
               "target": "a2a"
             },
             {
-              "id": "a2a-pb 0.3.2",
+              "id": "a2a-pb 0.4.0",
               "target": "a2a_pb"
             },
             {
@@ -3188,7 +3296,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -8938,7 +9046,7 @@
                 "target": "errno"
               },
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -9238,7 +9346,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -10894,7 +11002,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -13332,7 +13440,7 @@
           "selects": {
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -15006,8 +15114,8 @@
   },
   "direct_deps": [
     "a2a-client-lf 0.2.9",
-    "a2a-lf 0.4.2",
-    "a2a-pb 0.3.2",
+    "a2a-lf 0.4.3",
+    "a2a-pb 0.4.0",
     "a2a-server-lf 0.5.3",
     "async-trait 0.1.92",
     "aws-lc-rs 1.20.0",

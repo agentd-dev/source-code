@@ -43,7 +43,7 @@ rmcp = { version = "3.11", default-features = false, features = [
 # The SDK's transport is generic over an HTTP client; agentd supplies its own
 # (`rmcp_transport`), so these are the pieces that seam needs: the SSE event type
 # it yields, stream combinators, a channel-as-stream, and an error type.
-sse-stream = { version = "0.2" }
+sse-stream = { version = "0.3" }
 futures = { version = "0.3", default-features = false, features = ["std"] }
 tokio-stream = { version = "0.1" }
 thiserror = { version = "2" }

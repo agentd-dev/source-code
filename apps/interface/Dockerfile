@@ -13,7 +13,7 @@
 #   docker run --rm -p 8080:8080 agentd-ui
 #   docker run --rm -p 8080:8080 -e AGENTD_UI_MEDIA_ORIGINS=https://cdn.example.com agentd-ui
 
-FROM node:22-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /src
 # Install with the lockfile so a build is reproducible from the committed tree.
 COPY package.json package-lock.json ./

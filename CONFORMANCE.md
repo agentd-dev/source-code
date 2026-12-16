@@ -387,7 +387,11 @@ cargo run  -p agentd-conformance -- --json   # the machine-readable record
 ```
 
 The suite builds the agentd binary itself, so no prior `cargo build` is needed.
-CI runs it as part of `cargo test --workspace --all-features`.
+CI runs it as part of `cargo test --workspace --all-features`. To drive a
+binary built elsewhere, name it in `AGENTD_CONFORMANCE_BIN`; it needs at least
+the features the suite builds with (`a2a,cron,cel,internal-mocks,oauth,`
+`companies,xaa,hot-reload,exec,x402,wimse`). `bazel test //e2e/conformance/...`
+passes its own build that way.
 
 ## The Personal Agent Protocol draft
 

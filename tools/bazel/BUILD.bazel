@@ -1,0 +1,12 @@
+# Shared Starlark for agentd's BUILD files (defs.bzl). The features crate
+# beside it is cargo-only: see features/Cargo.toml.
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["defs.bzl"])
+
+# Every file here, for the tests that read the workspace's manifests.
+filegroup(
+    name = "all_files",
+    srcs = glob(["**"]),
+)

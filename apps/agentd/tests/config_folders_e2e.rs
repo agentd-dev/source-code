@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 
 /// Run agentd in `cwd` with a controlled HOME and no inherited config env.
 fn run_in(cwd: &Path, home: &Path, args: &[&str]) -> (Option<i32>, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_agentd"))
+    let out = Command::new(std::path::absolute(env!("CARGO_BIN_EXE_agentd")).unwrap())
         .args(args)
         .current_dir(cwd)
         .env_remove("AGENTD_CONFIG")
@@ -711,14 +711,15 @@ fn a_resolvable_credential_reference_validates() {
         "agent: { name: c, instruction: x }\nstore: { kind: memory }\nintelligence: { endpoints: \"https://x/v1\", model: m, token: \"{{secret:PRESENT_ONE}}\" }\n",
     )
     .unwrap();
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_agentd"))
-        .args(["-c", "c.yml", "--validate-config"])
-        .current_dir(&work)
-        .env_remove("AGENTD_CONFIG")
-        .env("HOME", &home)
-        .env("PRESENT_ONE", "a-value")
-        .output()
-        .expect("run");
+    let out =
+        std::process::Command::new(std::path::absolute(env!("CARGO_BIN_EXE_agentd")).unwrap())
+            .args(["-c", "c.yml", "--validate-config"])
+            .current_dir(&work)
+            .env_remove("AGENTD_CONFIG")
+            .env("HOME", &home)
+            .env("PRESENT_ONE", "a-value")
+            .output()
+            .expect("run");
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -752,14 +753,15 @@ workflows:
       f: { kind: finish, depends_on: [h], status: completed }
 "#;
     std::fs::write(work.join("c.yml"), cfg).unwrap();
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_agentd"))
-        .args(["-c", "c.yml", "--validate-config"])
-        .current_dir(&work)
-        .env_remove("AGENTD_CONFIG")
-        .env("HOME", &home)
-        .env("HOOKSEC", "s")
-        .output()
-        .expect("run");
+    let out =
+        std::process::Command::new(std::path::absolute(env!("CARGO_BIN_EXE_agentd")).unwrap())
+            .args(["-c", "c.yml", "--validate-config"])
+            .current_dir(&work)
+            .env_remove("AGENTD_CONFIG")
+            .env("HOME", &home)
+            .env("HOOKSEC", "s")
+            .output()
+            .expect("run");
     let log = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{log}");
     assert!(
@@ -771,14 +773,15 @@ workflows:
     // digest, it does not make the knob unusable.
     for algo in ["sha256", "SHA256"] {
         std::fs::write(work.join("c.yml"), cfg.replace("sha512", algo)).unwrap();
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_agentd"))
-            .args(["-c", "c.yml", "--validate-config"])
-            .current_dir(&work)
-            .env_remove("AGENTD_CONFIG")
-            .env("HOME", &home)
-            .env("HOOKSEC", "s")
-            .output()
-            .expect("run");
+        let out =
+            std::process::Command::new(std::path::absolute(env!("CARGO_BIN_EXE_agentd")).unwrap())
+                .args(["-c", "c.yml", "--validate-config"])
+                .current_dir(&work)
+                .env_remove("AGENTD_CONFIG")
+                .env("HOME", &home)
+                .env("HOOKSEC", "s")
+                .output()
+                .expect("run");
         assert_eq!(
             out.status.code(),
             Some(0),

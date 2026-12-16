@@ -44,12 +44,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn workspace() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    std::path::absolute(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap()
 }
 
 /// The top-level keys of agentd's configuration, from its own schema.
 fn config_keys() -> BTreeSet<String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_agentd"))
+    let out = Command::new(std::path::absolute(env!("CARGO_BIN_EXE_agentd")).unwrap())
         .arg("--config-schema")
         .output()
         .expect("schema");
@@ -151,7 +151,7 @@ fn every_complete_configuration_sample_in_the_docs_loads() {
         }
         let cfg = dir.join("agentd.yaml");
         std::fs::write(&cfg, &body).unwrap();
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_agentd"));
+        let mut cmd = Command::new(std::path::absolute(env!("CARGO_BIN_EXE_agentd")).unwrap());
         cmd.args(["--validate-config", "--config"])
             .arg(&cfg)
             .current_dir(&dir)

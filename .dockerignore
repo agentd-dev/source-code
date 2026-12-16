@@ -9,3 +9,10 @@ dist/
 *.tar.gz
 *.zip
 **/*.log
+# The image builds with the rust image's own toolchain (Dockerfile: the
+# toolchain stage), offline in the published builder. rust-toolchain.toml
+# pins the toolchain for cargo and Bazel outside it; inside, rustup would
+# try to download that one instead.
+rust-toolchain.toml
+# Bazel's output links.
+bazel-*

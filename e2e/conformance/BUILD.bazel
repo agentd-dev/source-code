@@ -1,0 +1,108 @@
+# agentd-conformance: the black-box suite. It knows agentd only through the
+# binary, which it is handed here (AGENTD_CONFORMANCE_BIN) instead of
+# building it with cargo. Third-party deps come from Cargo.toml through
+# crate_universe.
+
+load("@crates//:defs.bzl", "aliases", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# The crate's version, as Cargo.toml has it (CARGO_PKG_VERSION).
+# release_matrix.rs holds the two equal.
+VERSION = "1.8.0"
+
+
+exports_files(["Cargo.toml"])
+
+# Every file of the crate, for tests that read across the repository.
+filegroup(
+    name = "all_files",
+    srcs = glob(["**"]),
+)
+
+rust_library(
+    name = "agentd_conformance",
+    version = VERSION,
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/main.rs"],
+    ),
+    aliases = aliases(),
+    # #[path] modules and include_str! files from agentd-core's tree.
+    compile_data = [
+        "//libs/core:embedded",
+        "//libs/core:srcs",
+    ],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    # The harness finds its TLS fixtures from CARGO_MANIFEST_DIR at run
+    # time, from the runfiles root. Its fallback builds agentd with cargo;
+    # under Bazel AGENTD_CONFORMANCE_BIN is always set, so that never runs.
+    rustc_env = {
+        "CARGO": "cargo",
+        "CARGO_MANIFEST_DIR": "e2e/conformance",
+    },
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    deps = ["//libs/net"] + all_crate_deps(normal = True),
+)
+
+rust_binary(
+    name = "agentd-conformance",
+    version = VERSION,
+    srcs = ["src/main.rs"],
+    aliases = aliases(),
+    edition = "2024",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    deps = [":agentd_conformance"] + all_crate_deps(normal = True),
+)
+
+CONFORMANCE_DATA = [
+    "//apps/agentd",
+    "//libs/core:all_files",
+    "//libs/net:all_files",
+]
+
+rust_test(
+    name = "unit",
+    size = "medium",
+    crate = ":agentd_conformance",
+    # The unit tests hold CONFORMANCE.md and the README to the checks.
+    compile_data = [
+        "README.md",
+        "//:CONFORMANCE.md",
+        "//libs/core:embedded",
+        "//libs/core:srcs",
+    ],
+    data = CONFORMANCE_DATA,
+    env = {"AGENTD_CONFORMANCE_BIN": "$(rootpath //apps/agentd)"},
+    rustc_env = {
+        "CARGO": "cargo",
+        "CARGO_MANIFEST_DIR": "e2e/conformance",
+    },
+    deps = all_crate_deps(normal_dev = True),
+)
+
+# One #[test] per family; each family starts agentd processes of its own.
+rust_test(
+    name = "conformance",
+    size = "large",
+    srcs = ["tests/conformance.rs"],
+    aliases = aliases(),
+    crate_root = "tests/conformance.rs",
+    data = CONFORMANCE_DATA,
+    edition = "2024",
+    env = {"AGENTD_CONFORMANCE_BIN": "$(rootpath //apps/agentd)"},
+    proc_macro_deps = all_crate_deps(proc_macro = True, proc_macro_dev = True),
+    rustc_env = {
+        "CARGO": "cargo",
+        "CARGO_MANIFEST_DIR": "e2e/conformance",
+    },
+    # The `exec` check runs beside a delegation as root.
+    tags = ["no-sandbox"],
+    version = VERSION,
+    deps = [":agentd_conformance"] + all_crate_deps(
+        normal = True,
+        normal_dev = True,
+    ),
+)

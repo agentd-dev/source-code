@@ -69,7 +69,7 @@ fn config(ws: &Path) -> String {
 fn run(dir: &Path, cfg: &str, cwd: &Path) -> (Option<i32>, String) {
     let path = dir.join("c.yaml");
     std::fs::write(&path, cfg).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_agentd"))
+    let out = Command::new(std::path::absolute(env!("CARGO_BIN_EXE_agentd")).unwrap())
         .args(["--config", &path.display().to_string()])
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -148,7 +148,7 @@ fn a_template_that_drops_the_files_warns() {
         ),
     )
     .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_agentd"))
+    let out = Command::new(std::path::absolute(env!("CARGO_BIN_EXE_agentd")).unwrap())
         .args(["--config", &path.display().to_string(), "--validate-config"])
         .output()
         .unwrap();
@@ -220,7 +220,7 @@ fn a_reload_reads_the_files_again() {
         }
     }
     let mut child = Daemon(
-        Command::new(env!("CARGO_BIN_EXE_agentd"))
+        Command::new(std::path::absolute(env!("CARGO_BIN_EXE_agentd")).unwrap())
             .args(["--config", &path.display().to_string()])
             .current_dir(&ws)
             .stdin(Stdio::null())

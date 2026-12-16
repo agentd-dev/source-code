@@ -1,0 +1,101 @@
+# agentd-cli: the `agentd` binary (CLI, daemon and subagent re-exec in one).
+# Built here with every feature, as the tests and `cargo test --all-features`
+# build it. Third-party deps come from Cargo.toml through crate_universe.
+
+load("@crates//:defs.bzl", "aliases", "all_crate_deps")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
+load("//tools/bazel:defs.bzl", "ALL_FEATURES", "RELEASE_FEATURES", "integration_tests")
+
+package(default_visibility = ["//visibility:public"])
+
+# The crate's version, as Cargo.toml has it (CARGO_PKG_VERSION).
+# release_matrix.rs holds the two equal.
+VERSION = "1.35.0"
+
+
+exports_files(["Cargo.toml"])
+
+# Every file of the crate, for tests that read across the repository.
+filegroup(
+    name = "all_files",
+    srcs = glob(["**"]),
+)
+
+# build.rs: the target triple and the compiler that --build-info reports.
+cargo_build_script(
+    name = "build_script",
+    srcs = ["build.rs"],
+    edition = "2024",
+)
+
+rust_binary(
+    name = "agentd",
+    version = VERSION,
+    srcs = glob(["src/**/*.rs"]),
+    aliases = aliases(),
+    crate_features = ALL_FEATURES,
+    edition = "2024",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    deps = [
+        ":build_script",
+        "//libs/core:agentd",
+    ] + all_crate_deps(normal = True),
+)
+
+# The release binary: release.yml's features. Build it static with its
+# platform config, for example:
+#   bazel build //apps/agentd:agentd_release --config=release \
+#     --config=x86_64-unknown-linux-musl
+rust_binary(
+    name = "agentd_release",
+    version = VERSION,
+    srcs = glob(["src/**/*.rs"]),
+    aliases = aliases(),
+    crate_features = RELEASE_FEATURES,
+    crate_name = "agentd",
+    edition = "2024",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    deps = [
+        ":build_script",
+        "//libs/core:agentd_release",
+    ] + all_crate_deps(normal = True),
+)
+
+REPO_DATA = [
+    "//:repo_files",
+    "//apps/agentd:all_files",
+    "//e2e/conformance:all_files",
+    "//libs/core:all_files",
+    "//libs/mcp:all_files",
+    "//libs/net:all_files",
+    "//tools/bazel:all_files",
+]
+
+rust_test(
+    name = "unit",
+    size = "medium",
+    crate = ":agentd",
+    crate_features = ALL_FEATURES,
+    data = REPO_DATA,
+    rustc_env = {"CARGO_MANIFEST_DIR": "apps/agentd"},
+    deps = all_crate_deps(normal_dev = True),
+)
+
+# The e2e suite drives the real binary (CARGO_BIN_EXE_agentd). Some tests
+# set the worker uid and chown as real root, which the sandbox's user
+# namespace refuses.
+integration_tests(
+    package = "apps/agentd",
+    version = VERSION,
+    crate_features = ALL_FEATURES,
+    data = REPO_DATA + [":agentd"],
+    rustc_env = {"CARGO_BIN_EXE_agentd": "$(rootpath :agentd)"},
+    shared = glob(["tests/common/**/*.rs"]),
+    tags = ["no-sandbox"],
+    deps = [
+        "//libs/core:agentd",
+        "//libs/mcp",
+        "//libs/net",
+    ],
+)

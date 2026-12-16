@@ -17,3 +17,7 @@ __pycache__/
 
 # Copied in at site-build time from the repo-root installer (single source of truth).
 apps/site/public/install.sh
+
+# Bazel
+/bazel-*
+.bazelrc.user

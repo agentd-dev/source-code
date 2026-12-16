@@ -135,6 +135,38 @@ jobs:
           install -m 0755 "$RUNNER_TEMP/${name}/cargo-deny" "$HOME/.cargo/bin/cargo-deny"
       - run: cargo deny check
 
+  # The Bazel build (MODULE.bazel, practice §4): every test target, clippy
+  # and rustfmt through the rules_rust aspects, and the static x86_64 musl
+  # release binary, which is checked for what it claims to be. bazelisk is
+  # on the runner; .bazelversion picks Bazel. The disk cache is keyed on
+  # the lock files, so a dependency change starts it fresh.
+  bazel:
+    runs-on: ubuntu-latest
+    steps:
+      - name: room on the runner's disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-${{ hashFiles('MODULE.bazel.lock', 'Cargo.bazel.lock.json', '.bazelversion') }}
+          restore-keys: bazel-
+      - name: test
+        run: bazel test //... --config=ci --disk_cache=~/.cache/bazel-disk
+      - name: clippy and rustfmt
+        run: bazel build //... --config=ci --config=lint --config=fmt --disk_cache=~/.cache/bazel-disk
+      - name: the static release binary
+        run: |
+          bazel build //apps/agentd:agentd_release --config=ci --config=release \
+            --config=x86_64-unknown-linux-musl --disk_cache=~/.cache/bazel-disk
+          bin=$(bazel cquery //apps/agentd:agentd_release --config=release \
+            --config=x86_64-unknown-linux-musl --output=files 2>/dev/null)
+          file "$bin"
+          file "$bin" | grep -q 'x86-64.*static' || { echo "::error::not a static x86-64 binary"; exit 1; }
+          "$bin" --build-info | grep -q '"target": "x86_64-unknown-linux-musl"'
+
   # The display clients (apps/interface/): a separate Node package, gated on every
   # push like the daemon — a change on either side of the wire can break the
   # other, so neither side's gate is filtered to its own paths. Build first:

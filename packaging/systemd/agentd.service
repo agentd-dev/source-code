@@ -13,7 +13,7 @@ RestartSec=5s
 
 # Graceful shutdown. TimeoutStopSec MUST exceed agentd's --drain-timeout
 # (default 25s) or systemd will SIGKILL mid-drain and in-flight work errors;
-# a clean drain exits 0, an overrun is the OS-set 143 (rfcs/0011 §5).
+# a clean drain exits 0, an overrun is the OS-set 143 (docs/rfcs/0011 §5).
 KillSignal=SIGTERM
 TimeoutStopSec=60s
 

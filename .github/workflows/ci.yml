@@ -52,7 +52,7 @@ jobs:
           path: .spec-upstream
       - run: echo "INSTRUCTION_SPEC_REPO=$GITHUB_WORKSPACE/.spec-upstream" >> "$GITHUB_ENV"
       # The Personal Agent Protocol draft, at the commit its vendored copy
-      # was taken from (crates/agentd/tests/companies/vendor/PIN), for the
+      # was taken from (libs/core/tests/companies/vendor/PIN), for the
       # same reason. The ref moves only with a re-pin, in the same commit as
       # the PIN; a test holds the two equal.
       - uses: actions/checkout@v4
@@ -100,10 +100,10 @@ jobs:
         run: |
           cargo build -p agentd-cli --all-features
           ./scripts/gen-schemas.sh
-          stale=$(git status --porcelain -- web/public/schema web/lib/workflow-nodes.json web/public/a2a web/lib/extensions.json)
+          stale=$(git status --porcelain -- apps/site/public/schema apps/site/lib/workflow-nodes.json apps/site/public/a2a apps/site/lib/extensions.json)
           if [ -n "$stale" ]; then
             echo "$stale"
-            git diff -- web/public/schema web/lib/workflow-nodes.json web/public/a2a web/lib/extensions.json
+            git diff -- apps/site/public/schema apps/site/lib/workflow-nodes.json apps/site/public/a2a apps/site/lib/extensions.json
             echo "::error::the published schemas are stale — run ./scripts/gen-schemas.sh and commit"
             exit 1
           fi
@@ -114,7 +114,7 @@ jobs:
   # checksum-verified cargo-deny release rather than cargo-deny-action: the
   # action floats with its major tag and defaults to `--all-features`, so CI
   # would judge a different graph, with a different cargo-deny, than
-  # `scripts/ci-gate.sh` does locally. Both run the same
+  # `tools/ci/ci-gate.sh` does locally. Both run the same
   # command line, and ci-gate.sh reads CARGO_DENY_VERSION from here and says
   # when the local cargo-deny is another version.
   deny:
@@ -135,7 +135,7 @@ jobs:
           install -m 0755 "$RUNNER_TEMP/${name}/cargo-deny" "$HOME/.cargo/bin/cargo-deny"
       - run: cargo deny check
 
-  # The display clients (interface/): a separate Node package, gated on every
+  # The display clients (apps/interface/): a separate Node package, gated on every
   # push like the daemon — a change on either side of the wire can break the
   # other, so neither side's gate is filtered to its own paths. Build first:
   # the tests import the compiled dist/, which a fresh checkout lacks. The
@@ -148,14 +148,14 @@ jobs:
         node: [20, 22]
     defaults:
       run:
-        working-directory: interface
+        working-directory: apps/interface
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-          cache-dependency-path: interface/package-lock.json
+          cache-dependency-path: apps/interface/package-lock.json
       - run: npm ci
       - run: npm run build
       - run: npm run typecheck
@@ -180,32 +180,32 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: interface/package-lock.json
+          cache-dependency-path: apps/interface/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: interface/test/stock/requirements.txt
-      - run: pip install -r interface/test/stock/requirements.txt
+          cache-dependency-path: apps/interface/test/stock/requirements.txt
+      - run: pip install -r apps/interface/test/stock/requirements.txt
       - run: cargo build -p agentd-cli --features a2a,internal-mocks
       - run: npm ci
-        working-directory: interface
+        working-directory: apps/interface
       - run: npm run build
-        working-directory: interface
+        working-directory: apps/interface
       - name: the published extension files
         run: node --test test/contract.test.mjs
-        working-directory: interface
+        working-directory: apps/interface
       - name: interop with the official A2A SDK
         if: ${{ !cancelled() }}
         run: npm run test:stock
-        working-directory: interface
+        working-directory: apps/interface
         env:
           AGENTD_E2E_BIN: ${{ github.workspace }}/target/debug/agentd
           AGENTD_STOCK_PYTHON: python
       - name: the TypeScript client against the real daemon
         if: ${{ !cancelled() }}
         run: npm run test:live
-        working-directory: interface
+        working-directory: apps/interface
         env:
           AGENTD_E2E_BIN: ${{ github.workspace }}/target/debug/agentd
 

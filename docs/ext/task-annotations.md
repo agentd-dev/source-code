@@ -99,4 +99,4 @@ The bundle at
 validates the object under `metadata[<URI>]` at its root.
 `agentd --extension-schema task-annotations` prints it, and CI fails when the
 published copy differs. Golden examples are published beside it under
-[`examples/`](https://github.com/agentd-dev/source-code/tree/main/web/public/a2a/ext/task-annotations/examples).
+[`examples/`](https://github.com/agentd-dev/source-code/tree/main/apps/site/public/a2a/ext/task-annotations/examples).

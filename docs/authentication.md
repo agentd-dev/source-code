@@ -565,7 +565,7 @@ naming the wait, and a device-login poll waits it out.
 image carry it since v1.21.0, and it acts only once you set `security.experimental.id_jag: true`. ID-JAG is
 an IETF draft (draft-ietf-oauth-identity-assertion-authz-grant-04) and MCP's
 Enterprise-Managed Authorization extension is young; agentd follows both as
-they stand ([RFC 0044](../rfcs/0044-enterprise-managed-authorization.md)).
+they stand ([RFC 0044](rfcs/0044-enterprise-managed-authorization.md)).
 A build from source needs `xaa` and `a2a`.
 
 With it, agentd acts **for each enrolled person** at an MCP server, with a

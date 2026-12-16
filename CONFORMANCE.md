@@ -3,7 +3,7 @@
 agentd's conformance is judged by **behaviour**, against the specifications and
 the documented contracts it serves — never by agreeing with its own types. The
 evidence is the black-box suite in
-[`crates/agentd-conformance`](crates/agentd-conformance): it knows agentd only
+[`e2e/conformance`](e2e/conformance): it knows agentd only
 as a binary, drives the real process over its public surfaces, and never links
 the agentd library, so a regression in what a caller sees fails a check even
 when the implementation's own unit tests still agree with themselves.
@@ -26,7 +26,7 @@ draft, agentd acting for an enrolled person through their IdP
 over HTTP, MCP and A2A, on EVM and Solana — within ADR 0003's spend policy —
 and WIMSE workloads authenticating to the listener.
 Every check is
-registered in [`src/checks/`](crates/agentd-conformance/src/checks) as a
+registered in [`src/checks/`](e2e/conformance/src/checks) as a
 `Check { id, category, desc, run }`, which both the test harness and the report
 runner pick up; the tables below are those registrations, and a unit test of
 the suite fails when a row here differs from the check it names, or names one
@@ -393,13 +393,13 @@ CI runs it as part of `cargo test --workspace --all-features`.
 
 agentd's Personal Agent role under the
 [Personal Agent Protocol](https://personalagentprotocol.org) draft 0.1
-([RFC 0047](rfcs/0047-acting-at-companies-for-a-person.md)) is built against
+([RFC 0047](docs/rfcs/0047-acting-at-companies-for-a-person.md)) is built against
 one revision of the draft, commit `95fcbf2` of its repository: the draft moves
 without a version signal, so agentd follows one revision until it is
 deliberately re-pinned. The
 draft's specification, Operations extension and guides pages and the 19 JSON
 Schemas of its Company kit are vendored, verbatim, under
-[`crates/agentd/tests/companies/vendor/`](crates/agentd/tests/companies/vendor),
+[`libs/core/tests/companies/vendor/`](libs/core/tests/companies/vendor),
 with the `PIN` that names the commit and the Apache-2.0 licence they are
 published under. A drift test compares them, byte for byte, with a checkout of
 that commit, which CI makes.

@@ -149,4 +149,4 @@ validates a frame, the `result` of each SSE event, at its root:
 table the feed's push is checked against, and CI fails when the published copy
 differs from it. Golden frames, each valid against the bundle, are published
 beside it under
-[`examples/`](https://github.com/agentd-dev/source-code/tree/main/web/public/a2a/ext/events/examples).
+[`examples/`](https://github.com/agentd-dev/source-code/tree/main/apps/site/public/a2a/ext/events/examples).

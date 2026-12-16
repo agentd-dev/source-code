@@ -33,27 +33,27 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: interface/package-lock.json
+          cache-dependency-path: apps/interface/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: interface/test/stock/requirements.txt
-      - run: pip install -r interface/test/stock/requirements.txt
+          cache-dependency-path: apps/interface/test/stock/requirements.txt
+      - run: pip install -r apps/interface/test/stock/requirements.txt
       - run: cargo build -p agentd-cli --features a2a,internal-mocks
       - run: npm ci
-        working-directory: interface
+        working-directory: apps/interface
       - run: npm run build
-        working-directory: interface
+        working-directory: apps/interface
       - run: node --test test/contract.test.mjs
-        working-directory: interface
+        working-directory: apps/interface
       - run: npm run test:stock
-        working-directory: interface
+        working-directory: apps/interface
         env:
           AGENTD_E2E_BIN: ${{ github.workspace }}/target/debug/agentd
           AGENTD_STOCK_PYTHON: python
       - run: npm run test:live
-        working-directory: interface
+        working-directory: apps/interface
         env:
           AGENTD_E2E_BIN: ${{ github.workspace }}/target/debug/agentd
 
@@ -70,38 +70,38 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
           cache: npm
-          cache-dependency-path: interface/package-lock.json
+          cache-dependency-path: apps/interface/package-lock.json
 
       - run: npm ci
-        working-directory: interface
+        working-directory: apps/interface
       - run: npm run build
-        working-directory: interface
+        working-directory: apps/interface
       - run: npm run typecheck
-        working-directory: interface
+        working-directory: apps/interface
       - run: npm test
-        working-directory: interface
+        working-directory: apps/interface
 
       # A tag publishes exactly what it says: refuse a mismatch rather than
       # shipping a version nobody asked for.
       - name: Check the tag matches package.json
         if: startsWith(github.ref, 'refs/tags/v')
-        working-directory: interface
+        working-directory: apps/interface
         run: |
           pkg=$(node -p "require('./package.json').version")
           tag="${GITHUB_REF_NAME#v}"
           if [ "$pkg" != "$tag" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} does not match interface/package.json version ${pkg}"
+            echo "::error::tag ${GITHUB_REF_NAME} does not match apps/interface/package.json version ${pkg}"
             exit 1
           fi
           echo "publishing @agentd-dev/cli@${pkg}"
 
       - name: Pack (always — the tarball is the artifact under review)
-        working-directory: interface
+        working-directory: apps/interface
         run: npm pack --pack-destination "$RUNNER_TEMP"
 
       - name: Publish
         if: github.event_name == 'push' || inputs.dry_run == false
-        working-directory: interface
+        working-directory: apps/interface
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish --access public --provenance

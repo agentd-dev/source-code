@@ -1302,7 +1302,7 @@ For every skill, from any origin:
 - **It grants nothing.** `allowed-tools` and every frontmatter field beyond
   `name`, `description`, `license`, `compatibility` and `metadata` are
   ignored. A skill never adds a tool, a server or a permission.
-- **Nothing in it runs.** `scripts/` are files: `skills.read` returns their
+- **Nothing in it runs.** `tools/ci/` are files: `skills.read` returns their
   text.
 - **A name is not an identity.** A server's skill is known by its server and
   its URI. A name two origins hold resolves to neither: a reference names
@@ -1327,7 +1327,7 @@ Server skill content is held in memory only, never written to disk.
 
 With the `companies` feature agentd acts at Companies for one person under
 the Personal Agent Protocol draft
-([RFC 0047](../rfcs/0047-acting-at-companies-for-a-person.md)). What holds:
+([RFC 0047](rfcs/0047-acting-at-companies-for-a-person.md)). What holds:
 
 - **Custody.** The client key, the DPoP keys and every Session and Bearer
   token live in the supervisor. No turn worker, subagent or instance child is
@@ -1520,7 +1520,7 @@ What does not:
 
 With the `xaa` feature agentd acts for each enrolled person at MCP servers
 through their enterprise IdP: ID-JAG and MCP's Enterprise-Managed
-Authorization ([RFC 0044](../rfcs/0044-enterprise-managed-authorization.md),
+Authorization ([RFC 0044](rfcs/0044-enterprise-managed-authorization.md),
 [Enterprise-managed authorization](authentication.md#enterprise-managed-authorization)).
 What holds:
 
@@ -2005,8 +2005,8 @@ refuses.
 With the `x402` feature agentd pays with x402 — for HTTP resources, MCP
 tool calls and A2A peers' tasks, on EVM chains and Solana — and only
 within the spend policy of `security.payments`
-([RFC 0049](../rfcs/0049-paying-for-things.md), under
-[ADR 0003](../rfcs/adr/0003-no-payment-without-a-spend-policy.md)). An agent
+([RFC 0049](rfcs/0049-paying-for-things.md), under
+[ADR 0003](rfcs/adr/0003-no-payment-without-a-spend-policy.md)). An agent
 that can pay can be talked into paying — by a prompt, a tool result or a
 server's own text — so each of ADR 0003's rules is a check agentd makes
 before anything is signed:

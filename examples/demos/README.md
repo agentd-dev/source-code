@@ -67,7 +67,7 @@ the limit is released by a person's answer and nothing else.
 - **The TUI**, `agentd-tui` from `@agentd-dev/cli`. From this repository:
 
   ```sh
-  (cd interface && npm ci && npm run build:node)   # then: node interface/dist/tui/cli.js
+  (cd apps/interface && npm ci && npm run build:node)   # then: node apps/interface/dist/tui/cli.js
   ```
 
   or `npm install -g @agentd-dev/cli`, which puts `agentd-tui` on `PATH`.
@@ -195,7 +195,7 @@ tail -f "$AGENTD_DEMO_HOME/ap-agent.log" | grep --line-buffered -E \
 ```sh
 . examples/demos/env.sh
 tmux new-session -s ap-tui -x 120 -y 32 \
-  "node interface/dist/tui/cli.js --endpoint http://127.0.0.1:8420 --bearer-file $AGENTD_DEMO_HOME/tokens/controller.token"
+  "node apps/interface/dist/tui/cli.js --endpoint http://127.0.0.1:8420 --bearer-file $AGENTD_DEMO_HOME/tokens/controller.token"
 ```
 
 For the CFO beat, a second TUI with `--bearer-file $AGENTD_DEMO_HOME/tokens/cfo.token`.
@@ -261,7 +261,7 @@ agentd -c examples/demos/close-agent.yaml 2> >(tee "$AGENTD_DEMO_HOME/close-agen
 # 4. the controller's TUI, on the close agent (120x32)
 . examples/demos/env.sh
 tmux new-session -s close-tui -x 120 -y 32 \
-  "node interface/dist/tui/cli.js --endpoint http://127.0.0.1:8421 --bearer-file $AGENTD_DEMO_HOME/tokens/controller.token"
+  "node apps/interface/dist/tui/cli.js --endpoint http://127.0.0.1:8421 --bearer-file $AGENTD_DEMO_HOME/tokens/controller.token"
 
 # 5. the presenter
 node examples/demos/standins/control.mjs bankline --count 4   # BL-0904..0907 land, one update
@@ -558,7 +558,7 @@ The TUI, on camera at 120x32:
 ```sh
 . examples/demos/env.sh
 tmux new-session -d -s coder -x 120 -y 32 \
-  "node interface/dist/tui/cli.js --endpoint http://127.0.0.1:8440 --bearer-file $AGENTD_DEMO_HOME/tokens/engineer.token"
+  "node apps/interface/dist/tui/cli.js --endpoint http://127.0.0.1:8440 --bearer-file $AGENTD_DEMO_HOME/tokens/engineer.token"
 tmux set-option -t coder window-size manual && tmux attach -t coder
 ```
 
@@ -663,7 +663,7 @@ agentd -c examples/demos/home.yaml 2> >(tee "$AGENTD_DEMO_HOME/home-climate.log"
 
 # 3. Nataliia's TUI, on camera at 120x32
 tmux new-session -d -s home -x 120 -y 32 \
-  "node interface/dist/tui/cli.js --endpoint http://127.0.0.1:8450 --bearer-file $AGENTD_DEMO_HOME/tokens/nataliia.token"
+  "node apps/interface/dist/tui/cli.js --endpoint http://127.0.0.1:8450 --bearer-file $AGENTD_DEMO_HOME/tokens/nataliia.token"
 tmux set-option -t home window-size manual && tmux attach -t home
 
 # 4. the presenter
@@ -702,7 +702,7 @@ columns by 32 rows, give it a terminal of exactly that size:
   attach:
 
   ```sh
-  tmux new-session -d -s ap-tui -x 120 -y 32 "node interface/dist/tui/cli.js …"
+  tmux new-session -d -s ap-tui -x 120 -y 32 "node apps/interface/dist/tui/cli.js …"
   tmux set-option -t ap-tui window-size manual
   tmux attach -t ap-tui
   ```

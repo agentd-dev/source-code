@@ -52,15 +52,15 @@ jobs:
           curl -sSf "$BASE/possible_answer/BFCL_v4_${FILE}.json" -o a_full.json
           head -n "${{ inputs.n_tasks }}" q_full.json > q.json
           head -n "${{ inputs.n_tasks }}" a_full.json > a.json
-          python3 bench/bfcl.py --questions q.json --answers a.json \
+          python3 tools/bench/bfcl.py --questions q.json --answers a.json \
             --intelligence https://api.openai.com/v1/chat/completions \
-            --model "${{ inputs.model }}" --out bench/tasks/bfcl_run.jsonl
-          echo "converted $(wc -l < bench/tasks/bfcl_run.jsonl) tasks"
+            --model "${{ inputs.model }}" --out tools/bench/tasks/bfcl_run.jsonl
+          echo "converted $(wc -l < tools/bench/tasks/bfcl_run.jsonl) tasks"
       - name: Run the benchmark
         env:
           AGENTD_INTELLIGENCE_TOKEN: ${{ secrets.OPENAI_API_KEY }}
         run: |
-          python3 bench/run.py --tasks bench/tasks/bfcl_run.jsonl \
+          python3 tools/bench/run.py --tasks tools/bench/tasks/bfcl_run.jsonl \
             --repeats "${{ inputs.repeats }}" --config "${{ inputs.model }}_${{ inputs.category }}" \
             --timeout 90 --out scorecard.json
       - name: Summarize

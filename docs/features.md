@@ -38,7 +38,7 @@ Each tracks a draft or a young protocol, so its guide calls it a preview:
 - `companies`, agentd acting at Companies for one person under the Personal
   Agent Protocol draft
   ([Act at companies for a person](act-at-companies.md),
-  [RFC 0047](../rfcs/0047-acting-at-companies-for-a-person.md)). It acts only
+  [RFC 0047](rfcs/0047-acting-at-companies-for-a-person.md)). It acts only
   for a `companies` entry or a `security.companies`
   section. The draft changes without a version signal, so agentd is pinned to
   one revision of it and says so at load on every configuration that declares
@@ -46,7 +46,7 @@ Each tracks a draft or a young protocol, so its guide calls it a preview:
 - `xaa`, agentd acting for one enrolled person at MCP servers through their
   enterprise IdP — ID-JAG and Enterprise-Managed Authorization
   ([Enterprise-managed authorization](authentication.md#enterprise-managed-authorization),
-  [RFC 0044](../rfcs/0044-enterprise-managed-authorization.md)). It does
+  [RFC 0044](rfcs/0044-enterprise-managed-authorization.md)). It does
   nothing without `identity.providers` or a server of `grant: id_jag` or
   `grant: token_exchange`, and such a server needs
   `security.experimental.id_jag: true` too, because ID-JAG is an IETF draft
@@ -54,13 +54,13 @@ Each tracks a draft or a young protocol, so its guide calls it a preview:
 - `x402`, agentd paying with x402 — for HTTP resources, MCP tool calls and
   A2A peers' tasks — within a spend policy
   ([Pay for things with x402](pay-with-x402.md),
-  [RFC 0049](../rfcs/0049-paying-for-things.md)). It pays only within the
+  [RFC 0049](rfcs/0049-paying-for-things.md)). It pays only within the
   spend policy an operator declares in `security.payments`
-  ([ADR 0003](../rfcs/adr/0003-no-payment-without-a-spend-policy.md)).
+  ([ADR 0003](rfcs/adr/0003-no-payment-without-a-spend-policy.md)).
 - `wimse`, agentd as a WIMSE workload — proving its identity to the servers
   it calls and verifying the workloads that call it
   ([WIMSE workload identity](wimse.md),
-  [RFC 0060](../rfcs/0060-wimse-workload-identity.md)). It does nothing
+  [RFC 0060](rfcs/0060-wimse-workload-identity.md)). It does nothing
   without a `wimse:` section or an `auth: {kind: wimse}` block. The WIMSE
   documents are IETF drafts, so agentd is pinned to the revisions its guide
   names.

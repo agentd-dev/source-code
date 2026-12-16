@@ -13,7 +13,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths: ["interface/**", ".github/workflows/hosted-ui.yml"]
+    paths: ["apps/interface/**", ".github/workflows/hosted-ui.yml"]
   workflow_dispatch:
     inputs:
       publish:
@@ -38,29 +38,29 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: interface/package-lock.json
+          cache-dependency-path: apps/interface/package-lock.json
 
       - name: Install
-        working-directory: interface
+        working-directory: apps/interface
         run: npm ci --no-audit --no-fund
 
       # The clients are the product surface; a broken bundle is worse hosted
       # than local, because nobody can roll back their own browser.
       - name: Typecheck and test
-        working-directory: interface
+        working-directory: apps/interface
         run: |
           npx tsc --noEmit -p .
           npm test
 
       - name: Build
-        working-directory: interface
+        working-directory: apps/interface
         run: npm run build
 
       # The one property that makes public hosting defensible: the image serves
       # static files and nothing else. If a backend ever appears, this fails and
       # the security note in the Dockerfile stops being true silently.
       - name: Assert the bundle stays a thin client
-        working-directory: interface
+        working-directory: apps/interface
         run: |
           if grep -rIlE '(process\.env\.(AGENTD_)?(SECRET|TOKEN|KEY))' dist/web/ ; then
             echo "::error::a secret-shaped env reference reached the hosted bundle"
@@ -70,7 +70,7 @@ jobs:
           echo "bundle: $(du -sh dist/web | cut -f1)"
 
       - name: Tarball
-        working-directory: interface
+        working-directory: apps/interface
         run: |
           tar czf ../agentd-ui-static.tar.gz -C dist/web .
           sha256sum ../agentd-ui-static.tar.gz | tee ../SHA256SUMS.ui
@@ -107,8 +107,8 @@ jobs:
       - name: Build (and push on main / tags)
         uses: docker/build-push-action@v6
         with:
-          context: interface
-          file: interface/Dockerfile
+          context: apps/interface
+          file: apps/interface/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name == 'push' || inputs.publish == true }}
           tags: ${{ steps.meta.outputs.tags }}
@@ -120,7 +120,7 @@ jobs:
       # users; check it here where it costs nothing.
       - name: Smoke-test the image
         run: |
-          docker build -t ui:smoke -f interface/Dockerfile interface
+          docker build -t ui:smoke -f apps/interface/Dockerfile apps/interface
           docker run -d --rm --name ui-smoke -p 8080:8080 ui:smoke
           for i in $(seq 1 30); do
             curl -fsS http://127.0.0.1:8080/healthz >/dev/null && break

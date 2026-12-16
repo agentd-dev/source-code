@@ -89,7 +89,7 @@ terminal UI attached to it.
 
 The documentation lives in [`docs/`](docs/) and is published at
 [agentd.dev/docs](https://agentd.dev/docs/). Design decisions are recorded
-in [`rfcs/`](rfcs/).
+in [`docs/rfcs/`](docs/rfcs/).
 
 ## Crates
 

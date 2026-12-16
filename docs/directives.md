@@ -373,14 +373,14 @@ A registry document cannot set one at all (see above).
 ## Design records
 
 The decisions behind this page are recorded in
-[RFC 0034](../rfcs/0034-instruction-documents-and-directives.md) (documents
+[RFC 0034](rfcs/0034-instruction-documents-and-directives.md) (documents
 and directives),
-[RFC 0039](../rfcs/0039-instruction-document-blocks.md) (block kinds),
-[RFC 0040](../rfcs/0040-instruction-from-oci-registry.md) (OCI sources),
-[RFC 0041](../rfcs/0041-encrypted-instruction-documents.md) (encryption),
-[RFC 0042](../rfcs/0042-document-configuration-boundary.md) (the
+[RFC 0039](rfcs/0039-instruction-document-blocks.md) (block kinds),
+[RFC 0040](rfcs/0040-instruction-from-oci-registry.md) (OCI sources),
+[RFC 0041](rfcs/0041-encrypted-instruction-documents.md) (encryption),
+[RFC 0042](rfcs/0042-document-configuration-boundary.md) (the
 configuration boundary) and
-[RFC 0056](../rfcs/0056-a-documents-own-agents.md) (a document's own agents).
+[RFC 0056](rfcs/0056-a-documents-own-agents.md) (a document's own agents).
 
 ## Next steps
 

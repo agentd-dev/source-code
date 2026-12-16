@@ -928,5 +928,5 @@ lists every `company.*` event and the `agent_company_*` metrics.
   `company.*` event and the `agent_company_*` metrics.
 - [Interoperability](interoperability.md#personal-agent-protocol) — what of
   the draft agentd supports, and
-  [RFC 0047](../rfcs/0047-acting-at-companies-for-a-person.md), the design
+  [RFC 0047](rfcs/0047-acting-at-companies-for-a-person.md), the design
   behind it.

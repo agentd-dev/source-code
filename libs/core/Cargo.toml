@@ -238,7 +238,7 @@ wimse = [
 a2a-types = { package = "a2a-lf", version = "0.4.2", optional = true }
 # The SDK's types carry instants as `chrono::DateTime<Utc>`.
 chrono = { version = "0.4", optional = true, default-features = false, features = ["std"] }
-a2a-pb = { version = "0.3.2", optional = true }
+a2a-pb = { version = "0.4.0", optional = true }
 a2a-server = { package = "a2a-server-lf", version = "0.5.3", optional = true, default-features = false }
 # The SDK's client: every A2A method agentd sends a peer goes through its
 # `A2AClient` over its `JsonRpcTransport`, which owns the envelope, the

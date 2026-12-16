@@ -3,7 +3,7 @@
 # is a change made on purpose. uvicorn serves the hello-world sample, as the
 # sample itself does.
 a2a-sdk[http-server]==1.1.5
-uvicorn==0.54.0
+uvicorn==0.56.0
 # Floors under the SDK's own dependencies, above their published advisories
 # (the SDK allows the vulnerable versions; pip would pick newer ones anyway,
 # and the floors make that a fact osv-scanner can check).

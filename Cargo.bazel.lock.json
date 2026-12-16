@@ -1,5 +1,5 @@
 {
-  "checksum": "a1cc27b289aab6ef7edaed9b0d1c85a6aec270795616c6402cbb6b6e7a5cd00f",
+  "checksum": "c3022a0cf4a86e8f062666310154be077fcea44ec01067d91710ffcb46f83f9b",
   "conditions": {
     "aarch64-pc-windows-gnullvm": [],
     "aarch64-unknown-linux-gnu": [
@@ -492,7 +492,7 @@
         },
         "deps_dev": [
           {
-            "id": "instruction-md 0.5.0",
+            "id": "instruction-md 0.6.1",
             "target": "instruction_md"
           },
           {
@@ -644,7 +644,7 @@
               "target": "hyper_util"
             },
             {
-              "id": "instruction-md 0.5.0",
+              "id": "instruction-md 0.6.1",
               "target": "instruction_md"
             },
             {
@@ -3188,7 +3188,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -5511,7 +5511,7 @@
       ],
       "version": "2.14.0"
     },
-    "instruction-md 0.5.0": {
+    "instruction-md 0.6.1": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -5544,8 +5544,8 @@
       "package_url": "https://github.com/instruction-md/source-code",
       "repository": {
         "Http": {
-          "sha256": "58f971638f3227e04f08f542d4820aa728b1e07717d07f58832b4ef2569b9dca",
-          "url": "https://static.crates.io/crates/instruction-md/0.5.0/download"
+          "sha256": "c4d4d29b592aad581ecbf33fc0ffe2e4dbae87dccc10bb6f491f519411d7d646",
+          "url": "https://static.crates.io/crates/instruction-md/0.6.1/download"
         }
       },
       "targets": [
@@ -5556,7 +5556,7 @@
           }
         }
       ],
-      "version": "0.5.0"
+      "version": "0.6.1"
     },
     "ipnet 2.12.2": {
       "common_attrs": {
@@ -8938,7 +8938,7 @@
                 "target": "errno"
               },
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -9238,7 +9238,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -10894,7 +10894,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -13332,7 +13332,7 @@
           "selects": {
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -15020,7 +15020,7 @@
     "http 1.5.0",
     "hyper 1.11.0",
     "hyper-util 0.1.20",
-    "instruction-md 0.5.0",
+    "instruction-md 0.6.1",
     "k256 0.14.0",
     "libc 0.2.186",
     "prost 0.14.4",

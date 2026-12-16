@@ -46,7 +46,7 @@
     "esbuild": "^0.28.2",
     "ink-testing-library": "^4.0.0",
     "react-reconciler": "^0.33.0",
-    "typescript": "^5.9.3",
+    "typescript": "^7.0.2",
     "zod": "3.25.76"
   },
   "engines": {

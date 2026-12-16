@@ -196,7 +196,7 @@ op's `method`, `reply`, `description`, `params` and `result`.
 the listener validates against, and CI fails when the published copy differs
 from them. Golden examples, each a call valid against the bundle, are published
 beside it under
-[`examples/`](https://github.com/agentd-dev/source-code/tree/main/web/public/a2a/ext/operator/examples).
+[`examples/`](https://github.com/agentd-dev/source-code/tree/main/apps/site/public/a2a/ext/operator/examples).
 
 ## Related
 

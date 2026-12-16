@@ -44,8 +44,8 @@ The job typechecks and tests the clients, fails if a secret-shaped
 environment reference reaches the bundle, and smoke-tests the built image,
 including that the Content-Security-Policy header is present.
 
-To build the bundle yourself, run `npm run build` in `interface/`; the bundle
-is `interface/dist/web/`. To run the image:
+To build the bundle yourself, run `npm run build` in `apps/interface/`; the bundle
+is `apps/interface/dist/web/`. To run the image:
 
 ```sh
 docker run --rm -p 8080:8080 ghcr.io/agentd-dev/agentd-ui:latest
@@ -56,7 +56,7 @@ docker run --rm -p 8080:8080 ghcr.io/agentd-dev/agentd-ui:latest
 
 ## Serve it
 
-`interface/deploy/nginx.conf` is the reference server configuration, and the
+`apps/interface/deploy/nginx.conf` is the reference server configuration, and the
 image uses it. Five things in it matter wherever you serve the bundle.
 
 **The Content-Security-Policy.** `connect-src` is deliberately wide, because
@@ -78,7 +78,7 @@ docker run --rm -p 8080:8080 \
   ghcr.io/agentd-dev/agentd-ui:latest
 ```
 
-A step of the image's entrypoint (`interface/deploy/agentd-media-origins.sh`)
+A step of the image's entrypoint (`apps/interface/deploy/agentd-media-origins.sh`)
 checks each entry and writes them into `img-src` and `media-src`. Each must
 be one `https://host` or `https://host:port` origin, in ASCII (an
 international name in its `xn--` form). Anything else — `*`, a wildcard

@@ -28,13 +28,13 @@ Personal Agent support is built against one revision of the draft, so that
 revision is vendored rather than referenced — the draft moves without a
 version signal.
 
-1. `crates/agentd/tests/companies/vendor/**`
+1. `libs/core/tests/companies/vendor/**`
    The draft at commit 95fcbf22c5991a0090061aed3dbeb68c0ea575e0, verbatim, as
    its `PIN` file maps it: the 19 JSON Schemas of the Company kit, and the
    Markdown renderings of the specification, the Operations extension and the
    guides. Licence: **Apache-2.0** — see
-   `crates/agentd/tests/companies/vendor/LICENSE`, copied alongside, and
-   `crates/agentd/NOTICE`. The licence does not cover the names "Personal
+   `libs/core/tests/companies/vendor/LICENSE`, copied alongside, and
+   `libs/core/NOTICE`. The licence does not cover the names "Personal
    Agent Protocol" and "Poppy", the logo or the site's design; the vendored
    files keep the names as written, and agentd's own surface does not use
    them. `the_vendored_draft_matches_upstream_when_present` checks every file
@@ -43,31 +43,31 @@ version signal.
 AG-UI (https://ag-ui.com, https://github.com/ag-ui-protocol/ag-ui): the 1.0
 schema and conformance streams, test input only.
 
-2. `crates/agentd/tests/ag-ui/vendor/**`
+2. `libs/core/tests/ag-ui/vendor/**`
    Commit 5134ca206a97de2ca979fc176f33205f021d4be9, verbatim, as its `PIN`
-   maps it. Licence: **MIT** — see `crates/agentd/tests/ag-ui/vendor/LICENSE`.
+   maps it. Licence: **MIT** — see `libs/core/tests/ag-ui/vendor/LICENSE`.
 
 A2UI (https://a2ui.org, https://github.com/google/A2UI): the 1.0 schemas
 and basic catalog, compiled into agentd as data — every A2UI surface agentd
 sends is validated against them — and the specification's schema test
 cases, test input only.
 
-3. `crates/agentd/src/a2ui/vendor/**` and `crates/agentd/tests/a2ui/vendor/**`
+3. `libs/core/src/a2ui/vendor/**` and `libs/core/tests/a2ui/vendor/**`
    Commit aaf3b14ece0688a1818bd968cf2991ed85899d8e, verbatim, as their `PIN`
    files map them. Licence: **Apache-2.0** — see the `LICENSE` copied into
-   each, and `crates/agentd/NOTICE`.
+   each, and `libs/core/NOTICE`.
 
-The web UI bundle (`interface/`, built to `dist/web/app.js` and published in
+The web UI bundle (`apps/interface/`, built to `dist/web/app.js` and published in
 the `@agentd-dev/cli` npm package and the `agentd-ui` image) is compiled from
 npm packages, not vendored files. It draws A2UI surfaces with the official
 A2UI renderer:
 
 4. `@a2ui/react` 0.17.0 and `@a2ui/web_core` 0.17.0 (a2ui-project,
    https://github.com/a2ui-project/a2ui, `typescript/renderers/react` and
-   `typescript/core/web_core`), pinned exactly in `interface/package.json`.
+   `typescript/core/web_core`), pinned exactly in `apps/interface/package.json`.
    Licence: **Apache-2.0**. They bring zod (MIT), zod-to-json-schema (ISC),
    lit (BSD-3-Clause), @preact/signals-core and validate-color (MIT) with
-   them. `interface/build.mjs` writes every bundled package's licence text to
+   them. `apps/interface/build.mjs` writes every bundled package's licence text to
    `dist/web/third-party-licenses.txt` beside the bundle, whose first line
    points to it.
 

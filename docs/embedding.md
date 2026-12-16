@@ -189,7 +189,7 @@ endpoint switches it ([Connect model providers](connect-models.md)).
 > binaries carry. Never ship a binary that points at it.
 
 The repository's
-[`crates/agentd/examples/embedded-agent.rs`](../crates/agentd/examples/embedded-agent.rs)
+[`libs/core/examples/embedded-agent.rs`](../libs/core/examples/embedded-agent.rs)
 is the same program wired from environment variables, with an optional remote
 MCP server; CI compiles it. Run it with
 `cargo run -p agentd-core --example embedded-agent`.
@@ -312,7 +312,7 @@ variables as `agentd`. Two differences from the stock command:
   `--workflow-schema`, `--context-template`, `--extensions`,
   `--extension-schema`, `--capabilities`, `--login` and `--logout`, and
   returns them as an `Ask` other than `Ask::Run`. The stock CLI's
-  `crates/agentd-cli/src/main.rs` answers each one; copy what you need from
+  `apps/agentd/src/main.rs` answers each one; copy what you need from
   it, or refuse them as above. Answer `Ask::BuildInfo` from your own crate:
   the stock CLI's answer lists agentd-cli's cargo features, not yours.
 - **The launcher.** `agentd tui` and `agentd ui` live in `agentd-cli`, not in

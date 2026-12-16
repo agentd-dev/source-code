@@ -538,4 +538,4 @@ vector, N-09b, expects a refusal one second after `expires`. agentd allows
 - [Who is calling](a2a.md#who-is-calling)
 - [Security model: workload identity](security.md#workload-identity)
 - [Outbound credentials](authentication.md)
-- [RFC 0060](../rfcs/0060-wimse-workload-identity.md)
+- [RFC 0060](rfcs/0060-wimse-workload-identity.md)

@@ -568,7 +568,7 @@ model inside a block that names the server and the URI and says so, and
 nothing the server wrote leaves that block: the catalogue gives each skill
 one line, the server and URI are escaped, and a URI holding a space, a line
 break, a quote or an angle bracket is declined. It grants no tool, its
-`allowed-tools` is ignored, and nothing in `scripts/` is run. Each server under `skills.sources` counts as `untrusted_input` in
+`allowed-tools` is ignored, and nothing in `tools/ci/` is run. Each server under `skills.sources` counts as `untrusted_input` in
 the [lethal-trifecta check](security.md#tool-tags-and-the-rule-of-two), whatever its tags,
 and a skill it serves taints the conversation, run or subagent that loads
 or reads it, whatever its tags.

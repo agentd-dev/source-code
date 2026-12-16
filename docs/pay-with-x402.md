@@ -482,7 +482,7 @@ What it becomes:
   under one of its own allowances: `payment: {allowance: data}` (or
   `doc:data`). A step naming one of your allowances, or giving its own
   wallet, is refused at load; one with no allowance is refused as before
-  ([RFC 0049 D2](../rfcs/0049-paying-for-things.md)). Your workflows never
+  ([RFC 0049 D2](rfcs/0049-paying-for-things.md)). Your workflows never
   pay under a document's allowance.
 - **Live.** A re-release that changes the allowance applies at once,
   counting what was spent (`payment.allowance.changed` with `doc:data`);

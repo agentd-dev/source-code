@@ -147,7 +147,7 @@ debug agentd.
 
 ## Design records
 
-The RFCs in [`rfcs/`](../rfcs/README.md) record why agentd is shaped the way
+The RFCs in [`docs/rfcs/`](rfcs/README.md) record why agentd is shaped the way
 it is, including the options considered and rejected. Where an RFC and these
 pages disagree, these pages describe the product. The
 [changelog](../CHANGELOG.md) lists the releases, and

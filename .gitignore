@@ -11,9 +11,9 @@
 .DS_Store
 
 # Bench runner output (generated scorecards / ablation reports)
-/bench/scorecard.json
-/bench/ablation.json
+/tools/bench/scorecard.json
+/tools/bench/ablation.json
 __pycache__/
 
 # Copied in at site-build time from the repo-root installer (single source of truth).
-web/public/install.sh
+apps/site/public/install.sh

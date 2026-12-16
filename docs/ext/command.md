@@ -187,7 +187,7 @@ validates the `data` of a command DataPart at its root:
 values the listener validates against, and CI fails when the published copy
 differs from them. Golden examples, each valid against the bundle, are published
 beside it under
-[`examples/`](https://github.com/agentd-dev/source-code/tree/main/web/public/a2a/ext/command/examples).
+[`examples/`](https://github.com/agentd-dev/source-code/tree/main/apps/site/public/a2a/ext/command/examples).
 
 ## Related
 

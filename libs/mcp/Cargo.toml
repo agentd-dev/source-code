@@ -1,0 +1,54 @@
+# agentd's Model Context Protocol client layer: a blocking facade over the
+# official `rmcp` SDK, run over agentd's own credentialed Streamable-HTTP socket,
+# plus a raw HTTP listener for embedders that serve plain HTTP. Deliberately free
+# of agentd internals. Dependencies: the official `rmcp` SDK and the async seam
+# it needs (tokio, futures, sse-stream, tokio-stream, thiserror, http), over
+# agentd's own `net` transport — plus serde/serde_json.
+[package]
+name = "agentd-mcp"
+version = "6.0.0"
+edition = "2024"
+rust-version = "1.96"
+description = "Blocking MCP client over the official rmcp SDK on a credentialed Streamable-HTTP socket, plus a raw HTTP listener"
+license = "AGPL-3.0-only"
+readme = "README.md"
+repository = "https://github.com/agentd-dev/source-code"
+keywords = ["mcp", "json-rpc", "agent", "llm", "protocol"]
+categories = ["network-programming", "api-bindings"]
+
+[lib]
+name = "mcp"
+path = "src/lib.rs"
+
+[features]
+default = []
+# Direct https:// MCP (TCP+TLS) + mutual-TLS client identities — maps to net/tls.
+tls = ["net/tls"]
+
+[dependencies]
+# Shared transport primitives (the HTTP/1.1+SSE client, the TLS connect).
+net = { package = "agentd-net", path = "../../libs/net", version = "4.0.0" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The OFFICIAL MCP SDK — the client, not an alternative to one. `default-features
+# = false` keeps the server half, the macro crate and reqwest out; the transport
+# is agentd's own (`rmcp_transport`), which is how request signing and mTLS
+# survive the adoption.
+rmcp = { version = "3.11", default-features = false, features = [
+    "client",
+    "client-side-sse",
+    "transport-streamable-http-client",
+    "elicitation",
+] }
+# The SDK's transport is generic over an HTTP client; agentd supplies its own
+# (`rmcp_transport`), so these are the pieces that seam needs: the SSE event type
+# it yields, stream combinators, a channel-as-stream, and an error type.
+sse-stream = { version = "0.2" }
+futures = { version = "0.3", default-features = false, features = ["std"] }
+tokio-stream = { version = "0.1" }
+thiserror = { version = "2" }
+# rmcp is async; the facade owns a private runtime so the rest of agentd stays
+# blocking. Multi-threaded on purpose — see `rmcp_client::connect`.
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "time", "sync", "macros"] }
+# Header types for the transport's custom-header map (already in rmcp's tree).
+http = { version = "1" }

@@ -448,7 +448,7 @@ gates the same way, approve refused — they may deny one to end it:
 ## Company gates
 
 An instance that acts at Companies for a person (the `companies` feature,
-[RFC 0047](../rfcs/0047-acting-at-companies-for-a-person.md)) opens gates of
+[RFC 0047](rfcs/0047-acting-at-companies-for-a-person.md)) opens gates of
 its own, addressed to the configured User, `security.companies.user`. The
 first is the cross-Company gate: work that has read one Company's answer —
 or its error, or a message from work that had — and calls another Company's

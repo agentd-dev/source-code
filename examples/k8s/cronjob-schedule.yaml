@@ -1,6 +1,6 @@
 # Scheduled agentd via a Kubernetes CronJob → one-shot `once` per tick.
 #
-# This is the PREFERRED way to schedule agentd (rfcs/0011 §9): an external
+# This is the PREFERRED way to schedule agentd (docs/rfcs/0011 §9): an external
 # The CronJob fires one run per tick. It is more robust, observable, and
 # 12-factor than agentd's own `schedule` start node (which exists as a
 # standalone convenience, not the recommended cluster pattern).
@@ -8,7 +8,7 @@
 #
 # NOTE: the CronJob controller is part of Kubernetes, not agentd. agentd is
 # scheduler-agnostic; the operator that drives it is EXTERNAL to this project
-# (rfcs/0011 §1).
+# (docs/rfcs/0011 §1).
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -25,7 +25,7 @@ spec:
     spec:
       backoffLimit: 2
       activeDeadlineSeconds: 900
-      # Same exit-code → action mapping as the standalone Job (rfcs/0011 §5).
+      # Same exit-code → action mapping as the standalone Job (docs/rfcs/0011 §5).
       podFailurePolicy:
         rules:
           - action: FailJob       # 2 = config/usage, 5 = refused/semantic — non-retriable

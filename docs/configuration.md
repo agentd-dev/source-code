@@ -865,7 +865,7 @@ With `security.egress: closed`, every Company agentd reaches is a
 
 A `companies` entry declares a Company agentd acts at for its one User,
 under the Personal Agent Protocol draft agentd is pinned to
-([RFC 0047](../rfcs/0047-acting-at-companies-for-a-person.md); the
+([RFC 0047](rfcs/0047-acting-at-companies-for-a-person.md); the
 `companies` feature, which release binaries carry). `endpoint` is
 `https://<host>`, the domain whose `/.well-known/poppy.json` is read; a path is
 refused. The supervisor discovers and verifies the Company after load (never

@@ -270,8 +270,8 @@ if the session should survive a restart.
 
 ## Working on the agentd repo itself
 
-Rust workspace; `crates/agentd` (core), `agentd-cli`, `mcp`, `net`, plus the
-Node clients in `interface/`.
+Rust workspace; `libs/core` (core), `agentd-cli`, `mcp`, `net`, plus the
+Node clients in `apps/interface/`.
 
 - `cargo test --all-features` before claiming anything is green — and
   `cargo build` with **default** features too: the default build has a

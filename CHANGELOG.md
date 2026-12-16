@@ -5,6 +5,18 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 [Keep a Changelog](https://keepachangelog.com); versions are the released git tags
 (`vX.Y.Z`) and the published image `ghcr.io/agentd-dev/agentd:X.Y.Z`.
 
+## Unreleased
+
+- **The repository has the standard layout.** The crates moved:
+  `crates/net` → `libs/net`, `crates/mcp` → `libs/mcp`, `crates/agentd` →
+  `libs/core`, `crates/agentd-cli` → `apps/agentd`, and
+  `crates/agentd-conformance` → `e2e/conformance`. So did the rest:
+  `web/` → `apps/site/`, `interface/` → `apps/interface/`, `scripts/` →
+  `tools/ci/`, `bench/` → `tools/bench/`, `rfcs/` → `docs/rfcs/`. Crate
+  names, package names and published artifacts are unchanged. The site
+  now resolves a doc's repository links against that doc's own directory,
+  and two path guards that skipped missing directories now fail on them.
+
 ## v1.35.0 — post-quantum
 
 - **TLS agrees post-quantum keys.** Every connection, in and out, now offers

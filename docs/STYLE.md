@@ -93,6 +93,6 @@ A page that tries to be two kinds becomes two pages.
 
 ## Registering a page
 
-A page appears on agentd.dev when `web/lib/docs.js` lists it: its `slug`,
+A page appears on agentd.dev when `apps/site/lib/docs.js` lists it: its `slug`,
 `file`, `title`, `group`, `section` and a one-sentence `blurb` (the search
 snippet). Keep a slug once published — links point at it.

@@ -27,8 +27,8 @@ docker build -f examples/docker/Dockerfile \
   --build-arg FEATURES=a2a,cron,metrics,otel -t agentd:full .
 ```
 
-Feature flags map to the crate's `[features]` (see `crates/agentd-cli/Cargo.toml`,
-which forwards 1:1 to `crates/agentd/Cargo.toml`): `tls` (rustls+ring, bundled roots
+Feature flags map to the crate's `[features]` (see `apps/agentd/Cargo.toml`,
+which forwards 1:1 to `libs/core/Cargo.toml`): `tls` (rustls+ring, bundled roots
 — **on by default**, it is the transport), `a2a`, `cron`, `metrics`, `otel`,
 `hot-reload`, `config-watch`, `cel`, `aauth`, `sign`, `oci`, `decrypt`, `oauth`,
 `exec`. The workflow engine is not among them: it compiles unconditionally.
@@ -50,8 +50,8 @@ docker run --rm \
 
 `AGENTD_INTELLIGENCE_TOKEN` is a secret — it is **never** logged and is
 redacted in any debug output (the `Secret` newtype's `Debug` writes `***` —
-`crates/agentd/src/config/settings/mod.rs`; resolution never touches a log line —
-`crates/agentd/src/sec/secret.rs`). Pass it via
+`libs/core/src/config/settings/mod.rs`; resolution never touches a log line —
+`libs/core/src/sec/secret.rs`). Pass it via
 env or `--intelligence-token`, never via a config file.
 
 The default image (no `FEATURES`) already keeps TLS out — point it at a
@@ -94,15 +94,15 @@ service and point `--mcp` at its URL; per-server auth headers go in the config f
 - **Agent-authored cyclic workflows** are in every build — the engine is
   unconditional; `cel` is what `when:` / `until:` / `filter:` need, and it is in the
   released binaries.
-- MCP **tasks / sampling / roots** are deferred (rfcs/0013).
+- MCP **tasks / sampling / roots** are deferred (docs/rfcs/0013).
 
 ## Exit codes
 
-agentd's exit codes are a public, machine-actionable contract (rfcs/0011 §5)
+agentd's exit codes are a public, machine-actionable contract (docs/rfcs/0011 §5)
 that a Kubernetes `podFailurePolicy` can branch on — e.g. `2` (usage/config)
 is non-retriable, `4` (intelligence unreachable) and `6` (MCP down) are
 retriable. The k8s samples in [`examples/k8s/`](../k8s/) wire these up.
 
 The Kubernetes operator that schedules, replicates, and rolls these pods is
-**external and not part of this project** (rfcs/0011 §1). agentd only honors
+**external and not part of this project** (docs/rfcs/0011 §1). agentd only honors
 the contract; orchestration lives in your cluster.

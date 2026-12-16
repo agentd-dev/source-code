@@ -44,7 +44,7 @@ capability matrix and the known limits.
 
 A skill is a folder holding a `SKILL.md`: YAML frontmatter that names and
 describes it, and a Markdown body that tells the agent how to do one kind of
-work, beside any `references/`, `assets/` or `scripts/` it needs. agentd
+work, beside any `references/`, `assets/` or `tools/ci/` it needs. agentd
 reads skills in the [Agent Skills](https://agentskills.io/specification)
 format from folders on disk and, over MCP, from a server's
 [Skills extension](connect-mcp.md#load-skills-from-a-server).
@@ -57,7 +57,7 @@ format from folders on disk and, over MCP, from a server's
 | `license`, `compatibility`, `metadata` | optional: a string; 1–500 characters; a map of strings to strings |
 | `allowed-tools` | read as a string and ignored: a skill never grants a tool |
 | Other fields | kept and ignored |
-| `scripts/` | never run; a file is read as text with `skills.read` |
+| `tools/ci/` | never run; a file is read as text with `skills.read` |
 | User scope | `skills.dir`, or `skills/` beside the configuration file when it is unset |
 | Project scope | `.agents/skills/` beside a loaded configuration file. A project skill wins a name over a user skill, said as `skills.collision`. Never read from the working directory alone or the home directory. |
 | Progressive disclosure | each skill's name and description in every system prompt; the body once `@skill:<name>` or `skills.load` loads it; a file through `skills.read` |
@@ -127,7 +127,7 @@ same listener and behind the same caller check, when `a2a.agui.enabled`:
 | Human in the loop | every agentd gate is an interrupt; `resume[]` answers or abandons it. |
 | Capabilities | `AgentCapabilities` at `GET` on the door's path. |
 | A2UI | surfaces as `ACTIVITY_SNAPSHOT` (`a2ui-surface`), actions from `forwardedProps.a2uiAction` ([A2UI](a2ui.md#over-ag-ui)). |
-| Conformance | the `ag-ui` family of the conformance suite (`crates/agentd-conformance`, listed in the repository's `CONFORMANCE.md`) drives the door and holds every stream to the schema and the order check. |
+| Conformance | the `ag-ui` family of the conformance suite (`e2e/conformance`, listed in the repository's `CONFORMANCE.md`) drives the door and holds every stream to the schema and the order check. |
 | Not offered | token streaming (a message arrives whole), `REASONING_ENCRYPTED_VALUE`, the protobuf binding. |
 
 ## A2UI
@@ -172,7 +172,7 @@ Users per instance; the Company
 and Company Agent roles; the push and attachments the draft leaves open; any
 revision of the draft but the pinned one.
 [Act at companies for a person](act-at-companies.md) is the guide, and
-[RFC 0047](../rfcs/0047-acting-at-companies-for-a-person.md) the design.
+[RFC 0047](rfcs/0047-acting-at-companies-for-a-person.md) the design.
 
 ## x402
 
@@ -190,7 +190,7 @@ a configuration declares a spend policy.
 | Transport | HTTP: `PAYMENT-REQUIRED` read from a `402`, the request sent once more with `PAYMENT-SIGNATURE`, `PAYMENT-RESPONSE` read back; base64 JSON, standard or URL-safe. MCP: a tool result's `PaymentRequired` (`structuredContent`, else `content[0].text`), the call made once more with `_meta["x402/payment"]`, `_meta["x402/payment-response"]` read back; a paying call is never an MCP task. A2A: the a2a-x402 extension's standalone flow, activated in `A2A-Extensions` under both its URIs; the peer's task answered with `payment-submitted` and the payload, its `x402.payment.receipts` read, or with `payment-rejected` when agentd refuses the payment or its approval is declined. |
 | Scheme | `exact` on EVM chains (CAIP-2 `eip155`), ERC-20 tokens (CAIP-19 `erc20`), the `eip3009` transfer method and the `authorization` payment flow: an EIP-3009 `TransferWithAuthorization` signed as EIP-712 typed data, secp256k1 with RFC 6979 and a low `s`, addresses held to EIP-55. `exact` on Solana (CAIP-2 `solana`), SPL and Token-2022 tokens (CAIP-19 `token`): a version-0 transaction of the binding's `TransferChecked`, compute-budget and Memo instructions, the server's sponsor as fee payer, signed with Ed25519 and left for the sponsor to complete; a blockhash from the entry or the operator's RPC endpoint. Other entries are passed over. |
 | Where it pays | a workflow's `http`, `mcp.tool`, `a2a.send` or `a2a.delegate` step with `payment`, in the operator's own configuration. No tool a model calls pays. |
-| Spend policy | caps per payment, run, day and payee; allow-listed assets and payees; the approver's gate above a threshold; a ledger that never pays twice; every payment an audit record ([ADR 0003](../rfcs/adr/0003-no-payment-without-a-spend-policy.md)). |
+| Spend policy | caps per payment, run, day and payee; allow-listed assets and payees; the approver's gate above a threshold; a ledger that never pays twice; every payment an audit record ([ADR 0003](rfcs/adr/0003-no-payment-without-a-spend-policy.md)). |
 | Tested against | agentd's own mock resource server, which recovers each EVM payment's signer and verifies each Solana transfer as a sponsor does; the specification's own examples; `@solana/web3.js` and `@solana/spl-token`, byte for byte; the conformance suite's `payments` family. |
 
 **Not supported:** x402 version 1 payment requests (the a2a-x402 extension's
@@ -200,7 +200,7 @@ Permit2 and ERC-7710; Solana's address lookup tables and smart wallets; the
 `batch-settlement` and `auth-capture` schemes; the facilitator and discovery
 APIs; acting on x402 extensions, which are echoed as received.
 [Pay for things with x402](pay-with-x402.md) is the guide, and
-[RFC 0049](../rfcs/0049-paying-for-things.md) the design.
+[RFC 0049](rfcs/0049-paying-for-things.md) the design.
 
 ## Spending allowances
 
@@ -226,7 +226,7 @@ operations; an allowance inherited through `extends` (agentd composes no
 base, so such an allowance is text only); receipts in the registry's
 consumer report.
 [Allowances](pay-with-x402.md#allowances) is the guide, and
-[RFC 0057](../rfcs/0057-spending-controls.md) the design.
+[RFC 0057](rfcs/0057-spending-controls.md) the design.
 
 ## Model providers
 
@@ -380,7 +380,7 @@ nothing until a configuration has a `wimse:` section.
 tokens at a trust boundary; key discovery from a token's `iss`; a
 signature on a request to an A2A peer, and a signed answer from one.
 [Workload identity with WIMSE](wimse.md) is the guide, and
-[RFC 0060](../rfcs/0060-wimse-workload-identity.md) the design.
+[RFC 0060](rfcs/0060-wimse-workload-identity.md) the design.
 
 ## Platforms and distribution
 

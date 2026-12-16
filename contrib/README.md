@@ -20,8 +20,8 @@ curl -fsS https://agentd.dev/schema/config.json   | head -c 80
 curl -fsS https://agentd.dev/schema/workflow.json | head -c 80
 ```
 
-Both are published by the `site` workflow from `web/public/schema/`, which
-`scripts/gen-schemas.sh` generates from the binary.
+Both are published by the `site` workflow from `apps/site/public/schema/`, which
+`tools/ci/gen-schemas.sh` generates from the binary.
 
 ## Submitting
 

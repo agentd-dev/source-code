@@ -30,7 +30,7 @@ the contracts it documents ([`CONFORMANCE.md`](CONFORMANCE.md)). If you change a
 served surface (exit codes, the A2A listener, events, config admission, env, the
 store contract):
 
-- extend the black-box suite in `crates/agentd-conformance` with a check that
+- extend the black-box suite in `e2e/conformance` with a check that
   fails when the change is reverted;
 - keep credentials out of every surface a caller can read;
 - keep one spelling per name: `AGENTD_` is the only environment prefix, and an

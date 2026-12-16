@@ -13,7 +13,7 @@
 # http:// sidecar. See the FEATURES build-arg below.
 #
 # MCP SERVERS ARE REMOTE HTTP ENDPOINTS. agentd ships no tools of its own and runs
-# no local code by default (rfcs/0001, rfcs/0012). The one exception is `exec`, the
+# no local code by default (docs/rfcs/0001, docs/rfcs/0012). The one exception is `exec`, the
 # guarded local command runner, which is off at build time (the `exec` cargo feature,
 # deliberately absent from this image's FEATURES) and again at run time
 # (`security.exec.enabled`); without both it is a mapping-only contract whose

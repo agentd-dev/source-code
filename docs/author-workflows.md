@@ -767,7 +767,7 @@ workflows:
 
 Each capability agentd has is reachable from a workflow. Most of them need
 no node of their own: a `tool` step calls their tools, and the nodes above
-express the rest. [RFC 0054](../rfcs/0054-workflow-nodes-for-new-capabilities.md)
+express the rest. [RFC 0054](rfcs/0054-workflow-nodes-for-new-capabilities.md)
 records which capability got a node or a field, which got nothing, and why.
 
 | Capability | Step shapes |

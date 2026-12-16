@@ -108,7 +108,7 @@ table() {
 # agentd-cli's [features] as `name feature…` lines: each feature with the
 # features of agentd-cli it turns on (not the `agentd/…` it forwards).
 graph() {
-	manifest=$src/crates/agentd-cli/Cargo.toml
+	manifest=$src/apps/agentd/Cargo.toml
 	[ -r "$manifest" ] || fail "no agentd-cli manifest at $manifest"
 	awk '
 		/^\[/ { inside = ($0 ~ /^\[features\][ \t]*$/); next }
@@ -508,7 +508,7 @@ awk -v features="$asked_csv" -v nodefault="${no_default:+true}" '
 # The release's deny.toml lists licences, exceptions and waived advisories
 # for the release graph; one this narrower graph never meets is not a fault
 # of the build.
-(cd "$src" && cargo deny --offline --locked --manifest-path crates/agentd-cli/Cargo.toml \
+(cd "$src" && cargo deny --offline --locked --manifest-path apps/agentd/Cargo.toml \
 	check --config "$deny_config" --exclude-dev \
 	-A license-not-encountered -A license-exception-not-encountered -A advisory-not-detected) ||
 	fail "cargo deny refused this build's dependency graph (above); nothing was written to $out"

@@ -3,7 +3,7 @@
 target/
 .git/
 # The agentd image build (cargo build -p agentd) does not need the web app.
-web/
+apps/site/
 **/node_modules/
 dist/
 *.tar.gz

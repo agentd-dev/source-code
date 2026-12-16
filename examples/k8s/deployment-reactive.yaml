@@ -1,19 +1,19 @@
 # A long-lived, event-driven agentd as a Kubernetes Deployment.
 #
 # Same binary and same loop as the one-shot Job — only the exit predicate
-# differs (rfcs/0011 §7). What makes it react is a workflow with a `subscribe`
+# differs (docs/rfcs/0011 §7). What makes it react is a workflow with a `subscribe`
 # start node, which is structural and therefore lives in a mounted config
 # rather than in flags. A reactive daemon idles cheaply and wakes
 # on MCP resource updates; it exits only 0 (clean SIGTERM drain), 143 (SIGTERM
 # past the drain budget), or a fatal class (4 intelligence / 6 MCP / 137 OOM).
-# A rolled pod should look like a clean 0, not a 143 failure (rfcs/0011 §5) —
+# A rolled pod should look like a clean 0, not a 143 failure (docs/rfcs/0011 §5) —
 # which is why the drain budget must fit inside the pod grace.
 #
 # SCOPE: reactivity rides the MCP servers' Streamable-HTTP subscriptions — agentd
 # subscribes over HTTP/SSE and reacts to pushed notifications/resources/updated.
 #
 # NOTE: the operator that schedules/replicates/rolls this Deployment is
-# EXTERNAL and not part of agentd (rfcs/0011 §1). agentd only honors the
+# EXTERNAL and not part of agentd (docs/rfcs/0011 §1). agentd only honors the
 # signal/drain/exit contract below.
 apiVersion: apps/v1
 kind: Deployment
@@ -23,7 +23,7 @@ metadata:
     app.kubernetes.io/name: agentd
 spec:
   # Reactive daemons are share-nothing and restart-safe (reconcile on start,
-  # rfcs/0011 §7); replicas are independent. Keep at 1 unless your
+  # docs/rfcs/0011 §7); replicas are independent. Keep at 1 unless your
   # subscriptions partition cleanly across instances.
   replicas: 1
   selector:
@@ -36,7 +36,7 @@ spec:
     spec:
       # MUST be > AGENTD_DRAIN_TIMEOUT (default 25s) so agentd finishes its
       # bounded drain and exits 0 before the kubelet's own SIGKILL lands
-      # (rfcs/0011 §3.3 / §4.2). 30s grace vs 25s drain leaves headroom for
+      # (docs/rfcs/0011 §3.3 / §4.2). 30s grace vs 25s drain leaves headroom for
       # the kill-ladder rungs + log flush. If you raise --drain-timeout, raise
       # this in lockstep — keep grace strictly larger.
       terminationGracePeriodSeconds: 30
@@ -59,7 +59,7 @@ spec:
             - /etc/agentd/agent.yaml
             # Serve /healthz + /readyz (+ /metrics) for the k8s probes below.
             # The scratch image has no shell, so HTTP probes — not exec — are
-            # the way to health-check it (rfcs/0010 §3.7). The bare `:port` form
+            # the way to health-check it (docs/rfcs/0010 §3.7). The bare `:port` form
             # binds all IPv4 interfaces, so the kubelet reaches it at the pod IP.
             - --metrics-addr
             - :9090
@@ -89,7 +89,7 @@ spec:
           # Liveness = the supervisor heartbeat is fresh. The scratch image has no
           # shell, so probes are HTTP against the --metrics-addr surface above —
           # /healthz returns 200 while the supervisor tick is fresh, 503 once it
-          # goes stale (rfcs/0010 §3.7). An idle reactive agent is HEALTHY:
+          # goes stale (docs/rfcs/0010 §3.7). An idle reactive agent is HEALTHY:
           # liveness checks the supervisor's freshness, not whether work is
           # flowing. A stuck subagent must NOT fail pod liveness — the supervisor
           # kills it.
@@ -121,7 +121,7 @@ spec:
               cpu: 100m
               memory: 128Mi
             limits:
-              # OOM => 137 => raise this (rfcs/0011 §5).
+              # OOM => 137 => raise this (docs/rfcs/0011 §5).
               memory: 512Mi
           volumeMounts:
             - name: config

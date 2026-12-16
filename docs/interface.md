@@ -437,7 +437,7 @@ there only while the daemon offers introspection. The web UI has the same
 four as tabs.
 
 The frames below are the shipped TUI, rendered against daemon-shaped events
-and captured by `interface/tools/frames.mjs`. They regenerate from the code,
+and captured by `apps/interface/tools/frames.mjs`. They regenerate from the code,
 so they show what the client draws.
 
 ```tui
@@ -1175,7 +1175,7 @@ web UI's is the same without `screen` and `keys`.
 ## Build the clients from source
 
 ```sh
-cd interface
+cd apps/interface
 npm install
 npm run build
 npm test

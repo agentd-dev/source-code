@@ -1,0 +1,330 @@
+# Deploys from main: the docs site (apps/site, Next.js static export) to
+# GitHub Pages at https://agentd.dev, and the hosted web UI
+# (code.agentd.dev, apps/interface) as a static tarball and a multi-arch OCI
+# image on GHCR, so a deploy picks an artifact rather than running a build.
+#
+# A push to main deploys what it changed; a version tag publishes the UI
+# image under that tag. By hand: `gh workflow run deploy.yml -f target=ui
+# -f publish=false` builds and tests without pushing.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "apps/site/**"
+      - "apps/interface/**"
+      - "docs/**"
+      - "install.sh"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "What to deploy"
+        type: choice
+        default: both
+        options: [both, site, ui]
+      publish:
+        description: "Push the UI image to GHCR (otherwise build and test only)"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/agentd-dev/agentd-ui
+
+jobs:
+  # What this run deploys. Path filters do not apply to tag pushes, and one
+  # workflow serves two deploys, so the per-deploy choice is made here.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      site: ${{ steps.plan.outputs.site }}
+      ui: ${{ steps.plan.outputs.ui }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BEFORE: ${{ github.event.before }}
+          TARGET: ${{ inputs.target }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          site=false; ui=false; publish=false
+          if [ "$EVENT" = workflow_dispatch ]; then
+            case "$TARGET" in both) site=true; ui=true ;; site) site=true ;; ui) ui=true ;; esac
+            [ "$PUBLISH" = true ] && publish=true
+          elif [ "$REF_TYPE" = tag ]; then
+            ui=true; publish=true
+          else
+            publish=true
+            if [ -z "$BEFORE" ] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+              changed=$(git ls-files)   # no usable base: deploy everything
+            else
+              changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+            fi
+            grep -qE '^(apps/site/|docs/|install\.sh$|\.github/workflows/deploy\.yml$)' <<<"$changed" && site=true
+            grep -qE '^(apps/interface/|\.github/workflows/deploy\.yml$)' <<<"$changed" && ui=true
+          fi
+          { echo "site=$site"; echo "ui=$ui"; echo "publish=$publish"; } | tee -a "$GITHUB_OUTPUT"
+
+  site-build:
+    needs: plan
+    if: needs.plan.outputs.site == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci
+        working-directory: apps/site
+        # `curl -fsSL https://agentd.dev/install.sh | sh` — served from the repo
+        # root script, copied in at build time so there is one source of truth.
+        # (apps/site/public/install.sh is gitignored for exactly that reason.)
+      - run: cp install.sh apps/site/public/install.sh
+      - run: npm run build
+        working-directory: apps/site
+        # Every URI agentd publishes is also the page that specifies it, with
+        # its schema bundle beside it (A2A: an extension's spec should be
+        # hosted at its URI). apps/site/lib/extensions.json is the binary's own list
+        # (tools/ci/gen-schemas.sh), so this fails when a declared URI would
+        # 404, serve the wrong bundle, or be missing from the sitemap.
+      - name: every extension URI serves its spec page and schema
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          entries = json.load(open("apps/site/lib/extensions.json"))
+          sitemap = open("apps/site/out/sitemap.xml").read()
+          bad = []
+          for e in entries:
+              page = os.path.join("apps/site/out", e["path"], "index.html")
+              if not os.path.isfile(page):
+                  bad.append(f"{e['uri']}: no page at {page}")
+              if e["schema"]:
+                  f = os.path.join("apps/site/out", e["path"], "schema.json")
+                  if not os.path.isfile(f):
+                      bad.append(f"{e['uri']}: no schema at {f}")
+                  elif json.load(open(f)).get("$id") != e["schema"]:
+                      bad.append(f"{e['uri']}: {f} does not carry $id {e['schema']}")
+              url = f"https://agentd.dev/{e['path']}/"
+              if f"<loc>{url}</loc>" not in sitemap:
+                  bad.append(f"{e['uri']}: {url} is not in the sitemap")
+          for b in bad:
+              print(f"::error::{b}")
+          sys.exit(1 if bad else 0)
+          PY
+        # Served from the custom apex domain agentd.dev at the root —
+        # no basePath/assetPrefix. The CNAME ships in apps/site/public/.
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: apps/site/out
+
+  site:
+    needs: site-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write   # Pages deploy
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # The hosted UI is a thin client: one bundle, a shell, a stylesheet. There
+  # is no backend and no credential in the image — the page talks to the
+  # user's own daemon from their browser. That is what makes it safe to host
+  # publicly, and the thin-client assertion below is there to keep it true.
+  ui:
+    needs: plan
+    if: needs.plan.outputs.ui == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Install
+        working-directory: apps/interface
+        run: npm ci --no-audit --no-fund
+
+      # The clients are the product surface; a broken bundle is worse hosted
+      # than local, because nobody can roll back their own browser.
+      - name: Typecheck and test
+        working-directory: apps/interface
+        run: |
+          npx tsc --noEmit -p .
+          npm test
+
+      - name: Build
+        working-directory: apps/interface
+        run: npm run build
+
+      # The one property that makes public hosting defensible: the image serves
+      # static files and nothing else. If a backend ever appears, this fails and
+      # the security note in the Dockerfile stops being true silently.
+      - name: Assert the bundle stays a thin client
+        working-directory: apps/interface
+        run: |
+          if grep -rIlE '(process\.env\.(AGENTD_)?(SECRET|TOKEN|KEY))' dist/web/ ; then
+            echo "::error::a secret-shaped env reference reached the hosted bundle"
+            exit 1
+          fi
+          test -f dist/web/index.html && test -f dist/web/app.js
+          echo "bundle: $(du -sh dist/web | cut -f1)"
+
+      - name: Tarball
+        working-directory: apps/interface
+        run: |
+          tar czf ../agentd-ui-static.tar.gz -C dist/web .
+          sha256sum ../agentd-ui-static.tar.gz | tee ../SHA256SUMS.ui
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agentd-ui-static
+          path: |
+            agentd-ui-static.tar.gz
+            SHA256SUMS.ui
+          retention-days: 30
+
+      # A built image that does not serve is a deploy outage discovered by
+      # users; check it here where it costs nothing.
+      - name: Smoke-test the image
+        run: |
+          docker buildx build --load -t ui:smoke -f apps/interface/Dockerfile apps/interface
+          docker run -d --rm --name ui-smoke -p 8080:8080 ui:smoke
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/healthz >/dev/null && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/healthz >/dev/null
+          curl -fsS http://127.0.0.1:8080/ >/dev/null
+          curl -fsS http://127.0.0.1:8080/app.js >/dev/null
+          # The SPA fallback and the CSP are both load-bearing; assert them.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/deep/route)" = "200"
+          curl -sI http://127.0.0.1:8080/ | grep -qi 'content-security-policy' \
+            || { echo "::error::the CSP header is missing — check add_header inheritance in deploy/nginx.conf"; exit 1; }
+          curl -sI http://127.0.0.1:8080/ | grep -qi "img-src 'self' data:; media-src 'self';" \
+            || { echo "::error::media from other origins must be closed by default"; exit 1; }
+          docker stop ui-smoke
+          # AGENTD_UI_MEDIA_ORIGINS opens A2UI media to named https origins…
+          docker run -d --rm --name ui-media -p 8081:8080 -e AGENTD_UI_MEDIA_ORIGINS=https://cdn.example.com ui:smoke
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8081/healthz >/dev/null && break
+            sleep 1
+          done
+          curl -sI http://127.0.0.1:8081/ | grep -qi "img-src 'self' data: https://cdn.example.com; media-src 'self' https://cdn.example.com;" \
+            || { echo "::error::AGENTD_UI_MEDIA_ORIGINS did not reach the CSP"; exit 1; }
+          docker stop ui-media
+          # …and anything that is not one stops the container.
+          rc=0; timeout 30 docker run --rm --name ui-media-bad -e 'AGENTD_UI_MEDIA_ORIGINS=*' ui:smoke >/dev/null 2>&1 || rc=$?
+          docker stop ui-media-bad >/dev/null 2>&1 || true
+          test "$rc" = 1 || { echo "::error::a wildcard media origin was not refused (exit $rc)"; exit 1; }
+
+  # The image for each architecture, built on a runner of that architecture
+  # and pushed by digest; ui-publish then names the multi-arch image.
+  ui-image:
+    needs: [plan, ui]
+    if: needs.plan.outputs.publish == 'true'
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and push by digest
+        env:
+          ARCH: ${{ matrix.arch }}
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker buildx create --use --driver docker-container >/dev/null
+          docker buildx build apps/interface -f apps/interface/Dockerfile \
+            --platform "linux/${ARCH}" \
+            --label "org.opencontainers.image.source=https://github.com/${REPO}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.version=${GITHUB_REF_NAME}" \
+            --output "type=image,name=${IMAGE},push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file "$RUNNER_TEMP/meta.json"
+          mkdir -p "$RUNNER_TEMP/digests"
+          jq -r '."containerimage.digest"' "$RUNNER_TEMP/meta.json" > "$RUNNER_TEMP/digests/${ARCH}"
+          cat "$RUNNER_TEMP/digests/${ARCH}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/${{ matrix.arch }}
+          retention-days: 1
+
+  # The tags: the branch or the version tag, sha-<short>, and `latest` on main.
+  ui-publish:
+    needs: ui-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ui-digest-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
+      - name: Name the multi-arch image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          tags=(-t "${IMAGE}:${GITHUB_REF_NAME}" -t "${IMAGE}:sha-${GITHUB_SHA::7}")
+          if [ "$GITHUB_REF_TYPE" = branch ] && [ "$GITHUB_REF_NAME" = "$DEFAULT_BRANCH" ]; then
+            tags+=(-t "${IMAGE}:latest")
+          fi
+          refs=()
+          for f in "$RUNNER_TEMP"/digests/*; do refs+=("${IMAGE}@$(cat "$f")"); done
+          docker buildx imagetools create "${tags[@]}" "${refs[@]}"
+          docker buildx imagetools inspect "${IMAGE}:sha-${GITHUB_SHA::7}"

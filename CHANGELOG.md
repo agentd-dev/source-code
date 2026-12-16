@@ -27,6 +27,20 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   `rust-toolchain.toml` and `MODULE.bazel`. The conformance suite drives a
   binary named in `AGENTD_CONFORMANCE_BIN` instead of building one.
 
+- **The workflows follow the standard set:** `ci.yml`, `pr.yml`,
+  `deploy.yml`, `nightly.yml` and `codeql.yml`, beside the release
+  workflows, which change with the release model. `dco.yml`
+  became `pr.yml` (with a conventional-commit title check), `site.yml` and
+  `hosted-ui.yml` became `deploy.yml`, and the manual benchmark is a
+  dispatch job of `nightly.yml`. Every action in them is pinned to a commit
+  SHA, each new workflow starts from `permissions: {}`, and every job has
+  a timeout. CI gained `policy` (actionlint, zizmor, gitleaks over the
+  history, osv-scanner over every lockfile) and one `gate` check over all
+  jobs; the cargo job that was called `gate` is `test`. Dependabot opens
+  weekly update PRs. The hosted UI image is built per architecture on a
+  native runner. The interop tests' Python dependencies, `anyhow` and
+  `rustix` moved past their advisories.
+
 ## v1.35.0 — post-quantum
 
 - **TLS agrees post-quantum keys.** Every connection, in and out, now offers

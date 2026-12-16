@@ -84,7 +84,7 @@ if command -v cargo-deny >/dev/null 2>&1; then
   fi
   cargo deny check || fail=1
 else
-  echo "  SKIPPED  cargo-deny is not installed — CI's deny job will run it"
+  echo "  SKIPPED  cargo-deny is not installed — CI's deny job runs it"
   echo "           (install: cargo install cargo-deny --locked --version ${deny_version:-<see ci.yml>})"
   skipped+=("cargo deny")
 fi

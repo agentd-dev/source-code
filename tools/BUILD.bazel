@@ -1,0 +1,16 @@
+# Pinned CLI tools (rules_multitool): bazel run @multitool//tools/<name>:cwd.
+exports_files(["tools.lock.json"])
+
+# The scripts tests read (tools/ci, tools/bench), part of //:repo_files.
+filegroup(
+    name = "files",
+    srcs = glob(
+        [
+            "tools.lock.json",
+            "bench/**",
+            "ci/**",
+        ],
+        exclude = ["**/__pycache__/**"],
+    ),
+    visibility = ["//visibility:public"],
+)

@@ -1,5 +1,5 @@
 {
-  "checksum": "baf0be79c84c04740b406538df2af0d0efdf132145474bc65ddcca72e3309b3f",
+  "checksum": "a1cc27b289aab6ef7edaed9b0d1c85a6aec270795616c6402cbb6b6e7a5cd00f",
   "conditions": {
     "aarch64-pc-windows-gnullvm": [],
     "aarch64-unknown-linux-gnu": [
@@ -981,7 +981,7 @@
       ],
       "version": "0.3.0-rc2"
     },
-    "anyhow 1.0.102": {
+    "anyhow 1.0.105": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -1004,8 +1004,8 @@
       "package_url": "https://github.com/dtolnay/anyhow",
       "repository": {
         "Http": {
-          "sha256": "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c",
-          "url": "https://static.crates.io/crates/anyhow/1.0.102/download"
+          "sha256": "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902",
+          "url": "https://static.crates.io/crates/anyhow/1.0.105/download"
         }
       },
       "targets": [
@@ -1022,7 +1022,7 @@
           }
         }
       ],
-      "version": "1.0.102"
+      "version": "1.0.105"
     },
     "async-trait 0.1.92": {
       "common_attrs": {
@@ -3188,7 +3188,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.61.2",
+                "id": "windows-sys 0.52.0",
                 "target": "windows_sys"
               }
             ]
@@ -7633,7 +7633,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "anyhow 1.0.102",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -8891,7 +8891,7 @@
       ],
       "version": "0.4.1"
     },
-    "rustix 1.1.4": {
+    "rustix 1.1.6": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -8938,7 +8938,7 @@
                 "target": "errno"
               },
               {
-                "id": "windows-sys 0.61.2",
+                "id": "windows-sys 0.52.0",
                 "target": "windows_sys"
               }
             ]
@@ -8960,8 +8960,8 @@
       "package_url": "https://github.com/bytecodealliance/rustix",
       "repository": {
         "Http": {
-          "sha256": "b6fe4565b9518b83ef4f91bb47ce29620ca828bd32cb7e408f0062e9930ba190",
-          "url": "https://static.crates.io/crates/rustix/1.1.4/download"
+          "sha256": "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa",
+          "url": "https://static.crates.io/crates/rustix/1.1.6/download"
         }
       },
       "targets": [
@@ -8978,7 +8978,7 @@
           }
         }
       ],
-      "version": "1.1.4"
+      "version": "1.1.6"
     },
     "rustls 0.23.46": {
       "build_script_attrs": {
@@ -9238,7 +9238,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.61.2",
+                "id": "windows-sys 0.52.0",
                 "target": "windows_sys"
               }
             ]
@@ -10888,13 +10888,13 @@
           "selects": {
             "cfg(any(unix, target_os = \"wasi\"))": [
               {
-                "id": "rustix 1.1.4",
+                "id": "rustix 1.1.6",
                 "target": "rustix"
               }
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.61.2",
+                "id": "windows-sys 0.52.0",
                 "target": "windows_sys"
               }
             ]
@@ -13069,7 +13069,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "anyhow 1.0.102",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -13332,7 +13332,7 @@
           "selects": {
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.61.2",
+                "id": "windows-sys 0.52.0",
                 "target": "windows_sys"
               }
             ]
@@ -14192,7 +14192,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "anyhow 1.0.102",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -14243,7 +14243,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "anyhow 1.0.102",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -14323,7 +14323,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "anyhow 1.0.102",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -14391,7 +14391,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "anyhow 1.0.102",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {
@@ -14473,7 +14473,7 @@
         ],
         "deps": [
           {
-            "id": "anyhow 1.0.102",
+            "id": "anyhow 1.0.105",
             "target": "anyhow"
           },
           {

@@ -1,0 +1,39 @@
+# gitleaks: findings in the history that are not secrets. Each is a test
+# fixture (keys under tests/fixtures and testdata, made for the tests and
+# never used elsewhere), a sample token in a test or a doc, or an example
+# value in docs. A new finding fails ci.yml's policy job; add it here only
+# after checking it is one of these. Format: <commit>:<file>:<rule>:<line>.
+
+0e2c85557052c3390bde3cc061307cebc8914f79:docs/external-signer.md:generic-api-key:64
+0e2c85557052c3390bde3cc061307cebc8914f79:docs/external-signer.md:generic-api-key:65
+2045e3331adbb705ac21098dc4bead37c37278df:crates/agentd/src/payments/caip.rs:generic-api-key:163
+2827a89a3e4181508e75eec4fc00f75860875290:crates/agentd/src/config/settings/payments.rs:generic-api-key:1003
+2827a89a3e4181508e75eec4fc00f75860875290:crates/agentd/src/config/settings/payments.rs:generic-api-key:957
+2827a89a3e4181508e75eec4fc00f75860875290:crates/agentd/src/payments/scheme.rs:generic-api-key:378
+2827a89a3e4181508e75eec4fc00f75860875290:docs/pay-with-x402.md:generic-api-key:306
+499e45062ec4c0c6680925907e3270b84ce89fec:crates/agentd/src/wimse/httpsig/tests.rs:jwt:32
+499e45062ec4c0c6680925907e3270b84ce89fec:crates/agentd/src/wimse/httpsig/tests.rs:jwt:33
+499e45062ec4c0c6680925907e3270b84ce89fec:crates/agentd/src/wimse/httpsig/tests.rs:jwt:34
+499e45062ec4c0c6680925907e3270b84ce89fec:crates/agentd/src/wimse/mod.rs:jwt:103
+499e45062ec4c0c6680925907e3270b84ce89fec:crates/agentd/src/wimse/testdata/rsa2048.pem:private-key:1
+499e45062ec4c0c6680925907e3270b84ce89fec:crates/agentd/src/wimse/wit.rs:jwt:529
+499e45062ec4c0c6680925907e3270b84ce89fec:crates/agentd/src/wimse/wpt.rs:jwt:348
+499e45062ec4c0c6680925907e3270b84ce89fec:crates/agentd/src/wimse/wpt.rs:jwt:349
+5446174eeb12ff2d70a8c3e828908f9a8668efd3:crates/agentd/src/auth/oidc.rs:private-key:389
+5a9a0ad80c2dcd30aa041d47a0b20d8e27e0eee8:crates/agentd/src/auth/client_assertion.rs:private-key:178
+5a9a0ad80c2dcd30aa041d47a0b20d8e27e0eee8:crates/agentd/src/auth/client_assertion.rs:private-key:288
+5a9a0ad80c2dcd30aa041d47a0b20d8e27e0eee8:crates/agentd/src/auth/client_assertion.rs:private-key:8
+7116340edfc94de16cbb9e3a415bf0b86f6c8ed1:crates/net/tests/fixtures/wic-two-uris.key:private-key:1
+7116340edfc94de16cbb9e3a415bf0b86f6c8ed1:crates/net/tests/fixtures/wic.key:private-key:1
+7116340edfc94de16cbb9e3a415bf0b86f6c8ed1:crates/net/tests/fixtures/wimse-ca.key:private-key:1
+7996c109bde43a994e51e0fa031dd02eb6c4cf44:crates/net/tests/fixtures/ca2.key:private-key:1
+7996c109bde43a994e51e0fa031dd02eb6c4cf44:crates/net/tests/fixtures/server2.key:private-key:1
+7eae5d61965f8274d326c3e52c2bd5bc1d44cb77:crates/agentd/tests/companies/vendor/guides.md:generic-api-key:115
+89353beb6d55728a06c375f4131c2e9dedbda5db:crates/net/tests/fixtures/ca.key:private-key:1
+89353beb6d55728a06c375f4131c2e9dedbda5db:crates/net/tests/fixtures/client.key:private-key:1
+89353beb6d55728a06c375f4131c2e9dedbda5db:crates/net/tests/fixtures/server.key:private-key:1
+9af68aee298aabb35f2a14ab1baacb7ac1777c91:crates/agentd-cli/tests/worker_confinement_e2e.rs:private-key:114
+9c083111740f8b7aba4f42e5e031f5edf9e8a4ed:interface/src/client/a2ui.ts:generic-api-key:37
+bddafe2888b3adb413a71604a0d182ad65ae3649:crates/agentd/src/config/decrypt/testdata/age/hybrid_x25519_arg:age-secret-key:3
+da1085773d62e26a2a836ea10b79c96c5fab5fb4:crates/agentd/src/auth/client_assertion.rs:private-key:179
+da1085773d62e26a2a836ea10b79c96c5fab5fb4:crates/agentd/tests/fixtures/rsa2048-test-key.pem:private-key:1

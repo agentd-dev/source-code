@@ -310,13 +310,25 @@ fn gate_script() -> String {
         .unwrap()
 }
 
-/// ci.yml's `gate` job: everything before the next job.
-fn gate_job(ci: &str) -> &str {
+/// ci.yml's `test` job (the cargo loop): everything before the next job.
+fn test_job(ci: &str) -> &str {
     let job = ci
-        .split("\n  gate:\n")
+        .split("\n  test:\n")
         .nth(1)
-        .expect("ci.yml has a `gate` job");
-    job.split("\n  deny:\n").next().unwrap_or(job)
+        .expect("ci.yml has a `test` job");
+    let end = job
+        .match_indices('\n')
+        .map(|(i, _)| i + 1)
+        .find(|&i| {
+            let line = job[i..].lines().next().unwrap_or("");
+            line.len() > 3
+                && line.starts_with("  ")
+                && !line.starts_with("   ")
+                && !line.trim_start().starts_with('#')
+                && line.trim_end().ends_with(':')
+        })
+        .unwrap_or(job.len());
+    &job[..end]
 }
 
 /// The drift tests: (package, test target, test name). Each compares a
@@ -398,7 +410,7 @@ fn the_spec_drift_checks_cannot_be_skipped() {
     let gate = gate_script();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (file, text) in [
-        ("ci.yml's gate job", gate_job(&ci)),
+        ("ci.yml's test job", test_job(&ci)),
         ("tools/ci/ci-gate.sh", &gate),
     ] {
         for (pkg, source, name) in DRIFT_TESTS {

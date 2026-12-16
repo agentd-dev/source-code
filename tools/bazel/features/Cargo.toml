@@ -1,0 +1,21 @@
+# Not a crate anyone uses: it exists so that Bazel sees the whole dependency
+# graph. crate_universe resolves the workspace with each member's DEFAULT
+# features, so the optional dependencies behind agentd's features would be
+# missing from @crates. This member asks for every feature of every member;
+# cargo unifies features across the workspace, and the resolve that
+# crate_universe pins (Cargo.bazel.lock.json) is the --all-features graph.
+# release_matrix.rs checks that the lists below are every feature there is.
+#
+# It changes nothing for cargo: CI's --workspace runs already pass
+# --all-features, and nothing is published from here.
+[package]
+name = "agentd-bazel-features"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+agentd-core = { path = "../../../libs/core", default-features = false, features = ["a2a", "aauth", "cel", "companies", "config-watch", "cron", "decrypt", "exec", "hot-reload", "internal-mocks", "mcp-events", "metrics", "mock-models", "oauth", "oci", "otel", "sign", "tls", "wimse", "x402", "xaa"] }
+agentd-mcp = { path = "../../../libs/mcp", default-features = false, features = ["tls"] }
+agentd-net = { path = "../../../libs/net", default-features = false, features = ["tls"] }

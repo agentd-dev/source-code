@@ -1,0 +1,53 @@
+# Bazel configuration for agentd. People and CI use NAMED CONFIGS only
+# (--config=local|ci|release|lint|fmt|unit|integration|<platform>).
+# CI writes endpoints and caches to .bazelrc.user.
+# Standard: tsok engineering practice §4.4.
+
+# ── Correctness ──────────────────────────────────────────────────────────
+build --incompatible_strict_action_env
+build --experimental_check_output_files
+
+# ── Diagnostics ──────────────────────────────────────────────────────────
+common --verbose_failures
+build --color=yes
+test --test_output=errors
+test --test_summary=terse
+
+# ── Local development ────────────────────────────────────────────────────
+build:local --disk_cache=~/.cache/bazel-disk/agentd
+
+# ── CI ───────────────────────────────────────────────────────────────────
+common:ci --lockfile_mode=error
+common:ci --http_max_parallel_downloads=2
+build:ci --noshow_progress
+build:ci --announce_rc
+build:ci --keep_going
+test:ci --test_env=CI=true
+test:ci --flaky_test_attempts=1
+test:ci --test_tag_filters=-requires-network
+
+# ── Release ──────────────────────────────────────────────────────────────
+# Same as [profile.release] in Cargo.toml: size-first, one codegen unit,
+# fat LTO, stripped, abort on panic.
+# Only ONE extra_rustc_flags line may exist: repeated lines replace.
+build:release --compilation_mode=opt
+build:release --@rules_rust//:extra_rustc_flags=-Copt-level=z,-Ccodegen-units=1,-Cstrip=symbols,-Cpanic=abort
+build:release --@rules_rust//rust/settings:lto=fat
+
+# ── Release platforms (one per //platforms target) ──────────────────────
+build:x86_64-unknown-linux-musl --platforms=//platforms:x86_64-unknown-linux-musl
+build:aarch64-unknown-linux-musl --platforms=//platforms:aarch64-unknown-linux-musl
+
+# ── Lint and format ──────────────────────────────────────────────────────
+build:lint --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
+build:lint --output_groups=+clippy_checks
+build:lint --@rules_rust//:clippy_flags=-Dwarnings
+build:fmt --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect
+build:fmt --output_groups=+rustfmt_checks
+
+# ── Test tiers (practice §4.6) ───────────────────────────────────────────
+test:unit --test_tag_filters=-integration,-requires-docker,-e2e,-manual
+test:integration --test_tag_filters=integration,-manual
+
+# Must stay the last line.
+try-import %workspace%/.bazelrc.user

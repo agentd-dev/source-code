@@ -48,7 +48,7 @@ fn write(dir: &str, name: &str, body: &str) -> String {
 /// Returns `(exit code, stderr)`; the code is `-1` only if a signal killed it,
 /// which would itself be the bug.
 fn agentd(dir: &str, args: &[&str], env: &[(&str, &str)]) -> (i32, String) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_agentd"));
+    let mut cmd = Command::new(std::path::absolute(env!("CARGO_BIN_EXE_agentd")).unwrap());
     cmd.current_dir(dir).args(args);
     for (k, _) in std::env::vars() {
         if k.starts_with("AGENTD_") || k.starts_with("AGENT_") {

@@ -1,0 +1,5 @@
+node_modules
+apps/site/node_modules
+apps/interface/node_modules
+target
+dist

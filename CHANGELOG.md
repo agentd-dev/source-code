@@ -17,6 +17,16 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   now resolves a doc's repository links against that doc's own directory,
   and two path guards that skipped missing directories now fail on them.
 
+- **Bazel builds and tests agentd.** `MODULE.bazel` (Bazel 9.3.3, rules_rust
+  0.75 with crate_universe, toolchains_musl) reads the dependencies from
+  `Cargo.toml` and `Cargo.lock`; cargo stays the local loop. `bazel test //...`
+  runs every test target, `--config=lint` and `--config=fmt` run clippy and
+  rustfmt, and `//apps/agentd:agentd_release` with `--config=release` builds
+  the static musl binary for x86_64 and aarch64 with release.yml's features.
+  A new `bazel` CI job runs all three. Rust is pinned to 1.100.1 in
+  `rust-toolchain.toml` and `MODULE.bazel`. The conformance suite drives a
+  binary named in `AGENTD_CONFORMANCE_BIN` instead of building one.
+
 ## v1.35.0 — post-quantum
 
 - **TLS agrees post-quantum keys.** Every connection, in and out, now offers

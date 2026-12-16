@@ -801,3 +801,114 @@ fn the_feature_scan_reads_each_spelling() {
         ]
     );
 }
+
+/// Bazel builds and tests agentd with every feature. crate_universe resolves
+/// the workspace with each member's default features, so the
+/// `agentd-bazel-features` member asks for every feature of agentd-core,
+/// and `tools/bazel/defs.bzl` compiles the crates with the same list. A
+/// feature missing from either would leave its optional dependencies out of
+/// the Bazel graph or its code out of the Bazel tests, unseen.
+#[test]
+fn bazel_builds_every_feature_there_is() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+    let mut declared: Vec<String> = declared_features("../../libs/core/Cargo.toml")
+        .into_iter()
+        .filter(|f| f != "default")
+        .collect();
+    declared.sort();
+
+    let carrier = read("tools/bazel/features/Cargo.toml");
+    let line = carrier
+        .lines()
+        .find(|l| l.starts_with("agentd-core = "))
+        .expect("the features crate depends on agentd-core");
+    let mut asked: Vec<String> = line
+        .split("features = [")
+        .nth(1)
+        .and_then(|s| s.split(']').next())
+        .expect("agentd-core's features are listed")
+        .split(',')
+        .map(|f| f.trim().trim_matches('"').to_string())
+        .filter(|f| !f.is_empty())
+        .collect();
+    asked.sort();
+    assert_eq!(
+        asked, declared,
+        "tools/bazel/features/Cargo.toml must ask for every feature of agentd-core"
+    );
+
+    let defs = read("tools/bazel/defs.bzl");
+    let mut built: Vec<String> = defs
+        .split("ALL_FEATURES = [")
+        .nth(1)
+        .and_then(|s| s.split(']').next())
+        .expect("defs.bzl has ALL_FEATURES")
+        .lines()
+        .map(|l| l.trim().trim_end_matches(',').trim_matches('"').to_string())
+        .filter(|f| !f.is_empty())
+        .collect();
+    built.sort();
+    assert_eq!(
+        built, declared,
+        "tools/bazel/defs.bzl's ALL_FEATURES must be every feature of agentd-core"
+    );
+
+    // The release binary Bazel builds has release.yml's features and the
+    // default `tls`, no more and no fewer.
+    let mut release: Vec<String> = defs
+        .split("RELEASE_FEATURES = [")
+        .nth(1)
+        .and_then(|s| s.split(']').next())
+        .expect("defs.bzl has RELEASE_FEATURES")
+        .lines()
+        .map(|l| l.trim().trim_end_matches(',').trim_matches('"').to_string())
+        .filter(|f| !f.is_empty())
+        .collect();
+    release.sort();
+    let yml = read(".github/workflows/release.yml");
+    let mut shipped: Vec<String> = yml
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("FEATURES: "))
+        .expect("release.yml sets FEATURES")
+        .trim_matches('"')
+        .split(',')
+        .map(str::to_string)
+        .chain(["tls".to_string()])
+        .collect();
+    shipped.sort();
+    shipped.dedup();
+    assert_eq!(
+        release, shipped,
+        "tools/bazel/defs.bzl's RELEASE_FEATURES must be release.yml's FEATURES and tls"
+    );
+}
+
+/// rules_rust takes CARGO_PKG_VERSION from a target's `version`, not from
+/// Cargo.toml, so each crate's BUILD.bazel carries the version too. A
+/// release that bumped only Cargo.toml would ship a Bazel binary that
+/// reports the old one.
+#[test]
+fn every_bazel_version_is_its_cargo_version() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+    let value = |text: &str, prefix: &str| -> String {
+        text.lines()
+            .find_map(|l| l.strip_prefix(prefix))
+            .unwrap_or_else(|| panic!("no `{prefix}` line"))
+            .trim()
+            .trim_matches('"')
+            .to_string()
+    };
+    for krate in [
+        "libs/net",
+        "libs/mcp",
+        "libs/core",
+        "apps/agentd",
+        "e2e/conformance",
+    ] {
+        let cargo = value(&read(&format!("{krate}/Cargo.toml")), "version = ");
+        let bazel = value(&read(&format!("{krate}/BUILD.bazel")), "VERSION = ");
+        assert_eq!(bazel, cargo, "{krate}/BUILD.bazel's VERSION");
+    }
+}

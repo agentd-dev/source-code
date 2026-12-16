@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    std::path::absolute(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap()
 }
 
 fn read(rel: &str) -> String {
@@ -1194,7 +1194,7 @@ fn build_info_answers_anywhere() {
     // A config in the directory that does not parse: `--build-info`, like
     // `--version`, does not look for one.
     write(&dir.0.join("agentd.yaml"), "{{{ not yaml");
-    let out = Command::new(env!("CARGO_BIN_EXE_agentd"))
+    let out = Command::new(std::path::absolute(env!("CARGO_BIN_EXE_agentd")).unwrap())
         .arg("--build-info")
         .current_dir(&dir.0)
         .output()

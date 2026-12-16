@@ -1,0 +1,42 @@
+# The workspace root. Crates are packages of their own (libs/*, apps/agentd,
+# e2e/conformance); everything else the tests read lives in this package.
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "CONFORMANCE.md",
+    "Cargo.lock",
+    "Cargo.toml",
+])
+
+# What agentd's tests read from the repository: the docs they keep honest,
+# the examples they validate, the workflows and scripts they pin, and the
+# site's published schemas and registry. Build output and dependencies are
+# not part of it.
+filegroup(
+    name = "repo_files",
+    srcs = glob(
+        [
+            "*",
+            ".github/**",
+            "apps/interface/**",
+            "apps/site/**",
+            "contrib/**",
+            "docs/**",
+            "examples/**",
+            "packaging/**",
+            "skills/**",
+            "tools/bench/**",
+            "tools/ci/**",
+        ],
+        exclude = [
+            "**/node_modules/**",
+            "apps/interface/dist/**",
+            "apps/site/.next/**",
+            "apps/site/out/**",
+            "**/__pycache__/**",
+            "bazel-*",
+            ".bazelrc.user",
+        ],
+    ),
+)

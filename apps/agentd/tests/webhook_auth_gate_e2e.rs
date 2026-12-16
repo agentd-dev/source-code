@@ -41,7 +41,7 @@ fn workdir(tag: &str) -> String {
 fn validate(dir: &str, yaml: &str) -> (i32, String) {
     let path = Path::new(dir).join("agentd.yaml");
     std::fs::write(&path, yaml).expect("write config");
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_agentd"));
+    let mut cmd = Command::new(std::path::absolute(env!("CARGO_BIN_EXE_agentd")).unwrap());
     cmd.current_dir(dir)
         .args(["--config", &path.to_string_lossy(), "--validate-config"]);
     for (k, _) in std::env::vars() {

@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 use serde_json::Value;
 
 fn run_in(cwd: &Path, home: &Path, args: &[&str]) -> (Option<i32>, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_agentd"))
+    let out = Command::new(std::path::absolute(env!("CARGO_BIN_EXE_agentd")).unwrap())
         .args(args)
         .current_dir(cwd)
         .env_remove("AGENTD_CONFIG")

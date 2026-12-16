@@ -60,16 +60,25 @@ fn binary() -> &'static PathBuf {
         // condition an `a2a` start routes a plain message by (RFC 0058 §6);
         // `wimse` the workload authentication the `wimse` family holds the
         // listener to (RFC 0060 §5).
-        let agentd = build_binary(
-            &[
-                "build",
-                "-p",
-                "agentd-cli",
-                "--features",
-                "a2a,cron,cel,internal-mocks,oauth,companies,xaa,hot-reload,exec,x402,wimse",
-            ],
-            "agentd",
-        );
+        //
+        // AGENTD_CONFORMANCE_BIN names a binary built elsewhere, with at
+        // least those features: Bazel passes its own build, since a test
+        // there cannot run cargo.
+        let agentd = match std::env::var_os("AGENTD_CONFORMANCE_BIN") {
+            Some(bin) => std::fs::canonicalize(&bin).unwrap_or_else(|e| {
+                panic!("AGENTD_CONFORMANCE_BIN={}: {e}", bin.to_string_lossy())
+            }),
+            None => build_binary(
+                &[
+                    "build",
+                    "-p",
+                    "agentd-cli",
+                    "--features",
+                    "a2a,cron,cel,internal-mocks,oauth,companies,xaa,hot-reload,exec,x402,wimse",
+                ],
+                "agentd",
+            ),
+        };
         assert!(
             agentd.exists(),
             "agentd binary not found at {}",

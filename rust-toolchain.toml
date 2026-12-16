@@ -1,0 +1,8 @@
+# The Rust release cargo builds with, here and in CI; MODULE.bazel pins the
+# same one for Bazel. The musl targets are what the release binaries and
+# the image's static build are compiled for. (The Docker image builds with
+# its own pinned toolchain: .dockerignore keeps this file out of it.)
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]

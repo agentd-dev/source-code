@@ -85,6 +85,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentd-bazel-features"
+version = "0.0.0"
+dependencies = [
+ "agentd-core",
+ "agentd-mcp",
+ "agentd-net",
+]
+
+[[package]]
 name = "agentd-cli"
 version = "1.35.0"
 dependencies = [

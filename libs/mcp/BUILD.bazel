@@ -1,0 +1,51 @@
+# agentd-mcp: the MCP wire, client and transport. Third-party deps come from
+# Cargo.toml through crate_universe.
+
+load("@crates//:defs.bzl", "aliases", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("//tools/bazel:defs.bzl", "integration_tests")
+
+package(default_visibility = ["//visibility:public"])
+
+# The crate's version, as Cargo.toml has it (CARGO_PKG_VERSION).
+# release_matrix.rs holds the two equal.
+VERSION = "6.0.0"
+
+
+exports_files(["Cargo.toml"])
+
+# Every file of the crate, for tests that read across the repository.
+filegroup(
+    name = "all_files",
+    srcs = glob(["**"]),
+)
+
+rust_library(
+    name = "mcp",
+    version = VERSION,
+    srcs = glob(["src/**/*.rs"]),
+    aliases = aliases(),
+    crate_features = ["tls"],
+    edition = "2024",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    deps = ["//libs/net"] + all_crate_deps(normal = True),
+)
+
+rust_test(
+    name = "unit",
+    size = "medium",
+    crate = ":mcp",
+    rustc_env = {"CARGO_MANIFEST_DIR": "libs/mcp"},
+    deps = all_crate_deps(normal_dev = True),
+)
+
+integration_tests(
+    package = "libs/mcp",
+    version = VERSION,
+    data = ["//libs/net:fixtures"],
+    shared = glob(["tests/common/**/*.rs"]),
+    deps = [
+        ":mcp",
+        "//libs/net",
+    ],
+)

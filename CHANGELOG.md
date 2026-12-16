@@ -7,13 +7,13 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 
 ## Unreleased
 
-- **Releases publish with no stored registry token.** npm (`npm.yml`) and
-  crates.io (`release.yml`) trusted publishing trade the publish job's GitHub
-  OIDC identity, in the `release` environment, for a short-lived credential;
-  npm keeps `--provenance`. `release.yml` is now the one workflow that
-  publishes crates: `gh workflow run release.yml -f crate=agentd-mcp`
-  publishes a library crate between releases, as `publish-crate.yml` (removed)
-  did. The publish jobs pin their actions by commit.
+- **Releases publish with no stored registry token.** npm and crates.io
+  trusted publishing trade `release.yml`'s GitHub OIDC identity, in the
+  `release` environment, for a short-lived credential; npm keeps
+  `--provenance`. `release.yml` is now the one workflow that publishes:
+  `gh workflow run release.yml -f publish=agentd-mcp` (or `agentd-net`, `npm`)
+  publishes one package between releases. `npm.yml` and `publish-crate.yml`
+  are removed. The publish jobs pin their actions by commit.
 
 ## v1.35.0 — post-quantum
 

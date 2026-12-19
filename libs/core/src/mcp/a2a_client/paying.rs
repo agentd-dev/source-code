@@ -263,9 +263,9 @@ impl PaidPeer {
 
     /// The paying `SendMessage` — the payment, or its rejection — framed by
     /// agentd and sent byte for byte ([`super::framed`]), not through the
-    /// SDK: the released `a2a-pb` writes the payload's whole numbers as
-    /// doubles (`x402Version: 2` as `2.0`), which a verifier refuses.
-    /// Delete this bridge when `a2a-pb` releases 90e2876 (`sdk_gaps`), and
+    /// SDK: `a2a-pb` writes the payload's whole numbers as doubles
+    /// (`x402Version: 2` as `2.0`), which a verifier refuses. Delete this
+    /// bridge when it writes them as integers (`sdk_gaps`), and
     /// send it with `self.conn.call` like the polls. Its result, or how far
     /// it got: a connection that could not be made never left; a transport
     /// failure, an HTTP 5xx, an unreadable reply or an internal error may

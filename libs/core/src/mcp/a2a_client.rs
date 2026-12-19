@@ -95,11 +95,12 @@
 //! so a send or a delegation that may not pay ends there, saying so; one
 //! that may ([`paying`]) hands the task back on the connection it asked on.
 //! The payment message itself goes through the same one-request sender
-//! ([`framed`]), byte for byte: the released `a2a-pb` writes its payload's
-//! whole numbers as doubles (`x402Version: 2` as `2.0`), which a verifier
-//! refuses. That bridge is deleted when `a2a-pb` releases 90e2876
-//! ([`crate::a2a::sdk_gaps`]); every other request goes through the SDK,
-//! whose command arguments go out as doubles until then.
+//! ([`framed`]), byte for byte: `a2a-pb` writes its payload's whole numbers
+//! as doubles (`x402Version: 2` as `2.0`), which a verifier refuses. (0.4.0
+//! reads them back as integers, 90e2876, but still writes doubles.) That
+//! bridge is deleted when it writes integers ([`crate::a2a::sdk_gaps`]);
+//! every other request goes through the SDK, whose command arguments go out
+//! as doubles until then.
 //!
 //! An extension method: an agentd's operator methods (`agentd.operator/<op>`)
 //! are no method of the core protocol, and the SDK's client calls only those,

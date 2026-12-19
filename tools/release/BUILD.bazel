@@ -1,0 +1,18 @@
+# What a release ships and how its version is written: defs.bzl (the facts a
+# build is told), version.mjs and projects.json (the cut).
+
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+
+package(default_visibility = ["//visibility:public"])
+
+# The commit being released. Empty, the default, says nothing: a build never
+# guesses its own revision.
+string_flag(
+    name = "revision",
+    build_setting_default = "",
+)
+
+filegroup(
+    name = "all_files",
+    srcs = glob(["**"]),
+)

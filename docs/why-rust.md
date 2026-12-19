@@ -228,7 +228,7 @@ The build needs a C compiler for aws-lc and `ring` and nothing more.
 aws-lc is the larger of the two, taken on in v1.35.0 for post-quantum TLS:
 `ring` has no ML-KEM. Its `aws-lc-sys` builds with `cc` from prebuilt
 bindings; an older one fell back to CMake and once hung a release build for
-90 minutes under `cross`, so CI and the image make that fall back an error
+90 minutes, so every build we ship makes that fall back an error
 (`AWS_LC_SYS_CMAKE_BUILDER=0`), and CI fails the build if `rustls` loses
 `prefer-post-quantum`. `deny.toml` bans wildcard
 versions and yanked crates and holds a permissive-only licence allow-list

@@ -24,6 +24,17 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   get no further releases. The source is all in `apps/agentd/`
   ([ADR 0005](docs/adrs/0005-agentd-is-one-crate.md)).
 
+- **Releases are built by Bazel and published without tokens.** One workflow
+  cuts the version, builds both static binaries and the image, and publishes
+  to GitHub, GHCR, npm and crates.io by OIDC
+  ([ADR 0006](docs/adrs/0006-releases-continue-semver-on-main.md)). What
+  changes for you: each archive has its own `.sigstore.json` signature, a
+  build provenance attestation (`gh attestation verify`) and an SBOM;
+  `--build-info` of a release binary names its commit; and the signing
+  identity is `release.yml` on `main`, where it was the release's tag. A
+  `cosign verify` that pins `@refs/tags/` must accept `@refs/heads/main`.
+  The archives' names and contents are the same.
+
 - **The repository has the standard layout.** `crates/agentd-cli` is
   `apps/agentd`, which the library crates joined (above), and
   `crates/agentd-conformance` is `e2e/conformance`. The rest moved too:

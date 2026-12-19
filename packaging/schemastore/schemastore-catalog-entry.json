@@ -1,5 +1,5 @@
 {
-  "_comment": "Entries to add to SchemaStore's src/api/json/catalog.json (see contrib/README.md). Submitted as a PR to github.com/SchemaStore/schemastore; once merged, VS Code, JetBrains and yaml-language-server apply these by filename with no user configuration.",
+  "_comment": "Entries to add to SchemaStore's src/api/json/catalog.json (see packaging/schemastore/README.md). Submitted as a PR to github.com/SchemaStore/schemastore; once merged, VS Code, JetBrains and yaml-language-server apply these by filename with no user configuration.",
   "entries": [
     {
       "name": "agentd configuration",

@@ -85,8 +85,8 @@ fn ci_lints_exactly_what_the_release_ships() {
 
 /// The IMAGE ships what the binaries ship.
 ///
-/// The container job left `FEATURES` to the Dockerfile's own default, and the
-/// default stopped matching `release.yml`: `sign`, `oci` and `decrypt` reached
+/// The image's job once left `FEATURES` to the Dockerfile's own default, and
+/// the default stopped matching `release.yml`: `sign`, `oci` and `decrypt` reached
 /// the standalone binaries and never reached the image, so
 /// `ghcr.io/agentd-dev/agentd` could not verify an instruction signature the
 /// release notes said it could. Two artifacts of the same release must have the
@@ -123,8 +123,8 @@ fn the_image_is_built_with_the_same_features_as_the_binaries() {
     // right, which is how it drifted in the first place.
     let release = workflow("release.yml");
     assert!(
-        release.contains("FEATURES=${{ env.FEATURES }}"),
-        "the container job must pass FEATURES explicitly as a build-arg"
+        release.contains("--build-arg \"FEATURES=$FEATURES\""),
+        "the builder job must pass FEATURES explicitly as a build-arg"
     );
 }
 
@@ -740,7 +740,8 @@ fn every_feature_a_reader_is_told_to_pass_exists() {
                 ) {
                     walk(&p, out);
                 }
-            } else {
+            } else if name != "CHANGELOG.md" {
+                // The changelog is history: it names features since renamed.
                 out.push(p);
             }
         }
@@ -915,4 +916,75 @@ fn every_bazel_version_is_its_cargo_version() {
         let bazel = value(&read(&format!("{krate}/BUILD.bazel")), "VERSION = ");
         assert_eq!(bazel, cargo, "{krate}/BUILD.bazel's VERSION");
     }
+}
+
+/// Every place that states the current version states the crate's. The release
+/// cut writes them all (tools/release/projects.json and version.mjs); a place
+/// it missed, or one edited by hand, shows here.
+#[test]
+fn every_place_that_states_the_version_states_this_one() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read =
+        |f: &str| std::fs::read_to_string(root.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
+    let version = env!("CARGO_PKG_VERSION");
+
+    let projects: serde_json::Value =
+        serde_json::from_str(&read("tools/release/projects.json")).unwrap();
+    let project = &projects["projects"][0];
+    assert_eq!(projects["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(project["path"], "apps/agentd");
+    assert_eq!(projects["tagFormat"], "v{version}");
+
+    for f in [
+        "apps/interface/package.json",
+        "apps/interface/package-lock.json",
+    ] {
+        assert!(
+            project["versionFiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["file"] == f),
+            "projects.json does not write {f}"
+        );
+        let json: serde_json::Value = serde_json::from_str(&read(f)).unwrap();
+        assert_eq!(json["version"], version, "{f}");
+    }
+    let lock: serde_json::Value =
+        serde_json::from_str(&read("apps/interface/package-lock.json")).unwrap();
+    assert_eq!(lock["packages"][""]["version"], version);
+
+    // The docs: an image tag, an archive name, or the binary's own line.
+    // why-rust.md is left out: it dates each measurement by its release.
+    let mut seen = 0;
+    let mut stale = Vec::new();
+    for e in std::fs::read_dir(root.join("docs")).unwrap().flatten() {
+        let name = e.file_name().into_string().unwrap();
+        if !name.ends_with(".md") || name == "why-rust.md" {
+            continue;
+        }
+        for (n, line) in read(&format!("docs/{name}")).lines().enumerate() {
+            for said in ["agentd-dev/agentd:", "agentd-v", "agentd ", "agentd/"] {
+                for (i, _) in line.match_indices(said) {
+                    let got: String = line[i + said.len()..]
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit() || *c == '.')
+                        .collect();
+                    let got = got.trim_end_matches('.');
+                    if got.matches('.').count() == 2 {
+                        seen += 1;
+                        if got != version {
+                            stale.push(format!("docs/{name}:{}: {got}", n + 1));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(seen > 20, "only {seen} versions found in the docs");
+    assert!(
+        stale.is_empty(),
+        "these state a version that is not {version}:\n{}",
+        stale.join("\n")
+    );
 }

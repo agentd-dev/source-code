@@ -35,7 +35,7 @@ const ROOTS: &[&str] = &[
     "apps/site/public/llms.txt",
     "apps/site/lib",
     "apps/site/app",
-    "contrib/schemastore-catalog-entry.json",
+    "packaging/schemastore/schemastore-catalog-entry.json",
     "Dockerfile",
     "install.sh",
     "apps/interface",
@@ -238,6 +238,8 @@ fn skipped(rel: &Path) -> bool {
         )
     }) || SKIP_PATHS.iter().any(|d| rel_str.starts_with(d))
         || rel == Path::new("apps/agentd/tests/unversioned_guard.rs")
+        // The crate's link to the root CHANGELOG.md, which is history.
+        || rel == Path::new("apps/agentd/CHANGELOG.md")
         // The RFC directory is history; the two RFCs the guard reads are roots.
         || rel == Path::new("docs/rfcs")
 }

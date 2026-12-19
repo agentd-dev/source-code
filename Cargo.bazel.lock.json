@@ -1,5 +1,5 @@
 {
-  "checksum": "0efe2498e1136e88b771e16079be46ddd29045e756b5b5f65f21a8ad1365d07a",
+  "checksum": "5774d9aa486428ab574f5d1a4af1c5109ae26776e906a9e90d7de4846c88fb9a",
   "conditions": {
     "aarch64-pc-windows-gnullvm": [],
     "aarch64-unknown-linux-gnu": [
@@ -313,11 +313,11 @@
             "target": "serde_json"
           },
           {
-            "id": "tonic 0.14.10",
+            "id": "tonic 0.14.11",
             "target": "tonic"
           },
           {
-            "id": "tonic-prost 0.14.10",
+            "id": "tonic-prost 0.14.11",
             "target": "tonic_prost"
           }
         ],
@@ -692,11 +692,11 @@
               "target": "tokio_stream"
             },
             {
-              "id": "tonic 0.14.10",
+              "id": "tonic 0.14.11",
               "target": "tonic"
             },
             {
-              "id": "tonic-prost 0.14.10",
+              "id": "tonic-prost 0.14.11",
               "target": "tonic_prost"
             },
             {
@@ -3152,7 +3152,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -9134,7 +9134,7 @@
                 "target": "errno"
               },
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -9434,7 +9434,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -11085,7 +11085,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -11653,7 +11653,7 @@
       ],
       "version": "0.7.19"
     },
-    "tonic 0.14.10": {
+    "tonic 0.14.11": {
       "common_attrs": {
         "crate_features": [
           "channel",
@@ -11768,8 +11768,8 @@
       "package_url": "https://github.com/grpc/grpc-rust",
       "repository": {
         "Http": {
-          "sha256": "4afa42e3e9b8699a6306ba7dc44fb6f276300b0e1ea1a53f6e7a1571575c7673",
-          "url": "https://static.crates.io/crates/tonic/0.14.10/download"
+          "sha256": "1dfb7aff91a5e87d127cd57d64b28c318ecce73f8c494cdfa3dede165eaa5064",
+          "url": "https://static.crates.io/crates/tonic/0.14.11/download"
         }
       },
       "targets": [
@@ -11780,7 +11780,7 @@
           }
         }
       ],
-      "version": "0.14.10"
+      "version": "0.14.11"
     },
     "tonic-build 0.14.6": {
       "common_attrs": {
@@ -11831,7 +11831,7 @@
       ],
       "version": "0.14.6"
     },
-    "tonic-prost 0.14.10": {
+    "tonic-prost 0.14.11": {
       "common_attrs": {
         "deps": [
           {
@@ -11843,7 +11843,7 @@
             "target": "prost"
           },
           {
-            "id": "tonic 0.14.10",
+            "id": "tonic 0.14.11",
             "target": "tonic"
           }
         ],
@@ -11858,8 +11858,8 @@
       "package_url": "https://github.com/grpc/grpc-rust",
       "repository": {
         "Http": {
-          "sha256": "661635665bad9a3fe07d971e82b445144a7821a2e30658a8ba42ac16a7018179",
-          "url": "https://static.crates.io/crates/tonic-prost/0.14.10/download"
+          "sha256": "8b9b1c05c69c6c411668895468406dc13fe15785ca349e50d3817ccc24b21dbc",
+          "url": "https://static.crates.io/crates/tonic-prost/0.14.11/download"
         }
       },
       "targets": [
@@ -11870,7 +11870,7 @@
           }
         }
       ],
-      "version": "0.14.10"
+      "version": "0.14.11"
     },
     "tonic-prost-build 0.14.6": {
       "common_attrs": {
@@ -13466,7 +13466,7 @@
           "selects": {
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -15170,8 +15170,8 @@
     "tokio 1.54.2",
     "tokio-rustls 0.26.6",
     "tokio-stream 0.1.19",
-    "tonic 0.14.10",
-    "tonic-prost 0.14.10",
+    "tonic 0.14.11",
+    "tonic-prost 0.14.11",
     "tower 0.5.3",
     "webpki-roots 1.0.12"
   ],

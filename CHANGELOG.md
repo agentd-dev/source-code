@@ -28,10 +28,9 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   `apps/agentd`, which the library crates joined (above), and
   `crates/agentd-conformance` is `e2e/conformance`. The rest moved too:
   `web/` → `apps/site/`, `interface/` → `apps/interface/`, `scripts/` →
-  `tools/ci/`, `bench/` → `tools/bench/`, `rfcs/` → `docs/rfcs/`. The
-  site
-  now resolves a doc's repository links against that doc's own directory,
-  and two path guards that skipped missing directories now fail on them.
+  `tools/ci/`, `bench/` → `tools/bench/`, `rfcs/` → `docs/rfcs/`. The site now
+  resolves a doc's repository links against that doc's own directory, and two
+  path guards that skipped missing directories now fail on them.
 
 - **Bazel builds and tests agentd.** `MODULE.bazel` (Bazel 9.3.3, rules_rust
   0.75 with crate_universe, toolchains_musl) reads the dependencies from

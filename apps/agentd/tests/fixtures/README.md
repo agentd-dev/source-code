@@ -20,5 +20,9 @@ Generated once with openssl (P-256, 25-year validity so CI never rots):
 - `wic-two-uris.pem` / `wic-two-uris.key` — the same CA's certificate with two
   URI SANs, which mutual-tls refuses.
 
+- `cosign/p256.sigstore.json` — the bundle cosign 3.1.6 stored for
+  `cosign sign --key` over a test artifact, and `cosign/p256.pub`, the public
+  key. The private key was not kept, and the signature is in no public log.
+
 These keys protect nothing: they are committed test data, valid only against
 this CA, used exclusively on loopback in tests. Do not use outside tests.

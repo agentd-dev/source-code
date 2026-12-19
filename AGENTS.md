@@ -46,9 +46,11 @@ build. Clients: `cd apps/interface && npm ci && npm run build && npm test`.
 - A crate version bump changes `VERSION` in that crate's `BUILD.bazel` too. A new cargo feature
   goes into `tools/bazel/features/Cargo.toml` and `tools/bazel/defs.bzl`. `release_matrix.rs`
   checks both.
-- Never edit a release version or create a tag; the maintainer cuts releases (`release.yml`).
-  The workflow file names `release.yml` and `npm.yml` are bound to the registries. Do not
-  rename them.
+- Never edit a release version or create a tag. The maintainer runs `release.yml` by hand on
+  `main` (a dry run is the default); it writes the version everywhere and `main` takes the release
+  commit. npm and crates.io trust the file `release.yml` and the environment `release` by name. Do
+  not rename them.
+- A doc that means "from the next release" says exactly that; the cut replaces it with the version.
 - Workflows: `ci.yml`, `pr.yml`, `deploy.yml`, `nightly.yml`, `codeql.yml`, and the release
   workflows above. Another file needs an ADR in `docs/adrs/`. Every `uses:` is pinned to a SHA
   with the tag in a comment. CLI tools come from `tools/tools.lock.json` (`@multitool`), not
@@ -71,7 +73,8 @@ build. Clients: `cd apps/interface && npm ci && npm run build && npm test`.
 | `e2e/conformance/` | the behavioural conformance suite (`CONFORMANCE.md`) |
 | `apps/interface/`, `apps/site/` | the clients and the website |
 | `docs/` | user docs; `docs/rfcs/` designs; `docs/adrs/` decisions |
-| `examples/`, `skills/`, `packaging/`, `contrib/` | sample configs, the agentd Agent Skill, system packaging |
+| `examples/`, `skills/`, `packaging/` | sample configs, the agentd Agent Skill, the builder image and system packaging |
+| `tools/release/` | what a release writes, builds and checks (`docs/adrs/0006-releases-continue-semver-on-main.md`) |
 | `tools/ci/` | `ci-gate.sh`, schema generation |
 | `tools/bench/` | the BFCL benchmark (`nightly.yml`, by hand) |
 | `tools/bazel/`, `platforms/`, `toolchains/` | Bazel macros, the features crate, musl platforms |

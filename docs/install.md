@@ -194,8 +194,9 @@ answers with no key and no network, so you can try an agent or a workflow
 without a model provider.
 
 A host build like this one is a dynamically linked Linux executable. The
-static musl binaries the releases ship are built with `cross` for the
-`x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` targets, and the
+static musl binaries the releases ship are built with Bazel
+(`bazel build //apps/agentd:agentd_release --config=release
+--config=x86_64-unknown-linux-musl`, or `aarch64-unknown-linux-musl`), and the
 repository's `Dockerfile` builds the same static binary into a `scratch`
 image, with the features a build argument
 ([Build your own image](deployment.md#build-your-own-image)).

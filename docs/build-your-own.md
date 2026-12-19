@@ -552,13 +552,13 @@ build with it. They are made by the release
 workflow, as the image's are:
 
 ```bash
-cosign verify ghcr.io/agentd-dev/agentd-builder:latest --certificate-identity-regexp '^https://github\.com/agentd-dev/source-code/\.github/workflows/release\.yml@refs/tags/v' --certificate-oidc-issuer https://token.actions.githubusercontent.com
-cosign verify-attestation --type spdxjson ghcr.io/agentd-dev/agentd-builder:latest --certificate-identity-regexp '^https://github\.com/agentd-dev/source-code/\.github/workflows/release\.yml@refs/tags/v' --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify ghcr.io/agentd-dev/agentd-builder:latest --certificate-identity-regexp '^https://github\.com/agentd-dev/source-code/\.github/workflows/release\.yml@refs/(heads/main|tags/v)' --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify-attestation --type spdxjson ghcr.io/agentd-dev/agentd-builder:latest --certificate-identity-regexp '^https://github\.com/agentd-dev/source-code/\.github/workflows/release\.yml@refs/(heads/main|tags/v)' --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-The identity is the release workflow at a release tag. To accept one
-release only, name it exactly:
-`--certificate-identity https://github.com/agentd-dev/source-code/.github/workflows/release.yml@refs/tags/v1.35.0`.
+The identity is the release workflow, which runs on `main`. Up to v1.35.0 it
+ran at the release's tag, so the pattern accepts both. To accept one release
+only, verify its digest instead of a tag.
 
 ## Other ways to get agentd
 
@@ -633,9 +633,8 @@ cargo build --release --locked -p agentd-cli --features "cel,cron,metrics,mock-m
 
 `AGENTD_SOURCE_MODIFIED` is `true` or `false`; any other value fails the
 build. A host build is dynamically linked. For a static musl binary, build
-in the builder image, or with `cross` for the
-`x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` targets as the
-release does.
+in the builder image, or with Bazel as the release does:
+`bazel build //apps/agentd:agentd_release --config=release --config=x86_64-unknown-linux-musl`.
 
 ### Embed agentd as a library
 

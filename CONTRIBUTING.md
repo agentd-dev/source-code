@@ -72,9 +72,10 @@ bazel build //apps/agentd:agentd_release --config=release \
 Dependencies stay in `Cargo.toml` and `Cargo.lock`; Bazel reads them through
 crate_universe. After a dependency change, re-pin its lock with
 `CARGO_BAZEL_REPIN=1 bazel mod deps --lockfile_mode=update` and commit
-`Cargo.bazel.lock.json` and `MODULE.bazel.lock`. A version bump changes
-`VERSION` in the crate's `BUILD.bazel` too; `release_matrix.rs` holds them
-equal. A new feature goes into `tools/bazel/features/Cargo.toml` and
+`Cargo.bazel.lock.json` and `MODULE.bazel.lock`. The version is not
+yours to change: a release writes it everywhere
+([ADR 0006](docs/adrs/0006-releases-continue-semver-on-main.md)), and
+`release_matrix.rs` holds the places equal. A new feature goes into `tools/bazel/features/Cargo.toml` and
 `tools/bazel/defs.bzl`, which the same test checks.
 
 ### CI

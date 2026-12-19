@@ -52,8 +52,7 @@ jobs:
           cache-key: lint
       - run: bazel build //... --config=ci --config=lint --config=fmt
 
-  # Every Bazel test target, and the static x86_64 musl release binary,
-  # checked for what it claims to be.
+  # Every Bazel test target.
   build-test:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -75,15 +74,6 @@ jobs:
           github-token: ${{ github.token }}
           cache-key: test
       - run: bazel test //... --config=ci
-      - name: the static release binary
-        run: |
-          bazel build //apps/agentd:agentd_release --config=ci --config=release \
-            --config=x86_64-unknown-linux-musl
-          bin=$(bazel cquery //apps/agentd:agentd_release --config=ci --config=release \
-            --config=x86_64-unknown-linux-musl --output=files 2>/dev/null)
-          file "$bin"
-          file "$bin" | grep -q 'x86-64.*static' || { echo "::error::not a static x86-64 binary"; exit 1; }
-          "$bin" --build-info | grep -q '"target": "x86_64-unknown-linux-musl"'
 
   # The cargo loop (practice §4.9): format, lint and the whole workspace
   # under all features, the pinned spec drift checks, and the published
@@ -192,8 +182,7 @@ jobs:
           fi
 
   # Workflow lint and security audit, a secret scan of the whole history
-  # (.gitleaksignore lists the test fixtures it finds), and OSV advisories. release.yml and
-  # npm.yml join actionlint and zizmor when the release PR rewrites them.
+  # (.gitleaksignore lists the test fixtures it finds), and OSV advisories.
   policy:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -211,13 +200,10 @@ jobs:
       - name: actionlint and zizmor
         run: |
           set -euo pipefail
-          files=()
-          for f in .github/workflows/*.yml; do
-            case "$(basename "$f")" in release.yml|npm.yml) continue ;; esac
-            files+=("$f")
-          done
-          bazel run @multitool//tools/actionlint:cwd -- "${files[@]}"
-          bazel run @multitool//tools/zizmor:cwd -- --offline --min-severity=low "${files[@]}"
+          bazel run @multitool//tools/actionlint:cwd -- .github/workflows/*.yml
+          bazel run @multitool//tools/zizmor:cwd -- --offline --min-severity=low .github/workflows/*.yml
+      - name: what a release writes
+        run: node --test tools/release/version.test.mjs
       - run: bazel run @multitool//tools/gitleaks:cwd -- git --redact --no-banner .
       # Every lockfile (Cargo, npm, pip) against OSV; osv-scanner.toml names
       # what it ignores and why.
@@ -292,8 +278,8 @@ jobs:
   # the real daemon over the wire (live.e2e.mjs, every frame and reply against
   # those files), and to someone else's reading of A2A 1.0 — the official
   # Python SDK as a client of agentd, its hello-world server as a peer of
-  # agentd and of the TypeScript client. npm.yml runs the same scripts before
-  # it publishes. CI=true turns a missing prerequisite into a failure rather
+  # agentd and of the TypeScript client. A release
+  # needs this job to have passed on its commit. CI=true turns a missing prerequisite into a failure rather
   # than a skip, so this job cannot pass by running nothing.
   contract:
     runs-on: ubuntu-24.04
@@ -427,35 +413,23 @@ jobs:
   # project's `a2a-lf`/`a2a-pb`/`a2a-server-lf`), which bring an async runtime
   # into the *build*, so "few dependencies" stopped being the thing to assert —
   # while "no runtime, no shell, no libc, nothing to attack" did not.
-  # `musl-tools` is the only build package: TLS's crypto provider is aws-lc
-  # (for the post-quantum key exchange), whose C `aws-lc-sys` builds with `cc`
-  # from its prebuilt bindings. AWS_LC_SYS_CMAKE_BUILDER=0 makes a fall back
-  # to CMake — what once hung a release build for 90 minutes under `cross` —
-  # a build error here.
+  # Both archives and the image, built and checked by the script release.yml
+  # runs, so a pull request builds what a release would.
   static-binary:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: read
-    env:
-      AWS_LC_SYS_CMAKE_BUILDER: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: tsok-org/.github/actions/setup-bazel@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          github-token: ${{ github.token }}
+          cache-key: release
       # The toolchain, components and targets in rust-toolchain.toml.
       - run: rustup toolchain install
-      # The crates cargo downloads, not the build: target dirs are too large
-      # for the repository's cache, and the Bazel jobs keep the build cache.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: cargo-static-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-static-
-      - run: sudo apt-get update && sudo apt-get install -y musl-tools
       # The post-quantum key exchange is a property of the provider: a crate
       # that swapped it, or a rustls without `prefer-post-quantum`, would
       # quietly make every handshake classical again.
@@ -466,23 +440,26 @@ jobs:
             echo "::error::rustls is built without prefer-post-quantum — TLS would agree classical keys; run 'cargo tree -e features -i rustls'."
             exit 1
           fi
-      - name: Build the release binary the image ships
+      - name: Build and check the archives and the image
+        run: tools/release/build-dist.sh "$RUNNER_TEMP"
+      # A turn, not only --version: agentd is PID 1 in the container, and a
+      # subagent's view of its parent is what that changes. The label says
+      # what --build-info says.
+      - name: Smoke-test the image
         run: |
-          cargo build --release --locked -p agentd-cli \
-            --target x86_64-unknown-linux-musl \
-            --features "a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse"
-      - name: Assert it is statically linked and runs
-        run: |
-          bin=target/x86_64-unknown-linux-musl/release/agentd
-          file "$bin"
-          case "$(file -b "$bin")" in
-            *static-pie\ linked*|*statically\ linked*) ;;
-            *) echo "::error::the release binary is not static — it cannot ship on scratch"; exit 1 ;;
-          esac
-          "$bin" --version
+          set -euo pipefail
+          bazel run //apps/agentd:image_load --config=ci --config=release --config=x86_64-unknown-linux-musl
+          docker run --rm agentd:bazel --version
+          docker run --rm agentd:bazel --instruction 'say hi' --intelligence mock:final --agent.preflight never
+          have=$(docker run --rm agentd:bazel --build-info | jq -r '.features | join(",")')
+          label=$(docker inspect --format '{{ index .Config.Labels "dev.agentd.features" }}' agentd:bazel)
+          if [ "$have" != "$label" ]; then
+            echo "::error::the image is labelled dev.agentd.features=$label and its binary reports $have"
+            exit 1
+          fi
 
-  # Build the builder image and, FROM it, the OCI image (single-arch smoke
-  # builds, no push), and prove both work — so a Dockerfile, builder or
+  # Build the builder image and, FROM it, the Dockerfile's image (single-arch
+  # smoke builds, no push), and prove both work — so a Dockerfile, builder or
   # static-link regression is caught on every PR, not at release time. The
   # builder stage pre-warms the release build, and the image's build reuses
   # it from the same buildx cache and finds it current, so there is one

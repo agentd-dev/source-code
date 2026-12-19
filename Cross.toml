@@ -1,7 +1,0 @@
-# `cross` runs the release build in a container, which sees only the
-# environment variables listed here.
-[build.env]
-# aws-lc (TLS's crypto provider, for the post-quantum key exchange) builds
-# with `cc` from aws-lc-sys's prebuilt bindings. `0` makes a fall back to
-# CMake an error instead of a slow, confusing build.
-passthrough = ["AWS_LC_SYS_CMAKE_BUILDER"]

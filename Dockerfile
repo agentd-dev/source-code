@@ -1,9 +1,16 @@
-# syntax=docker/dockerfile:1
+# The builder image, published with each release as
+# ghcr.io/agentd-dev/agentd-builder (`--target builder`), and over it an agentd
+# image of your own: a fully static musl binary on `scratch`.
 #
-# agentd cloud-native appliance image — a fully static musl binary on `scratch`
-# — and the builder image it is built in.
+# The released ghcr.io/agentd-dev/agentd is not built here: Bazel builds it
+# (//apps/agentd:image), with the features below, and builder_image.rs holds
+# the two to the same labels, user and entrypoint. What stays here is what
+# Bazel does not do: an agentd with the features you choose, on a machine that
+# has docker and nothing else.
 #
-# The image ships the **cloud-native feature set**
+# No `# syntax` line: the build uses BuildKit's own frontend and pulls none.
+#
+# The image has the **cloud-native feature set**
 # (`a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse`): the A2A HTTPS listener
 # (RFC 0029, the external channel + delegation peers), the `/healthz`+`/readyz`+
 # `/metrics` HTTP probe surface (so k8s liveness/readiness probes work), UTC-cron
@@ -47,15 +54,12 @@
 #               compiled once into its target directory; anyone can build
 #               their own agentd FROM it, offline, with an allow-listed
 #               feature set
-#   build       the official build: `agentd-build` with FEATURES, which finds
-#               the builder's compile current and only checks and copies it
-#   (default)   the official image: the binary on `scratch`
+#   build       `agentd-build` with FEATURES, which finds the builder's
+#               compile current for the release set and only checks and copies
+#               it
+#   (default)   the image: the binary on `scratch`
 #
-# The official image goes through the builder like anyone's: the release is
-# built by the same `agentd-build`, over the same vendored source, as a build
-# of your own, and release.yml builds it FROM the builder it publishes, by
-# digest, in place of the `builder` stage. `packaging/builder/features` is
-# the list it offers.
+# `packaging/builder/features` is the list `agentd-build` offers.
 #
 # Change the capability surface at build time with FEATURES, and say what the
 # binary will report for it in BUILD_INFO_FEATURES — FEATURES with what each
@@ -232,8 +236,8 @@ COPY --from=build /out/agentd /agentd
 # The licence and the third-party notices go with the binary: NOTICE carries
 # the CC BY 4.0 attribution for the instruction.md registries every binary
 # embeds. From the build stage, so they are the source the binary was built
-# from; release.yml packs the same two files into each tarball, and
-# builder_image.rs holds both to it.
+# from; the release's archives and image carry the same two, and
+# builder_image.rs holds all of them to it.
 COPY --from=build /usr/src/agentd/LICENSE /usr/src/agentd/NOTICE /usr/share/doc/agentd/
 # Non-root by uid (scratch has no /etc/passwd; the kernel just uses the number).
 # Matches the k8s manifests' runAsUser/runAsGroup 65532 (examples/k8s/).

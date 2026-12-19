@@ -7,6 +7,8 @@ exports_files([
     "CONFORMANCE.md",
     "Cargo.lock",
     "Cargo.toml",
+    "LICENSE",
+    "NOTICE",
 ])
 
 # What agentd's tests read from the repository: the docs they keep honest,
@@ -15,13 +17,15 @@ exports_files([
 # not part of it.
 filegroup(
     name = "repo_files",
-    srcs = ["//tools:files"] + glob(
+    srcs = [
+        "//tools:files",
+        "//tools/release:all_files",
+    ] + glob(
         [
             "*",
             ".github/**",
             "apps/interface/**",
             "apps/site/**",
-            "contrib/**",
             "docs/**",
             "examples/**",
             "packaging/**",

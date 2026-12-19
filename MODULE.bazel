@@ -10,6 +10,8 @@ module(
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "rules_cc", version = "0.2.30")
+bazel_dep(name = "rules_oci", version = "2.3.5")
+bazel_dep(name = "rules_pkg", version = "1.4.0")
 bazel_dep(name = "rules_rust", version = "0.75.0")
 
 bazel_dep(name = "rules_multitool", version = "1.11.1")
@@ -115,8 +117,8 @@ crate.annotation(
     crate = "a2a-pb",
 )
 # aws-lc-sys (TLS's crypto provider) builds with `cc` from its prebuilt
-# bindings; 0 makes a fall back to CMake an error, as Cross.toml does for
-# the cargo release build.
+# bindings; 0 makes a fall back to CMake an error, as the Dockerfile does for
+# the cargo build.
 crate.annotation(
     build_script_env = {"AWS_LC_SYS_CMAKE_BUILDER": "0"},
     crate = "aws-lc-sys",

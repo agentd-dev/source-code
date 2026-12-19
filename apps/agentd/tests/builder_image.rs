@@ -5,24 +5,24 @@
 //! `ghcr.io/agentd-dev/agentd-builder` is the source of one release with
 //! every dependency vendored, cargo-deny and `agentd-build`, which builds
 //! agentd with the features someone asks for — out of an allow-list,
-//! `packaging/builder/features`. The official image is built by the same
-//! `agentd-build`. Each piece is written once and copied nowhere, so these
+//! `packaging/builder/features`. The Dockerfile's image is built by the same
+//! `agentd-build`; the released one is Bazel's, and is held to it here. Each piece is written once and copied nowhere, so these
 //! hold the copies that have to exist to the thing they copy:
 //!
 //! - the features file names every agentd-cli feature exactly once, its
 //!   `release` tier is release.yml's FEATURES, its `default` tier the
 //!   manifest's defaults, a `tested` feature has a CI row of its own, `exec`
 //!   asks to be confirmed and `internal-mocks` is refused;
-//! - the Dockerfile's official build runs `agentd-build` with FEATURES, and
+//! - the Dockerfile's build stage runs `agentd-build` with FEATURES, and
 //!   the image it ships is labelled with what `agentd --build-info` reports
 //!   for them;
 //! - the builder's toolchain is pinned by digest and its cargo-deny is CI's;
 //! - the builder records the release and commit it was told, and nothing
 //!   when it was told none;
-//! - release.yml publishes the builder with the image job's tags, signature
-//!   and SBOM attestation, builds the image FROM it, and publishes nothing
-//!   before ci.yml's deny job passes, and nothing to crates.io before the
-//!   builder and the image are out; ci.yml's image job exercises it;
+//! - release.yml publishes the builder with the image's tags, signature and
+//!   SBOM attestation, publishes nothing before ci.yml's deny job passes, and
+//!   nothing to a registry before both images are out; ci.yml's image job
+//!   exercises it;
 //! - and `agentd-build` itself, driven here with a cargo that only records
 //!   what it was asked, refuses before it compiles, warns outside the tested
 //!   sets, judges the build's own graph and writes what it says it writes.
@@ -238,7 +238,7 @@ fn dockerfile_arg(name: &str) -> String {
 }
 
 #[test]
-fn the_official_image_is_built_by_agentd_build() {
+fn the_dockerfiles_image_is_built_by_agentd_build() {
     let names: Vec<String> = stages().into_iter().map(|(from, _)| from).collect();
     let at = |s: &str| names.iter().position(|n| n.ends_with(s));
     let (Some(toolchain), Some(builder), Some(build)) =
@@ -294,12 +294,6 @@ fn the_official_image_is_built_by_agentd_build() {
     );
 }
 
-/// `dev.agentd.features` says what `agentd --build-info` says. FEATURES
-/// cannot: a label is not computed, and the binary also has the default `tls`
-/// and what each feature implies. So the image is labelled with
-/// BUILD_INFO_FEATURES, the official build refuses unless it is exactly what
-/// the binary reports (`--expect-features`), and its default is held here to
-/// the release set's closure.
 /// The licence and the third-party notices travel with every binary the
 /// release ships: NOTICE carries the CC BY 4.0 attribution for the
 /// instruction.md registries each binary embeds as data, so a tarball or an
@@ -326,27 +320,73 @@ fn the_licence_and_notices_ship_with_every_binary() {
             == "COPY --from=build /usr/src/agentd/LICENSE /usr/src/agentd/NOTICE /usr/share/doc/agentd/"),
         "the image ships LICENSE and NOTICE under /usr/share/doc/agentd/"
     );
-    // Each tarball: `agentd`, `LICENSE` and `NOTICE`, side by side.
-    let binaries = job(&read(".github/workflows/release.yml"), "binaries");
-    let tar: Vec<&str> = binaries
-        .lines()
-        .map(str::trim)
-        .filter(|l| l.starts_with("tar czf "))
-        .collect();
-    assert_eq!(tar.len(), 1, "the binaries job packs one tarball: {tar:?}");
-    assert!(
-        tar[0].ends_with(".tar.gz\" agentd LICENSE NOTICE"),
-        "each tarball holds agentd, LICENSE and NOTICE: {}",
-        tar[0]
+    // The release's archives and its image are Bazel targets over the same
+    // two files; verify-dist.sh looks inside what they made.
+    let build = read("apps/agentd/BUILD.bazel");
+    assert_eq!(
+        build
+            .matches("        \"//:LICENSE\",\n        \"//:NOTICE\",\n")
+            .count(),
+        2,
+        "the archives and the image each carry LICENSE and NOTICE"
     );
+    let verify = read("tools/release/verify-dist.sh");
     assert!(
-        binaries
-            .lines()
-            .any(|l| l.trim().starts_with("cp ") && l.ends_with(" LICENSE NOTICE dist/")),
-        "the binaries job copies LICENSE and NOTICE beside the binary"
+        verify.contains(r#"[ "$got" = "./LICENSE ./NOTICE ./agentd " ]"#)
+            && verify.contains("usr/share/doc/agentd/LICENSE:LICENSE")
+            && verify.contains("usr/share/doc/agentd/NOTICE:NOTICE"),
+        "verify-dist.sh checks for both in each archive and in the image"
     );
 }
 
+/// The release's image is Bazel's and the Dockerfile's is for a feature set of
+/// your own; both say the same about themselves and run the same way.
+#[test]
+fn the_dockerfile_and_bazel_make_the_same_image() {
+    let defs = read("tools/release/defs.bzl");
+    let build = read("apps/agentd/BUILD.bazel");
+    let runtime = stages().pop().unwrap().1;
+    let labels: Vec<(String, String)> = runtime
+        .split("LABEL ")
+        .nth(1)
+        .expect("the runtime stage has labels")
+        .split("\n\n")
+        .next()
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.trim().trim_end_matches('\\').trim().split_once('='))
+        .map(|(k, v)| (k.to_string(), v.trim_matches('"').to_string()))
+        .collect();
+    assert!(labels.len() > 8, "the labels parsed as {labels:?}");
+    for (k, v) in &labels {
+        // Bazel's image says nothing of when it was made: it is the same
+        // bytes whenever it is built.
+        if k == "org.opencontainers.image.created" {
+            continue;
+        }
+        let line = defs
+            .lines()
+            .find_map(|l| l.trim().strip_prefix(&format!("\"{k}\": ")))
+            .unwrap_or_else(|| panic!("tools/release/defs.bzl sets no label {k}"));
+        if !v.contains('$') {
+            assert_eq!(line.trim_end_matches(',').trim_matches('"'), v, "{k}");
+        }
+    }
+    for (docker, bazel) in [
+        ("USER 65532:65532", "user = \"65532:65532\""),
+        ("ENTRYPOINT [\"/agentd\"]", "entrypoint = [\"/agentd\"]"),
+    ] {
+        assert!(runtime.lines().any(|l| l == docker), "{docker}");
+        assert!(build.contains(bazel), "{bazel}");
+    }
+}
+
+/// `dev.agentd.features` says what `agentd --build-info` says. FEATURES
+/// cannot: a label is not computed, and the binary also has the default `tls`
+/// and what each feature implies. So the image is labelled with
+/// BUILD_INFO_FEATURES, the official build refuses unless it is exactly what
+/// the binary reports (`--expect-features`), and its default is held here to
+/// the release set's closure.
 #[test]
 fn the_image_is_labelled_with_its_features() {
     let runtime = stages().pop().unwrap().1;
@@ -444,86 +484,44 @@ fn job(workflow: &str, name: &str) -> String {
         .collect()
 }
 
+/// The two images are published by one job, over one script: the same tags,
+/// signature, SBOM and provenance. The builder is built natively on each
+/// architecture from the Dockerfile's `builder` stage, the image is the layout
+/// the build job made and checked.
 #[test]
 fn the_release_publishes_the_builder_like_the_image() {
     let release = read(".github/workflows/release.yml");
-    let image = &job(&release, "container");
     let builder = &job(&release, "builder");
-
-    // The image job builds the default target: the official image.
-    assert!(
-        !image.contains("target:"),
-        "the image job builds the default target"
-    );
-    assert!(builder.contains("          target: builder\n"));
-    assert!(builder.contains("images: ghcr.io/${{ github.repository_owner }}/agentd-builder\n"));
-    assert!(builder.contains("          platforms: linux/amd64,linux/arm64\n"));
-    assert!(builder.contains("          push: true\n"));
     for needed in [
+        "docker build --target builder ",
+        "--build-arg \"FEATURES=$FEATURES\"",
+        "arch: amd64",
+        "arch: arm64",
         "packages: write",
-        "id-token: write",
-        "FEATURES=${{ env.FEATURES }}",
+        "if: ${{ !inputs.dry-run }}",
     ] {
         assert!(builder.contains(needed), "the builder job lacks {needed}");
     }
-
-    // The image is built FROM the builder this job pushed, by digest: it
-    // takes the place of the Dockerfile's `builder` stage, so the image's
-    // binary is the release set compiled in the published builder, and not
-    // a second compile of the stage on another runner.
-    assert!(
-        builder.contains("    outputs:\n      digest: ${{ steps.build.outputs.digest }}\n"),
-        "the builder job outputs the digest it pushed"
-    );
-    assert!(
-        image.contains("    needs: [builder]\n"),
-        "the image job waits for the builder"
-    );
-    assert!(
-        image.contains(
-            "          build-contexts: |\n            builder=docker-image://ghcr.io/${{ github.repository_owner }}/agentd-builder@${{ needs.builder.outputs.digest }}\n"
-        ),
-        "the image job builds FROM the published builder, by digest"
-    );
-
-    // The same tags, from the same metadata-action block.
-    let tags = |job: &str| -> Vec<String> {
-        let block = job
-            .split("          tags: |\n")
-            .nth(1)
-            .unwrap_or_else(|| panic!("no metadata-action tags in:\n{job}"));
-        block
-            .lines()
-            .take_while(|l| l.starts_with("            "))
-            .map(|l| l.trim().to_string())
-            .collect()
-    };
-    assert!(
-        tags(image).len() >= 2,
-        "the image's tags parsed as {:?}",
-        tags(image)
-    );
-    assert_eq!(
-        tags(builder),
-        tags(image),
-        "the builder is tagged as the image is"
-    );
-
-    // The same signature and SBOM attestation, step for step, of its own digest.
-    let signing = |job: &str| {
-        job.split("      - uses: sigstore/cosign-installer@v3\n")
-            .nth(1)
-            .unwrap_or_else(|| panic!("no cosign steps in:\n{job}"))
-            .trim_end()
-            .to_string()
-    };
-    assert_eq!(
-        signing(builder),
-        signing(image).replace("/agentd@", "/agentd-builder@"),
-        "the builder must be cosign-signed and SBOM-attested exactly as the image is"
-    );
-    assert!(signing(builder).contains("cosign sign --yes"));
-    assert!(signing(builder).contains("cosign attest --yes --predicate sbom.spdx.json"));
+    let images = &job(&release, "images");
+    for needed in [
+        "image: [agentd, agentd-builder]",
+        "run: |\n          docker login ghcr.io",
+        "tools/release/publish-image.sh",
+        "actions/attest-build-provenance@",
+        "packages: write",
+        "id-token: write",
+    ] {
+        assert!(images.contains(needed), "the images job lacks {needed}");
+    }
+    let publish = read("tools/release/publish-image.sh");
+    for needed in [
+        "cosign sign --yes \"$IMAGE@$digest\"",
+        "cosign attest --yes ",
+        "--type spdxjson \"$IMAGE@$digest\"",
+        "\"$IMAGE:$VERSION-amd64\" \"$IMAGE:$VERSION-arm64\"",
+    ] {
+        assert!(publish.contains(needed), "publish-image.sh lacks {needed}");
+    }
 }
 
 /// A job's `needs`, as written.
@@ -542,9 +540,9 @@ fn needs(job: &str) -> Vec<String> {
 /// A release publishes nothing its supply-chain gate refuses. The builder's
 /// `agentd-build` judges the release graph against the advisory database as
 /// it is when it builds, so an advisory published since CI last ran refuses
-/// the builder and the image. ci.yml's deny job runs first, line for line,
-/// and every other job waits for it; crates.io, the one step a new tag
-/// cannot undo, also waits for the binaries, the builder and the image.
+/// the builder. ci.yml's deny job runs first, line for line, and every other
+/// job waits for it; the registries, the one step a new tag cannot undo, also
+/// wait for the checks, the binaries, the builder and the images.
 #[test]
 fn a_release_publishes_nothing_its_supply_chain_gate_refuses() {
     let release = read(".github/workflows/release.yml");
@@ -588,11 +586,28 @@ fn a_release_publishes_nothing_its_supply_chain_gate_refuses() {
             "release.yml's {j} job does not wait for the deny job"
         );
     }
-    let crates = after("crates");
-    for artifact in ["binaries", "builder", "container"] {
+    for registry in ["publish-crates", "publish-npm"] {
+        let waits = after(registry);
+        for artifact in ["verify", "build", "smoke", "builder", "packages", "images"] {
+            assert!(
+                waits.contains(artifact),
+                "{registry} does not wait for the {artifact} job"
+            );
+        }
+    }
+    // A dry run stops before anything is public.
+    for j in [
+        "github-release",
+        "images",
+        "publish-npm",
+        "publish-crates",
+        "main",
+    ] {
+        let body = job(&release, j);
         assert!(
-            crates.contains(artifact),
-            "the crates.io publish does not wait for the {artifact} job"
+            body.lines()
+                .any(|l| l.starts_with("    if: ${{ !inputs.dry-run")),
+            "release.yml's {j} job runs in a dry run"
         );
     }
 }

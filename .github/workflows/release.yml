@@ -1,55 +1,53 @@
-name: release
+# The release: deny -> plan -> cut (commit and tag, by the release App) ->
+# build FROM THE TAG and check -> GitHub Release and images -> npm and
+# crates.io -> main takes the release commit. One version for everything that
+# ships (tools/release/projects.json).
+#
+# Run it by hand on main. Dry run, the default: everything up to the checks,
+# with the next version in the tree and the packages packed; nothing is
+# tagged, signed or published.
+#
+# npm and crates.io trust this file by name, with the environment "release":
+# no registry token exists. Do not rename either. The design and where it
+# leaves the standard: docs/adrs/0006-releases-continue-semver-on-main.md.
+name: Release
 
-# Cut a release by pushing a tag, e.g. `git tag v0.2.0 && git push origin v0.2.0`.
-# Produces: static Linux binaries (amd64 + arm64), a multi-arch OCI image on GHCR
-# and the builder image it is built in (both cosign-signed, SBOM-attested), and
-# a SHA256SUMS. (For a Debian/systemd host, `packaging/` ships a hardened unit +
-# env for a manual install.)
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: stable, rc or canary
+        type: choice
+        options: [stable, rc, canary]
+        default: stable
+      dry-run:
+        description: Plan, build and pack only; no tag, no release, no publish
+        type: boolean
+        default: true
+      force:
+        description: Release even when no commit since the last tag asks for a version bump
+        type: boolean
+        default: false
 
-# Least privilege per job; the container and builder jobs add packages +
-# id-token for GHCR push + keyless signing.
-permissions:
-  contents: read
+permissions: {}
 
-# Release artifacts ship the full cloud-native surface on the HTTPS-everywhere
-# transport (`tls` is a default feature — rustls/aws-lc with bundled roots, so the
-# static binary trusts public CAs with no system bundle): the A2A HTTPS listener
-# with mTLS/bearer principals (RFC 0029), /healthz+/readyz+/metrics, UTC-cron
-# scheduling, OTLP traces+logs, SIGHUP/inotify config hot-reload, and the AAuth
-# [DRAFT] agent-identity client (`--features aauth`). AAuth ships in the
-# artifact because its crypto (`ring`, which instruction-md links) is ALREADY
-# in the graph — zero marginal dependency, so the minimalism moat is untouched.
-# CEL (`--features cel`) is the one shipped feature that buys a crate for
-# config expressiveness alone (`cel-interpreter`, ~1.8 MiB), because a binary
-# without it refuses every `when:` guard at config validation (an
-# `iterate.until` then fails its step at run time, and a start-node `filter`
-# silently drops the event), which would make every non-trivial config a
-# build-from-source job.
-# Acting at Companies for a person (`--features companies`, RFC 0047), acting
-# for one enrolled person through their IdP (`--features xaa`, RFC 0044) and
-# paying with x402 (`--features x402`, RFC 0049) ship because each is inert
-# until configured (the user's decision, 2026-10-23): `companies` does nothing
-# without a `services` entry of `kind: company` or `security.companies`, `xaa`
-# nothing without `identity.*` and `security.experimental.id_jag`, and `x402`
-# nothing without `security.payments`. A release binary not told to use them
-# serves the same card, logs the same lines and writes the same files as one
-# built without them. `companies` and `xaa` reuse the `ring` already in the
-# graph; `x402` buys `k256` and `sha3` (secp256k1 and Keccak-256, which `ring`
-# lacks) and the 28 RustCrypto crates under them.
+# What a release binary is built with, besides the default `tls`. Bazel reads
+# RELEASE_FEATURES in tools/bazel/defs.bzl and the Dockerfile its own default;
+# release_matrix.rs holds the three equal. Each of these is in the release
+# because it costs nothing until it is configured; `cel` and `x402` are the
+# two that bring crates of their own.
 env:
   FEATURES: "a2a,metrics,cron,otel,hot-reload,config-watch,aauth,oauth,cel,sign,oci,decrypt,mcp-events,mock-models,companies,xaa,x402,wimse"
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  # The supply-chain gate again, at tag time: ci.yml's deny job, line for
-  # line (builder_image.rs holds the two equal), against the advisory
-  # database as it is now. The builder's `agentd-build` judges the release
-  # graph against the same database, so an advisory or a yank published
-  # since CI last ran would refuse the builder and the image; here it
-  # refuses the tag before anything is published. Every job below waits for
-  # it.
+  # The supply-chain gate again, against the advisory database as it is now:
+  # ci.yml's deny job, line for line (builder_image.rs holds the two equal).
+  # An advisory or a yank published since CI last ran refuses the release
+  # before anything is tagged. Every job below waits for it.
   deny:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -74,261 +72,446 @@ jobs:
           install -m 0755 "$RUNNER_TEMP/${name}/cargo-deny" "$HOME/.cargo/bin/cargo-deny"
       - run: cargo deny check
 
-  # Static Linux binaries for the two cloud architectures, cross-compiled in
-  # docker via `cross` so amd64 and arm64 both produce a fully static musl ELF.
-  binaries:
-    needs: [deny]
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cross
-      # aws-lc builds with `cc`, never CMake (Cross.toml passes this through).
-      - run: cross build --release --locked -p agentd-cli --target ${{ matrix.target }} --features "$FEATURES"
-        env:
-          AWS_LC_SYS_CMAKE_BUILDER: "0"
-      # The licence and the third-party notices go with the binary: NOTICE
-      # carries the CC BY 4.0 attribution for the instruction.md registries
-      # every binary embeds. The image has the same two files under
-      # /usr/share/doc/agentd/; builder_image.rs holds both to them.
-      - name: Package
-        run: |
-          mkdir -p dist
-          cp "target/${{ matrix.target }}/release/agentd" LICENSE NOTICE dist/
-          cd dist
-          tar czf "agentd-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" agentd LICENSE NOTICE
-          rm agentd LICENSE NOTICE
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-
-  # Multi-arch OCI image → GHCR, cosign-signed (keyless OIDC) with an SPDX SBOM
-  # attestation. It is built FROM the builder the job below publishes, by
-  # digest: that image takes the place of the Dockerfile's `builder` stage,
-  # so the image's binary is the one `agentd-build` finds already compiled
-  # in the published builder, and the release set is compiled once.
-  #
-  # FEATURES is passed EXPLICITLY rather than left to the Dockerfile's default.
-  # It was left to the default, and the default stopped matching: `sign`, `oci`
-  # and `decrypt` joined this release's binaries and never reached the image,
-  # so the container could not verify a signature the release notes promised it
-  # could. release_matrix.rs now pins the Dockerfile default to this list too.
-  # BUILD_INFO_FEATURES, what the binary reports for this list, is left to the
-  # Dockerfile's default, which builder_image.rs holds to it; were the two to
-  # drift, the build would refuse (`--expect-features`) rather than label the
-  # image with features its binary does not have.
-  container:
-    needs: [builder]
+  plan:
+    needs: deny
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
-      packages: write
-      id-token: write
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/agentd
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=raw,value=latest
-      - id: build
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          # The Dockerfile's `builder` stage is the published builder.
-          build-contexts: |
-            builder=docker-image://ghcr.io/${{ github.repository_owner }}/agentd-builder@${{ needs.builder.outputs.digest }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          # metadata-action's labels (applied above) own the canonical
-          # org.opencontainers.image.* set, including `created`; these args just
-          # fill the Dockerfile's local-build defaults.
-          build-args: |
-            FEATURES=${{ env.FEATURES }}
-            VERSION=${{ github.ref_name }}
-            REVISION=${{ github.sha }}
-      - uses: sigstore/cosign-installer@v3
-      - name: Sign image (keyless)
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign sign --yes "ghcr.io/${{ github.repository_owner }}/agentd@${DIGEST}"
-      - name: Generate SPDX SBOM
-        uses: anchore/sbom-action@v0
-        with:
-          image: ghcr.io/${{ github.repository_owner }}/agentd@${{ steps.build.outputs.digest }}
-          format: spdx-json
-          output-file: sbom.spdx.json
-          upload-release-assets: false
-      - name: Attest SBOM
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign attest --yes --predicate sbom.spdx.json --type spdxjson "ghcr.io/${{ github.repository_owner }}/agentd@${DIGEST}"
-
-  # The builder image → GHCR: the Dockerfile's `builder` stage — the source of
-  # this release with every dependency vendored, CI's cargo-deny with a
-  # snapshot of the advisory database, and `agentd-build`, which builds agentd
-  # with an allow-listed feature set, offline (packaging/builder/). The image
-  # above is built FROM it, by the digest this job outputs. It is published
-  # under the image's tags, and signed and SBOM-attested exactly as the image
-  # is: builder_image.rs holds the two jobs' tags and signing steps equal.
-  builder:
-    needs: [deny]
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    runs-on: ubuntu-latest
+      checks: read
     outputs:
-      digest: ${{ steps.build.outputs.digest }}
+      released: ${{ steps.plan.outputs.released }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/agentd-builder
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=raw,value=latest
-          # metadata-action titles an image after the repository; this one
-          # has a name of its own.
-          labels: |
-            org.opencontainers.image.title=agentd-builder
-      - id: build
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          target: builder
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          # FEATURES is the release set the builder's labels name; VERSION
-          # becomes the `builder` every build made in it reports.
-          build-args: |
-            FEATURES=${{ env.FEATURES }}
-            VERSION=${{ github.ref_name }}
-            REVISION=${{ github.sha }}
-      - uses: sigstore/cosign-installer@v3
-      - name: Sign image (keyless)
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign sign --yes "ghcr.io/${{ github.repository_owner }}/agentd-builder@${DIGEST}"
-      - name: Generate SPDX SBOM
-        uses: anchore/sbom-action@v0
-        with:
-          image: ghcr.io/${{ github.repository_owner }}/agentd-builder@${{ steps.build.outputs.digest }}
-          format: spdx-json
-          output-file: sbom.spdx.json
-          upload-release-assets: false
-      - name: Attest SBOM
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign attest --yes --predicate sbom.spdx.json --type spdxjson "ghcr.io/${{ github.repository_owner }}/agentd-builder@${DIGEST}"
-
-  # Publish the library crates to crates.io.
-  #
-  # `needs` every other artifact on purpose: a crates.io publish is the ONE
-  # irreversible step in a release — a version can be yanked but never re-used
-  # or removed — so the reversible artifacts prove the build first. That
-  # includes the builder and the image: their `agentd-build` judges the release
-  # graph against the advisory database as it is when they build, and a tag
-  # it refuses must leave nothing on crates.io. Everything else here can be
-  # deleted and re-cut from the same tag.
-  #
-  # A version already on crates.io is skipped: publishing it again is a hard
-  # error, which would fail a re-run of a release that got this far.
-  crates:
-    needs: [binaries, builder, container]
-    permissions:
-      contents: read
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      # A tag that disagrees with the manifests would publish a version nobody
-      # can reproduce from the tag. Fail before the irreversible step, not after.
-      - name: the tag and the manifests must agree
-        run: |
-          set -euo pipefail
-          tag="${{ github.ref_name }}"
-          want="${tag#v}"
-          got=$(cargo metadata --no-deps --format-version 1 \
-                | jq -r '.packages[] | select(.name=="agentd-cli") | .version')
-          if [ "$want" != "$got" ]; then
-            echo "::error::tag $tag says $want but agentd-cli is $got"
-            exit 1
-          fi
-          echo "tag $tag matches agentd-cli $got"
-
-      - name: publish
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: |
-          set -euo pipefail
-          v=$(cargo metadata --no-deps --format-version 1 \
-              | jq -r '.packages[] | select(.name=="agentd-cli") | .version')
-          if [ "$(curl -sS -o /dev/null -w '%{http_code}' -H 'user-agent: agentd-release' \
-                 "https://crates.io/api/v1/crates/agentd-cli/$v")" = "200" ]; then
-            echo "agentd-cli $v is already on crates.io"
-            exit 0
-          fi
-          if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
-            echo "::error::CARGO_REGISTRY_TOKEN is not set, and agentd-cli $v still needs publishing."
-            exit 1
-          fi
-          cargo publish -p agentd-cli --locked
-
-  # Aggregate SHA256 checksums over the released binaries, after they upload.
-  checksums:
-    needs: [binaries]
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download release assets
+      # A release is cut from main as CI proved it: the whole suite, the
+      # clients against the daemon among it, is not run again here.
+      - name: The commit is main's, and CI passed on it
+        if: ${{ !inputs.dry-run }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p dist && cd dist
-          gh release download "${{ github.ref_name }}" \
-            --repo "${{ github.repository }}" \
-            --pattern 'agentd-*'
-          sha256sum * > SHA256SUMS
-          cat SHA256SUMS
-      - uses: softprops/action-gh-release@v2
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::release from main, not $GITHUB_REF"; exit 1; }
+          gate="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=gate" --jq '[.check_runs[].conclusion // "running"] | unique | join(" ")')"
+          case "$gate" in success) ;; *) echo "::error::CI / gate on $GITHUB_SHA: ${gate:-no result yet}"; exit 1 ;; esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          files: dist/SHA256SUMS
+          persist-credentials: false
+          fetch-depth: 0
+      - id: plan
+        uses: tsok-org/.github/actions/release-plan@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          channel: ${{ inputs.channel }}
+          # A dry run always has something to build (a patch release).
+          force: ${{ (inputs.dry-run || inputs.force) && 'agentd' || '' }}
+      - id: version
+        if: steps.plan.outputs.released == 'true'
+        env:
+          PROJECTS: ${{ steps.plan.outputs.projects }}
+        run: echo "version=$(jq -r '.[0].version' <<<"$PROJECTS")" >> "$GITHUB_OUTPUT"
+
+  # Writes the version into every place that states it and pushes the commit
+  # as a tag. Dry run: the same change as a patch, for the builds below.
+  cut:
+    needs: plan
+    if: needs.plan.outputs.released == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # The release App's key is this environment's. A dry run needs no key, and
+    # runs on any branch; the environment admits only main.
+    environment: ${{ !inputs.dry-run && 'release' || '' }}
+    permissions:
+      contents: read
+    outputs:
+      ref: ${{ steps.cut.outputs.ref }}
+      tags: ${{ steps.cut.outputs.tags }}
+    steps:
+      - id: app
+        if: ${{ !inputs.dry-run }}
+        uses: tsok-org/.github/actions/app-token@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          app-id: ${{ vars.OPERATOR_GITHUB_APPLICATION_ID }}
+          private-key: ${{ secrets.OPERATOR_GITHUB_APP_PRIVATE_KEY }}
+          permission-contents: write
+      # The cut pushes the tag with these credentials; the job uploads only
+      # files of $RUNNER_TEMP, never the checkout.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.app.outputs.token || github.token }} # zizmor: ignore[artipacked]
+          fetch-depth: 0
+      - uses: tsok-org/.github/actions/setup-bazel@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          github-token: ${{ github.token }}
+          cache-key: release-cut
+      - id: cut
+        uses: tsok-org/.github/actions/release-cut@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          channel: ${{ inputs.channel }}
+          force: ${{ (inputs.dry-run || inputs.force) && 'agentd' || '' }}
+          dry-run: ${{ inputs.dry-run }}
+          app-slug: ${{ steps.app.outputs.app-slug }}
+          token: ${{ steps.app.outputs.token }}
+      - name: Save the dry-run version change
+        if: inputs.dry-run
+        run: git diff --binary > "$RUNNER_TEMP/dry-run.patch" && git diff --stat
+      - if: inputs.dry-run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dry-run-patch
+          path: ${{ runner.temp }}/dry-run.patch
+          if-no-files-found: error
+
+  # The tests that read versions, docs and release files, on the cut itself.
+  verify:
+    needs: cut
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.cut.outputs.ref || github.sha }}
+      - if: inputs.dry-run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dry-run-patch
+          path: ${{ runner.temp }}
+      - name: Apply the dry-run version change
+        if: inputs.dry-run
+        run: git apply "$RUNNER_TEMP/dry-run.patch" && git diff --stat
+      - uses: tsok-org/.github/actions/setup-bazel@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          github-token: ${{ github.token }}
+          cache-key: test
+      - run: >-
+          bazel test --config=ci //apps/agentd:release_matrix //apps/agentd:builder_image
+          //apps/agentd:docs_samples //apps/agentd:docs_surface_guard
+
+  # Both static binaries, cross-built with the hermetic musl gcc, as release
+  # archives, and the image around the same two. Built once, here: the jobs
+  # below publish these files.
+  build:
+    needs: cut
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.cut.outputs.ref || github.sha }}
+      - if: inputs.dry-run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dry-run-patch
+          path: ${{ runner.temp }}
+      - name: Apply the dry-run version change
+        if: inputs.dry-run
+        run: git apply "$RUNNER_TEMP/dry-run.patch" && git diff --stat
+      - uses: tsok-org/.github/actions/setup-bazel@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          github-token: ${{ github.token }}
+          cache-key: release
+      - name: Build, verify and stage
+        env:
+          # Empty in a dry run: that tree is no commit's.
+          REVISION: ${{ needs.cut.outputs.ref }}
+        run: tools/release/build-dist.sh "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}/image
+          if-no-files-found: error
+
+  # Each binary runs a turn on its own architecture.
+  smoke:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            triple: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            triple: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+      - env:
+          TRIPLE: ${{ matrix.triple }}
+        run: |
+          set -euo pipefail
+          tar -xzf agentd-v*-"$TRIPLE".tar.gz
+          ./agentd --build-info
+          ./agentd --instruction "Say hello." --intelligence mock:final --agent.preflight never
+
+  # The builder image: the source of this release with every dependency
+  # vendored, cargo-deny with an advisory snapshot, and agentd-build, which
+  # builds agentd with a feature set of your own, offline. Not a Bazel target
+  # (ADR 0006): what it ships is a cargo toolchain. Built natively on each
+  # architecture; the push by digest is the last step.
+  builder:
+    needs: [plan, cut]
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.cut.outputs.ref || github.sha }}
+      - if: inputs.dry-run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dry-run-patch
+          path: ${{ runner.temp }}
+      - name: Apply the dry-run version change
+        if: inputs.dry-run
+        run: git apply "$RUNNER_TEMP/dry-run.patch" && git diff --stat
+      - name: Build and try it
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          REVISION: ${{ needs.cut.outputs.ref }}
+        run: |
+          docker build --target builder -t agentd-builder \
+            --build-arg "FEATURES=$FEATURES" --build-arg "VERSION=v$VERSION" --build-arg "REVISION=$REVISION" .
+          docker run --rm agentd-builder --list
+      - name: Push
+        if: ${{ !inputs.dry-run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/agentd-builder:${{ needs.plan.outputs.version }}-${{ matrix.arch }}
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          docker tag agentd-builder "$IMAGE"
+          docker push "$IMAGE"
+
+  # The npm tarball, and the crate's dry run.
+  packages:
+    needs: cut
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.cut.outputs.ref || github.sha }}
+      - if: inputs.dry-run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dry-run-patch
+          path: ${{ runner.temp }}
+      - name: Apply the dry-run version change
+        if: inputs.dry-run
+        run: git apply "$RUNNER_TEMP/dry-run.patch" && git diff --stat
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: Build, test and pack @agentd-dev/cli
+        working-directory: apps/interface
+        run: |
+          npm ci
+          npm run build
+          npm run typecheck
+          npm test
+          mkdir -p "$RUNNER_TEMP/npm"
+          npm pack --pack-destination "$RUNNER_TEMP/npm"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm
+          path: ${{ runner.temp }}/npm
+          if-no-files-found: error
+      - uses: tsok-org/.github/actions/publish-npm@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          path: ${{ runner.temp }}/npm
+          dist-tag: ${{ inputs.channel == 'stable' && 'latest' || inputs.channel == 'rc' && 'next' || 'canary' }}
+          dry-run: "true"
+      - run: rustup toolchain install
+      - uses: tsok-org/.github/actions/publish-crates@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          crates: agentd-cli
+          dry-run: "true"
+
+  # ── Real releases only from here ─────────────────────────────────────────
+
+  # Waits for every artifact: nothing is public before all of them are good.
+  github-release:
+    needs: [plan, cut, verify, build, smoke, builder, packages]
+    if: ${{ !inputs.dry-run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write        # create the Release
+      id-token: write        # cosign keyless and attestations
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.cut.outputs.ref }}
+          path: source
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: tsok-org/.github/actions/sign-attest@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          path: dist
+      # The changelog's section for this version, as people wrote it. Only a
+      # stable release has one; the others take the engine's list of commits.
+      - if: inputs.channel == 'stable'
+        working-directory: source
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: node tools/release/version.mjs notes "$VERSION" > "$RUNNER_TEMP/agentd.md"
+      - if: inputs.channel != 'stable'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}
+      - uses: tsok-org/.github/actions/github-release@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          tag: ${{ needs.cut.outputs.tags }}
+          path: dist
+          notes-file: ${{ runner.temp }}/agentd.md
+          prerelease: ${{ inputs.channel != 'stable' }}
+          make-latest: ${{ inputs.channel == 'stable' }}
+
+  # ghcr.io/agentd-dev/agentd and ghcr.io/agentd-dev/agentd-builder: the same
+  # tags, signature, SBOM and provenance (tools/release/publish-image.sh).
+  images:
+    needs: [plan, cut, github-release]
+    if: ${{ !inputs.dry-run }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [agentd, agentd-builder]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.cut.outputs.ref }}
+      - uses: tsok-org/.github/actions/setup-bazel@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          github-token: ${{ github.token }}
+          cache-key: release-images
+      - uses: tsok-org/.github/actions/setup-release-tools@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+      - if: matrix.image == 'agentd'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}/image
+      - id: push
+        name: Push, tag, sign and attest the SBOM
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          REVISION: ${{ needs.cut.outputs.ref }}
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          tools/release/publish-image.sh
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  # The registries last: a version there can never be taken back.
+  publish-npm:
+    needs: [packages, github-release, images]
+    if: ${{ !inputs.dry-run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      id-token: write        # npm trusted publishing and provenance
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm
+          path: npm
+      - uses: tsok-org/.github/actions/publish-npm@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          path: npm
+          dist-tag: ${{ inputs.channel == 'stable' && 'latest' || inputs.channel == 'rc' && 'next' || 'canary' }}
+
+  publish-crates:
+    needs: [cut, github-release, images]
+    if: ${{ !inputs.dry-run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: release
+    permissions:
+      contents: read
+      id-token: write        # crates.io trusted publishing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.cut.outputs.ref }}
+      - run: rustup toolchain install
+      - uses: tsok-org/.github/actions/publish-crates@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          crates: agentd-cli
+
+  # main's manifests keep the real version, so main takes the release commit:
+  # a fast-forward, after a check that the commit writes a release and nothing
+  # else. If main moved meanwhile, a pull request brings it. Never a force.
+  main:
+    needs: [cut, verify, build]
+    if: ${{ !inputs.dry-run && inputs.channel == 'stable' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - id: app
+        uses: tsok-org/.github/actions/app-token@eaa9a8195ca8a8fd9f511745f9e6726eefd14c4a # v6.0.0
+        with:
+          app-id: ${{ vars.OPERATOR_GITHUB_APPLICATION_ID }}
+          private-key: ${{ secrets.OPERATOR_GITHUB_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.app.outputs.token }} # zizmor: ignore[artipacked]
+          ref: ${{ needs.cut.outputs.ref }}
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REF: ${{ needs.cut.outputs.ref }}
+          TAG: ${{ needs.cut.outputs.tags }}
+        run: tools/release/advance-main.sh

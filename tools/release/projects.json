@@ -1,0 +1,30 @@
+{
+  "$comment": "Input of the release engine (docs/adrs/0006-releases-continue-semver-on-main.md). One project: the crate, the binaries, the images and the npm package ship under one tag. Versions come from the v* tags; version.mjs writes the ones in the docs and turns the changelog's Unreleased section into the release's.",
+  "tagFormat": "v{version}",
+  "bumps": {
+    "refactor": "patch"
+  },
+  "projects": [
+    {
+      "id": "agentd",
+      "path": "apps/agentd",
+      "extraPaths": ["apps/interface", "packaging/builder", "Dockerfile"],
+      "versionFiles": [
+        { "file": "apps/agentd/BUILD.bazel", "pattern": "^VERSION = \"([^\"]+)\"$" },
+        { "file": "apps/interface/package.json", "pattern": "^  \"version\": \"([^\"]+)\"" },
+        { "file": "apps/interface/package-lock.json", "pattern": "^  \"version\": \"([^\"]+)\"" },
+        { "file": "apps/interface/package-lock.json", "pattern": "^      \"name\": \"@agentd-dev/cli\",\\n      \"version\": \"([^\"]+)\"" }
+      ]
+    }
+  ],
+  "afterVersion": [
+    {
+      "run": "node tools/release/version.mjs write",
+      "files": ["CHANGELOG.md", "README.md", "docs", "skills", "apps/agentd/README.md", "apps/interface/tools/frames.mjs", "apps/site/lib/tui-frames.json", "apps/site/public/llms.txt"]
+    },
+    {
+      "run": "CARGO_BAZEL_REPIN=1 bazel mod deps --lockfile_mode=update",
+      "files": ["Cargo.bazel.lock.json", "MODULE.bazel.lock"]
+    }
+  ]
+}

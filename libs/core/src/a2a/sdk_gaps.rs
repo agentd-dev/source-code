@@ -3,22 +3,20 @@
 //!
 //! The A2A project's SDK owns the protocol: the listener hands it every
 //! request and sends on whatever it answers. Each function here bridges one
-//! defect of the released SDK (`a2a-lf` 0.4.2, `a2a-pb` 0.3.2,
-//! `a2a-server-lf` 0.5.3), and nothing outside this module may rewrite what
+//! defect of the released SDK (`a2a-lf` 0.4.3, `a2a-pb` 0.4.0,
+//! `a2a-server-lf` 0.6.0, `a2a-client-lf` 0.3.0), and nothing outside this module may rewrite what
 //! the SDK reads or writes. Each says where it is fixed upstream; **delete it
 //! when `a2a-pb` / `a2a-server-lf` release that fix**, and its tests with it.
 //!
 //! | Gap | Upstream (a2aproject/a2a-rs) |
 //! |---|---|
-//! | [`request`]: a request without `params` | 4ab9443 "fix(jsonrpc): accept a request without params" |
 //! | [`request`]: an integer past ±2^53 | no upstream fix yet (a2a-rs main, 2026-11-22) |
-//! | [`whole_numbers`], [`answer`], [`Frames`]: an integer read back as `1.0` | 90e2876 "fix(a2a-pb): decode integral Value numbers as integers" |
-//! | [`answer`]: `ListTasks`' empty fields | 1d12a9c "fix(a2a-pb): keep the REQUIRED fields of ListTasksResponse and AgentCard" |
+//! | [`whole_numbers`], [`answer`], [`Frames`]: an integer written as `1.0` | no upstream fix yet: 90e2876 (released in `a2a-pb` 0.4.0) reads one back as an integer, but ProtoJSON still writes `1.0` (a2a-rs main, 2026-12-17) |
 //! | [`answer`]: the push-config page's empty fields, and `Delete…`'s `null` | no upstream fix yet (a2a-rs main, 2026-11-22) |
 //! | [`outbound`]: an integer past ±2^53 in a request the client sends | no upstream fix yet (a2a-rs main, 2026-11-22) |
-//! | [`whole_numbers`] on what the client reads back: an integer read as `1.0` | 90e2876 "fix(a2a-pb): decode integral Value numbers as integers" |
-//! | the client's errors carry no HTTP status: a `401`, `403` or `502` whose body is not JSON-RPC reads as `-32603 failed to parse JSON-RPC response` (`JsonRpcTransport` reads the body without its status, and `reqwest` has no response hook; only a redirect's status is seen, by the redirect policy) | no upstream fix yet (a2a-rs main, 2026-11-23) |
-//! | `mcp::a2a_client::framed`'s use by `PaidPeer::send`: an x402 payment message sent byte for byte, its payload's whole numbers (`x402Version`) written by the SDK as doubles. (`framed` itself stays: it also carries an instance child's reports and agentd's own extension methods, which no SDK client call sends) | 90e2876 — **delete this use when a2a-pb releases 90e2876**, and send the payment through the SDK |
+//! | [`whole_numbers`] on what the client reads back: an integer read as `1.0` (the client's answer goes through ProtoJSON once more) | as above |
+//! | the client's errors carry no typed HTTP status: a `401`, `403` or `502` whose body is not JSON-RPC reads as `-32603`, its status only in the message (`HTTP 401 Unauthorized: …`, since a2a-client-lf 0.3.0) | no upstream fix yet (a2a-rs main, 2026-12-17) |
+//! | `mcp::a2a_client::framed`'s use by `PaidPeer::send`: an x402 payment message sent byte for byte, its payload's whole numbers (`x402Version`) written by the SDK as doubles. (`framed` itself stays: it also carries an instance child's reports and agentd's own extension methods, which no SDK client call sends) | as above — **delete this use when a2a-pb writes whole numbers as integers**, and send the payment through the SDK |
 //!
 //! The client side (`mcp::a2a_client`) hands the SDK a typed request and
 //! takes a typed answer, so it cannot touch the bytes: a DataPart's or a
@@ -37,26 +35,14 @@ use serde_json::{Value, json};
 /// body as sent (or the body is not a JSON object, which the router refuses
 /// in its own words).
 ///
-/// * **No `params`** (4ab9443). JSON-RPC 2.0 §4 lets a request omit them,
-///   and `GetExtendedAgentCard` has none to send; the released router decodes
-///   the missing member as `null` and refuses it as invalid params. The fix
-///   reads it as `{}`, which is what this writes.
-/// * **An integer no double holds exactly.** A DataPart is a
-///   `google.protobuf.Value`, whose only number is a double, and the SDK's
-///   ProtoJSON refuses such an integer rather than round it; carrying it is
-///   rounding it, so it is written as the double it becomes.
+/// An integer no double holds exactly: a DataPart is a
+/// `google.protobuf.Value`, whose only number is a double, and the SDK's
+/// ProtoJSON refuses such an integer rather than round it; carrying it is
+/// rounding it, so it is written as the double it becomes.
 pub fn request(body: &[u8]) -> Option<Vec<u8>> {
     let mut req = serde_json::from_slice::<Value>(body).ok()?;
-    let obj = req.as_object_mut()?;
-    let mut changed = false;
-    if obj.get("params").is_none_or(Value::is_null) {
-        obj.insert("params".to_string(), json!({}));
-        changed = true;
-    }
-    if let Some(params) = obj.get_mut("params") {
-        changed |= as_doubles(params);
-    }
-    changed.then(|| serde_json::to_vec(&req).unwrap_or_default())
+    let params = req.as_object_mut()?.get_mut("params")?;
+    as_doubles(params).then(|| serde_json::to_vec(&req).unwrap_or_default())
 }
 
 /// The params of a request the client sends, as the SDK can read them into
@@ -88,13 +74,13 @@ fn as_doubles(v: &mut Value) -> bool {
     }
 }
 
-/// `v` with every integral number written as an integer (90e2876).
+/// `v` with every integral number written as an integer.
 ///
 /// A DataPart's payload is a `google.protobuf.Value`, whose only number is a
-/// double, and the released `a2a-pb` gives each one back as a JSON float, so
-/// the `1` a caller sent reads `1.0` — in the message the handler is given,
-/// and in every answer the SDK writes. The fix gives a whole number within
-/// ±2^53 back as an integer, which is what this does: to the message a send
+/// double, and the SDK's ProtoJSON writes each one as a JSON float, so the
+/// `1` a caller sent reads `1.0` in every answer the SDK writes and in the
+/// message as agentd renders it back to the wire. A whole number within
+/// ±2^53 is given back as an integer, which is what this does: to the message a send
 /// carries (`ports::RuntimePorts`), to a unary answer ([`answer`]) and to
 /// each frame of a stream ([`Frames`]).
 pub fn whole_numbers(v: Value) -> Value {
@@ -120,11 +106,12 @@ pub fn whole_numbers(v: Value) -> Value {
 ///   op's answer, an artifact — is a `google.protobuf.Value`, whose numbers
 ///   the released `a2a-pb` writes as `1.0`.
 /// * The fields the spec's response always carries are there. ProtoJSON
-///   leaves out an empty string, an empty list and a zero, so the last page
-///   of a listing comes back without its `nextPageToken` and an empty one
-///   without its list — fields A2A marks REQUIRED, which a client reading
-///   "no token" as "more to come" breaks on. For `ListTasks` that is
-///   1d12a9c; the push-config page is not fixed upstream yet.
+///   leaves out an empty string and an empty list, so the last page of the
+///   push-config listing comes back without its `nextPageToken` and an empty
+///   one without its list — fields A2A marks REQUIRED, which a client
+///   reading "no token" as "more to come" breaks on. (`ListTasks` is fixed
+///   upstream, 1d12a9c, released in `a2a-pb` 0.4.0; the push-config page is
+///   not yet.)
 /// * `DeleteTaskPushNotificationConfig` answers `google.protobuf.Empty`,
 ///   whose ProtoJSON is `{}`, where the router writes `null` (not fixed
 ///   upstream yet).
@@ -142,12 +129,6 @@ pub fn answer(method: Option<&str>, envelope: &mut Value) -> bool {
     let mut changed = whole != *result;
     *result = whole;
     let fields: &[(&str, Value)] = match method {
-        Some(methods::LIST_TASKS) => &[
-            ("nextPageToken", json!("")),
-            ("tasks", json!([])),
-            ("totalSize", json!(0)),
-            ("pageSize", json!(0)),
-        ],
         Some(methods::LIST_PUSH_CONFIGS) => &[("nextPageToken", json!("")), ("configs", json!([]))],
         _ => &[],
     };
@@ -253,13 +234,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_request_without_params_reads_as_empty_params() {
-        let out = request(br#"{"jsonrpc":"2.0","id":1,"method":"GetExtendedAgentCard"}"#).unwrap();
-        let v: Value = serde_json::from_slice(&out).unwrap();
-        assert_eq!(v["params"], json!({}));
-        let out = request(br#"{"jsonrpc":"2.0","id":1,"method":"X","params":null}"#).unwrap();
-        let v: Value = serde_json::from_slice(&out).unwrap();
-        assert_eq!(v["params"], json!({}));
+    fn a_request_with_nothing_to_carry_goes_as_sent() {
+        // The router reads a request without params (4ab9443).
+        assert!(request(br#"{"jsonrpc":"2.0","id":1,"method":"GetExtendedAgentCard"}"#).is_none());
         // Nothing to do: the body goes as sent, byte for byte.
         assert!(request(br#"{"jsonrpc":"2.0","id":1,"method":"X","params":{"a":1}}"#).is_none());
         // Not an object: the router's to refuse.
@@ -288,12 +265,6 @@ mod tests {
 
     #[test]
     fn a_page_keeps_its_required_fields() {
-        let mut v = json!({"jsonrpc": "2.0", "id": 1, "result": {"tasks": [{"id": "t"}]}});
-        assert!(answer(Some("ListTasks"), &mut v));
-        assert_eq!(
-            v["result"],
-            json!({"tasks": [{"id": "t"}], "nextPageToken": "", "totalSize": 0, "pageSize": 0})
-        );
         let mut v = json!({"jsonrpc": "2.0", "id": 1, "result": {}});
         assert!(answer(Some("ListTaskPushNotificationConfigs"), &mut v));
         assert_eq!(v["result"], json!({"nextPageToken": "", "configs": []}));

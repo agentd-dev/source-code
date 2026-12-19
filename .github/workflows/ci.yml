@@ -130,7 +130,7 @@ jobs:
           # this is a deliberate change, made with the SDK revision that
           # vendors it; following upstream main would turn the drift test red
           # on any upstream commit.
-          ref: bf4f9a0db62c79ee1365edec47fb6ffdcfd623bb
+          ref: 4bb0328ecfa99269799353d920d36c0d54bb04fa
           path: .spec-upstream
       - run: echo "INSTRUCTION_SPEC_REPO=$GITHUB_WORKSPACE/.spec-upstream" >> "$GITHUB_ENV"
       # The Personal Agent Protocol draft, at the commit its vendored copy

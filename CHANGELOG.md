@@ -47,6 +47,21 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   are added. The decision records moved from `docs/rfcs/adr/` to
   `docs/adrs/`, and ADR 0004 records that agentd is AGPL-3.0-only.
 
+- **Dependencies updated.** The official A2A SDK moves to `a2a-lf` 0.4.3,
+  `a2a-pb` 0.4, `a2a-server-lf` 0.6 and `a2a-client-lf` 0.3; `instruction-md`
+  to 0.6.1; `rmcp` to 3.15, with the other crates on their minor and patch
+  releases. The terminal client and web UI move to ink 8, TypeScript 7,
+  React 19.3 and `@a2ui` 0.17.1/0.18.0; the UI image builds on
+  Node 26 (LTS) and serves from nginx 1.31. The A2A interop test uses
+  `a2a-sdk` 1.4.1. `sse-stream` stays on 0.2 because rmcp's transport
+  takes 0.2's types, zod on 3 because `@a2ui/react` takes it as a peer,
+  and the image's Rust stays at the crates' `rust-version`; Dependabot
+  skips all three. instruction-md 0.6.1 reads the
+  specification at commit `4bb0328` (S32 and S34 in the first edition).
+  The A2A SDK now reads a request without `params` and keeps a `ListTasks`
+  page's REQUIRED fields, so agentd's bridges for both are gone; it still
+  writes a DataPart's whole numbers as doubles, so that bridge stays.
+
 ## v1.35.0 — post-quantum
 
 - **TLS agrees post-quantum keys.** Every connection, in and out, now offers

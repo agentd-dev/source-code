@@ -38,6 +38,14 @@ fn events() -> (Observer, Arc<Mutex<Vec<Event>>>) {
     )
 }
 
+/// Waits for the observer to be told: the client publishes a change first and
+/// tells of it after, so a state that has changed says nothing about the event.
+fn told(seen: &Mutex<Vec<Event>>, what: &str, f: impl Fn(&Event) -> bool, times: usize) {
+    eventually(what, || {
+        seen.lock().unwrap().iter().filter(|e| f(e)).count() == times
+    });
+}
+
 fn eventually(what: &str, f: impl Fn() -> bool) {
     let start = Instant::now();
     while !f() {
@@ -172,13 +180,8 @@ fn the_identity_is_delivered_then_rotated() {
     assert_eq!(mock.calls(), 1);
     assert_eq!(mock.refused(), 0, "every call carries workload.spiffe.io");
     assert_eq!(mock.asked_for(), [""]);
-    let reloads = seen
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|e| matches!(e, Event::Reloaded { .. }))
-        .count();
-    assert_eq!(reloads, 2);
+    let reloaded = |e: &Event| matches!(e, Event::Reloaded { .. });
+    told(&seen, "both reloads", reloaded, 2);
     // Past the WIT's exp the identity is not used.
     assert!(matches!(
         api.current(NOW + 7200),
@@ -200,12 +203,8 @@ fn a_refused_identity_keeps_the_last_good_one() {
     mock.set_svids(vec![bad]);
     eventually("the refusal", || api.status().last_error.is_some());
     assert_eq!(api.current(NOW).unwrap().jti.as_deref(), Some("good"));
-    assert!(
-        seen.lock()
-            .unwrap()
-            .iter()
-            .any(|e| matches!(e, Event::Refused(why) if why.contains("cnf.jwk")))
-    );
+    let refused = |e: &Event| matches!(e, Event::Refused(why) if why.contains("cnf.jwk"));
+    told(&seen, "the refusal's event", refused, 1);
 }
 
 #[test]
@@ -272,12 +271,8 @@ fn bundles_arrive_and_are_replaced() {
     mock.set_bundles(m);
     eventually("the new bundles", || api.bundles().1 >= 2);
     assert_eq!(api.bundles().0.len(), 2);
-    assert!(
-        seen.lock()
-            .unwrap()
-            .iter()
-            .any(|e| matches!(e, Event::Bundles { domains } if domains.len() == 2))
-    );
+    let joined = |e: &Event| matches!(e, Event::Bundles { domains } if domains.len() == 2);
+    told(&seen, "the new bundles' event", joined, 1);
     assert_eq!(mock.refused(), 0);
 }
 

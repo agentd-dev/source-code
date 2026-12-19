@@ -219,9 +219,10 @@ fn an_encrypted_artifact_pulls_and_decrypts_in_one_pass() {
 //
 // `trust` answers who WROTE the document; cosign answers who PUSHED the
 // artifact. These prove the second, through the real daemon: the registry
-// serves what cosign would have pushed beside the artifact — the
-// `sha256-….sig` tag, a simple-signing payload blob, and the base64 signature
-// in the layer annotation — and agentd either boots or refuses.
+// serves what cosign would have pushed beside the artifact — cosign 3's bundle,
+// listed by the referrers API or under a tag, or cosign 2's `sha256-….sig`
+// tag, a simple-signing payload blob and the base64 signature in the layer
+// annotation — and agentd either boots or refuses.
 
 fn sha_hex(b: &[u8]) -> String {
     use std::fmt::Write as _;
@@ -286,6 +287,91 @@ enum Sig<'a> {
     Over(&'a ring::signature::EcdsaKeyPair),
     /// A real signature by the right key, over SOMEBODY ELSE's digest.
     OverOther(&'a ring::signature::EcdsaKeyPair),
+    /// cosign 3's bundle beside the artifact.
+    Bundle(Bundle<'a>),
+}
+
+struct Bundle<'a> {
+    kp: &'a ring::signature::EcdsaKeyPair,
+    /// Listed by the referrers API; else by the index under the digest's tag.
+    api: bool,
+    /// The digest it signs, when not the artifact's.
+    covers: Option<String>,
+    predicate: &'a str,
+}
+
+const COSIGN_SIGN: &str = "https://sigstore.dev/cosign/sign/v1";
+
+impl<'a> Bundle<'a> {
+    fn by(kp: &'a ring::signature::EcdsaKeyPair) -> Bundle<'a> {
+        Bundle {
+            kp,
+            api: true,
+            covers: None,
+            predicate: COSIGN_SIGN,
+        }
+    }
+}
+
+/// What the registry holds for a bundle: the end of the path that lists it,
+/// the index there, the bundle's manifest with its digest, and the blob.
+struct Referrer {
+    list: String,
+    index: String,
+    digest: String,
+    manifest: String,
+    blob: (String, Vec<u8>),
+}
+
+fn referrer(manifest_digest: &str, b: &Bundle<'_>) -> Referrer {
+    let kind = "application/vnd.dev.sigstore.bundle.v0.3+json";
+    let covered = b.covers.as_deref().unwrap_or(manifest_digest);
+    let statement = json!({
+        "_type": "https://in-toto.io/Statement/v1",
+        "subject": [{"digest": {"sha256": covered.trim_start_matches("sha256:")}}],
+        "predicateType": b.predicate, "predicate": {},
+    })
+    .to_string();
+    let payload_type = "application/vnd.in-toto+json";
+    let signed = format!(
+        "DSSEv1 {} {payload_type} {} {statement}",
+        payload_type.len(),
+        statement.len()
+    );
+    let rng = ring::rand::SystemRandom::new();
+    let sig = b.kp.sign(&rng, signed.as_bytes()).unwrap();
+    let bundle = json!({
+        "mediaType": kind,
+        "verificationMaterial": {"publicKey": {"hint": "e2e"}},
+        "dsseEnvelope": {
+            "payload": b64(statement.as_bytes()), "payloadType": payload_type,
+            "signatures": [{"sig": b64(sig.as_ref())}]},
+    })
+    .to_string()
+    .into_bytes();
+    let blob = format!("sha256:{}", sha_hex(&bundle));
+    let manifest = json!({
+        "schemaVersion": 2, "artifactType": kind,
+        "layers": [{"mediaType": kind, "digest": blob, "size": bundle.len()}],
+        "subject": {"digest": manifest_digest},
+    })
+    .to_string();
+    let digest = format!("sha256:{}", sha_hex(manifest.as_bytes()));
+    Referrer {
+        list: if b.api {
+            format!("/referrers/{manifest_digest}")
+        } else {
+            format!("/manifests/{}", manifest_digest.replace(':', "-"))
+        },
+        index: json!({
+            "schemaVersion": 2,
+            "manifests": [{"artifactType": kind, "digest": digest, "size": manifest.len()}],
+        })
+        .to_string(),
+        digest,
+        manifest,
+        blob: (blob, bundle),
+    }
 }
 
 /// The mock registry, plus the cosign signature layout beside the artifact.
@@ -309,8 +395,15 @@ fn mock_registry_cosign(doc: Vec<u8>, sig: Sig<'_>) -> u16 {
     let mut blobs: std::collections::BTreeMap<String, Vec<u8>> = std::collections::BTreeMap::new();
     blobs.insert(doc_digest, doc);
 
+    let mut bundle = None;
     let sig_manifest = match sig {
         Sig::None => None,
+        Sig::Bundle(ref b) => {
+            let r = referrer(&manifest_digest, b);
+            blobs.insert(r.blob.0.clone(), r.blob.1.clone());
+            bundle = Some(r);
+            None
+        }
         Sig::Over(kp) | Sig::OverOther(kp) => {
             let covered = match sig {
                 Sig::OverOther(_) => "sha256:".to_string() + &"11".repeat(32),
@@ -371,6 +464,10 @@ fn mock_registry_cosign(doc: Vec<u8>, sig: Sig<'_>) -> u16 {
                     ),
                     b"{}".to_vec(),
                 )
+            } else if let Some(r) = bundle.as_ref().filter(|r| path.ends_with(&r.list)) {
+                ("200 OK", String::new(), r.index.clone().into_bytes())
+            } else if let Some(r) = bundle.as_ref().filter(|r| path.ends_with(&r.digest)) {
+                ("200 OK", String::new(), r.manifest.clone().into_bytes())
             } else if path.ends_with(&sig_tag) {
                 match &sig_manifest {
                     Some(m) => ("200 OK", String::new(), m.clone().into_bytes()),
@@ -413,6 +510,69 @@ fn a_cosign_signed_artifact_verifies_and_boots() {
     );
     assert!(log.contains("pulled-drain"), "the document loaded:\n{log}");
     let _ = std::fs::remove_file(&key_path);
+}
+
+/// Boot on an artifact signed with cosign 3.
+fn boot_with_bundle(bundle: Bundle<'_>, key_path: &str) -> String {
+    let port = mock_registry_cosign(DOC.as_bytes().to_vec(), Sig::Bundle(bundle));
+    boot_and_capture_cfg(json!({"agent": {
+        "name": "oci-cosign", "preflight": "never",
+        "instruction": {"oci": {"ref": format!("127.0.0.1:{port}/acme/agent:v1"),
+                                "cosign_key": key_path}}}}))
+}
+
+/// What cosign 3 signs loads: the registry lists the bundle through the
+/// referrers API, or has no such API and keeps the list under a tag.
+#[test]
+fn an_artifact_signed_with_cosign_3_verifies_and_boots() {
+    let (kp, key_path) = cosign_keypair();
+    for api in [true, false] {
+        let log = boot_with_bundle(
+            Bundle {
+                api,
+                ..Bundle::by(&kp)
+            },
+            &key_path,
+        );
+        assert!(
+            log.contains("proc.ready") && log.contains("pulled-drain"),
+            "a valid bundle boots (referrers API: {api}):\n{log}"
+        );
+    }
+    let _ = std::fs::remove_file(&key_path);
+}
+
+/// A bundle is listed beside the artifact by whoever can push: one by another
+/// key, over another artifact, or that attests something else (an SBOM the
+/// same key signed) is no signature of this artifact.
+#[test]
+fn a_cosign_3_bundle_that_does_not_sign_this_artifact_is_refused() {
+    let (kp, key_path) = cosign_keypair();
+    let (attacker, attacker_key) = cosign_keypair();
+    let none_verifies = "verifies against the configured";
+    for (bundle, why) in [
+        (Bundle::by(&attacker), none_verifies),
+        (
+            Bundle {
+                covers: Some(format!("sha256:{}", "11".repeat(32))),
+                ..Bundle::by(&kp)
+            },
+            "the cosign signature covers",
+        ),
+        (
+            Bundle {
+                predicate: "https://spdx.dev/Document",
+                ..Bundle::by(&kp)
+            },
+            none_verifies,
+        ),
+    ] {
+        let log = boot_with_bundle(bundle, &key_path);
+        assert!(!log.contains("proc.ready"), "startup must fail:\n{log}");
+        assert!(log.contains(why), "and say why ({why}):\n{log}");
+    }
+    let _ = std::fs::remove_file(&key_path);
+    let _ = std::fs::remove_file(&attacker_key);
 }
 
 /// With a key configured, an artifact nobody signed is refused — the check

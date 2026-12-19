@@ -316,17 +316,36 @@ fn get(
 
 // ── cosign: who PUSHED this artifact ────────────────────────────────────────
 //
-// The layout is cosign's, not the OCI spec's: a signature for the manifest
-// `sha256:abc…` lives in the SAME repository under the tag `sha256-abc….sig`.
-// That tag resolves to an ordinary manifest whose layers each carry a
-// "simple signing" payload blob, with the signature itself in the layer's
-// `dev.cosignproject.cosign/signature` annotation. The payload names the
-// digest it covers, which is what ties the signature to this artifact.
+// The signature for the manifest `sha256:abc…` lives in the SAME repository, in
+// one of the two layouts cosign writes:
+//
+// - cosign 3: a Sigstore bundle, an OCI referrer of the manifest. The
+//   registry's referrers API lists it, or the index under the tag
+//   `sha256-abc…` where the registry has no such API. The bundle is a DSSE
+//   envelope over an in-toto statement whose subject is the digest.
+// - cosign 2: the tag `sha256-abc….sig`, an ordinary manifest whose layers
+//   each carry a "simple signing" payload blob, with the signature itself in
+//   the layer's `dev.cosignproject.cosign/signature` annotation.
+//
+// Either way the SIGNED bytes name the digest they cover, which is what ties
+// the signature to this artifact. Nothing the registry says beside them (an
+// index entry, an annotation, the `subject` of a manifest) is believed.
 
 /// The cosign annotation that carries the base64 signature.
 const COSIGN_SIG_ANNOTATION: &str = "dev.cosignproject.cosign/signature";
 /// The media type of a cosign "simple signing" payload layer.
 const COSIGN_PAYLOAD_TYPE: &str = "application/vnd.dev.cosign.simplesigning.v1+json";
+/// The artifact type and layer media type of a Sigstore bundle, up to its
+/// version (`…bundle.v0.3+json`).
+const SIGSTORE_BUNDLE_TYPE: &str = "application/vnd.dev.sigstore.bundle.";
+/// The payload type of a DSSE envelope that holds an in-toto statement.
+const IN_TOTO_TYPE: &str = "application/vnd.in-toto+json";
+/// What a statement made by `cosign sign` says it is. `cosign attest` signs
+/// other predicates with the same key: an SBOM is not a signature.
+const COSIGN_SIGN_PREDICATE: &str = "https://sigstore.dev/cosign/sign/v1";
+/// Referrers read for one artifact: each costs two requests, and anyone who
+/// can push to the repository can add more.
+const MAX_BUNDLES: usize = 32;
 
 /// A public key for verifying an artifact signature.
 #[derive(Debug)]
@@ -393,6 +412,133 @@ fn cosign_payload_digest(payload: &[u8]) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The bytes a DSSE signature is over: the pre-authentication encoding of the
+/// payload's type and the payload.
+fn dsse_pae(payload_type: &str, payload: &[u8]) -> Vec<u8> {
+    let mut out = format!(
+        "DSSEv1 {} {payload_type} {} ",
+        payload_type.len(),
+        payload.len()
+    )
+    .into_bytes();
+    out.extend_from_slice(payload);
+    out
+}
+
+/// The digests a cosign 3 bundle's signature by `key` covers. Empty when the
+/// bundle is not a `cosign sign` statement or `key` did not sign it.
+fn bundle_covers(key: &CosignKey, bundle: &[u8]) -> Vec<String> {
+    let covers = || -> Option<Vec<String>> {
+        let b: Value = serde_json::from_slice(bundle).ok()?;
+        let envelope = &b["dsseEnvelope"];
+        let payload_type = envelope["payloadType"].as_str()?;
+        let payload = crate::b64::url_decode(envelope["payload"].as_str()?).ok()?;
+        let signed = dsse_pae(payload_type, &payload);
+        let by_key = envelope["signatures"].as_array()?.iter().any(|s| {
+            s["sig"]
+                .as_str()
+                .and_then(|s| crate::b64::url_decode(s).ok())
+                .is_some_and(|sig| cosign_verify_bytes(key, &signed, &sig))
+        });
+        if !by_key || payload_type != IN_TOTO_TYPE {
+            return None;
+        }
+        let statement: Value = serde_json::from_slice(&payload).ok()?;
+        if statement["predicateType"].as_str() != Some(COSIGN_SIGN_PREDICATE) {
+            return None;
+        }
+        Some(
+            statement["subject"]
+                .as_array()?
+                .iter()
+                .filter_map(|s| s["digest"]["sha256"].as_str())
+                .map(|hex| format!("sha256:{hex}"))
+                .collect(),
+        )
+    };
+    covers().unwrap_or_default()
+}
+
+/// What the search for a signature met, for the refusal to say.
+#[derive(Default)]
+struct Candidates {
+    /// Signatures read.
+    tried: usize,
+    /// A digest that a signature by the configured key covers instead.
+    covers: Option<String>,
+}
+
+/// Whether a cosign 3 bundle beside the artifact is a signature by `key` over
+/// `manifest_digest`.
+fn verify_cosign_bundles(
+    r: &OciRef,
+    manifest_digest: &str,
+    key: &CosignKey,
+    token: &mut Option<String>,
+    creds: Option<&str>,
+    seen: &mut Candidates,
+) -> Result<bool, String> {
+    // Both places: a registry can have the API and still not index what a
+    // client pushed, and then the client keeps the tag.
+    let lists = [
+        format!("/v2/{}/referrers/{manifest_digest}", r.repo),
+        format!(
+            "/v2/{}/manifests/{}",
+            r.repo,
+            manifest_digest.replace(':', "-")
+        ),
+    ];
+    let mut read: Vec<String> = Vec::new();
+    for list in &lists {
+        let index = "application/vnd.oci.image.index.v1+json";
+        let resp = get_with_auth(r, list, index, token, creds)?;
+        // No such API, or no such tag. What is not found here is not signed.
+        if !resp.is_success() {
+            continue;
+        }
+        let Ok(index) = serde_json::from_slice::<Value>(&resp.body) else {
+            continue;
+        };
+        for entry in index["manifests"].as_array().into_iter().flatten() {
+            let is_bundle = entry["artifactType"]
+                .as_str()
+                .is_some_and(|t| t.starts_with(SIGSTORE_BUNDLE_TYPE));
+            let Some(digest) = entry["digest"].as_str() else {
+                continue;
+            };
+            if !is_bundle || read.iter().any(|d| d == digest) {
+                continue;
+            }
+            if read.len() == MAX_BUNDLES {
+                return Ok(false);
+            }
+            read.push(digest.to_string());
+            let path = format!("/v2/{}/manifests/{digest}", r.repo);
+            let accept = "application/vnd.oci.image.manifest.v1+json";
+            let resp = get_with_auth(r, &path, accept, token, creds)?;
+            let Ok(m) = serde_json::from_slice::<Value>(&resp.body) else {
+                continue;
+            };
+            let layer = m["layers"].as_array().into_iter().flatten().find(|l| {
+                l["mediaType"]
+                    .as_str()
+                    .is_some_and(|t| t.starts_with(SIGSTORE_BUNDLE_TYPE))
+            });
+            let Some(blob) = layer.and_then(|l| l["digest"].as_str()) else {
+                continue;
+            };
+            let blob = get_blob(r, &format!("/v2/{}/blobs/{blob}", r.repo), token, creds)?;
+            seen.tried += 1;
+            let covers = bundle_covers(key, &blob);
+            if covers.iter().any(|d| d == manifest_digest) {
+                return Ok(true);
+            }
+            seen.covers = seen.covers.take().or_else(|| covers.into_iter().next());
+        }
+    }
+    Ok(false)
+}
+
 /// Fetch and check the cosign signature for `manifest_digest`.
 fn verify_cosign(
     r: &OciRef,
@@ -401,22 +547,28 @@ fn verify_cosign(
     token: &mut Option<String>,
     creds: Option<&str>,
 ) -> Result<(), String> {
+    let mut seen = Candidates::default();
+    if verify_cosign_bundles(r, manifest_digest, key, token, creds, &mut seen)? {
+        return Ok(());
+    }
     let tag = format!("{}.sig", manifest_digest.replace(':', "-"));
     let path = format!("/v2/{}/manifests/{tag}", r.repo);
     let accept = "application/vnd.oci.image.manifest.v1+json, \
                   application/vnd.docker.distribution.manifest.v2+json";
     let resp = get_with_auth(r, &path, accept, token, creds)?;
     if !resp.is_success() {
+        if seen.tried > 0 {
+            return Err(no_signature_verifies(manifest_digest, &seen));
+        }
         return Err(format!(
-            "oci: no cosign signature for {manifest_digest} ({tag}: HTTP {}) — a key is \
-             configured, so an unsigned artifact is refused",
+            "oci: no cosign signature for {manifest_digest} (no signature bundle refers to \
+             it; {tag}: HTTP {}) — a key is configured, so an unsigned artifact is refused",
             resp.status
         ));
     }
     let m: Value = serde_json::from_slice(&resp.body)
         .map_err(|e| format!("oci: cosign manifest is not JSON: {e}"))?;
     let layers = m["layers"].as_array().cloned().unwrap_or_default();
-    let mut tried = 0;
     for layer in &layers {
         if layer["mediaType"].as_str() != Some(COSIGN_PAYLOAD_TYPE) {
             continue;
@@ -430,7 +582,7 @@ fn verify_cosign(
         let Some(digest) = layer["digest"].as_str() else {
             continue;
         };
-        tried += 1;
+        seen.tried += 1;
         let blob = get_blob(r, &format!("/v2/{}/blobs/{digest}", r.repo), token, creds)?;
         // The blob is the signed payload: check it hashes to what the manifest
         // says before trusting a signature over it.
@@ -447,18 +599,24 @@ fn verify_cosign(
         // same publisher signed.
         match cosign_payload_digest(&blob).as_deref() {
             Some(d) if d == manifest_digest => return Ok(()),
-            Some(d) => {
-                return Err(format!(
-                    "oci: the cosign signature covers {d}, not {manifest_digest} — refused"
-                ));
-            }
+            Some(d) => seen.covers = Some(d.to_string()),
             None => continue,
         }
     }
-    Err(format!(
-        "oci: no cosign signature over {manifest_digest} verifies against the configured \
-         key ({tried} candidate signature(s))"
-    ))
+    Err(no_signature_verifies(manifest_digest, &seen))
+}
+
+/// The refusal when there are signatures and none is the key's over this
+/// artifact.
+fn no_signature_verifies(manifest_digest: &str, seen: &Candidates) -> String {
+    match &seen.covers {
+        Some(d) => format!("oci: the cosign signature covers {d}, not {manifest_digest} — refused"),
+        None => format!(
+            "oci: no cosign signature over {manifest_digest} verifies against the configured \
+             key ({} candidate signature(s))",
+            seen.tried
+        ),
+    }
 }
 
 /// GET with bearer auth, running the Distribution token dance once on a 401:
@@ -763,6 +921,28 @@ mod cosign_tests {
                      "type":"cosign container image signature"},"optional":null}"#;
         assert_eq!(cosign_payload_digest(p).as_deref(), Some("sha256:deadbeef"));
         assert_eq!(cosign_payload_digest(b"not json"), None);
+    }
+
+    /// What cosign 3.1.6 wrote, read as it is (tests/fixtures/README.md): the
+    /// signature covers the digest that was signed, and nothing for another
+    /// key or an envelope that was changed.
+    #[test]
+    fn a_bundle_from_cosign_3_covers_the_digest_it_signed() {
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/cosign");
+        let key = load_cosign_key(&format!("{fixtures}/p256.pub")).unwrap();
+        let bundle = std::fs::read(format!("{fixtures}/p256.sigstore.json")).unwrap();
+        let digest = "sha256:fddfb5b31df596f0a547c1107696376e78230b37d2c90db77d61522b19ee57d5";
+        assert_eq!(bundle_covers(&key, &bundle), [digest]);
+
+        let (_, point) = p256();
+        assert!(bundle_covers(&CosignKey::P256(point), &bundle).is_empty());
+
+        // The payload type is signed too.
+        let text = String::from_utf8(bundle).unwrap();
+        let changed = text.replace("vnd.in-toto+json", "vnd.in-toto+jsan");
+        assert_ne!(changed, text);
+        assert!(bundle_covers(&key, changed.as_bytes()).is_empty());
+        assert!(bundle_covers(&key, b"not json").is_empty());
     }
 
     /// Key loading accepts what `cosign generate-key-pair` writes (a PEM SPKI)

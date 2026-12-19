@@ -5,6 +5,14 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 [Keep a Changelog](https://keepachangelog.com); versions are the released git tags
 (`vX.Y.Z`) and the published image `ghcr.io/agentd-dev/agentd:X.Y.Z`.
 
+## Unreleased
+
+- **`cosign_key` reads what cosign 3 signs.** cosign 3 stores a signature as a
+  Sigstore bundle that refers to the artifact, and agentd looked only for
+  cosign 2's `sha256-….sig` tag: an instruction or prompt artifact signed with
+  cosign 3 was refused as unsigned. agentd now reads both. With cosign 3, sign
+  with a P-256 key; Ed25519 bundles are not accepted.
+
 ## v1.36.0
 
 - **Breaking for Rust embedders: agentd is one crate.** `agentd-core`,

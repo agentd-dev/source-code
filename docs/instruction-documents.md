@@ -616,9 +616,13 @@ oci:
 
 agentd fetches the signature cosign stores beside the artifact, verifies it
 against the key (PEM, ECDSA P-256 or Ed25519), and checks that the signed
-payload names the manifest it pulled. An unsigned artifact, or a signature
-over another artifact, is refused, at load and on every re-pull. Only
-public-key cosign is supported; keyless verification is not. The same
+payload names the manifest it pulled. It reads what cosign 3 stores and what
+cosign 2 stores. With cosign 3, sign with a P-256 key, the kind
+`cosign generate-key-pair` makes: its Ed25519 signatures are not accepted. An
+unsigned artifact, or a signature over another artifact, is refused, at load
+and on every re-pull. agentd checks the signature alone, not an entry in a
+transparency log. Only public-key cosign is supported; keyless verification is
+not. The same
 `oci: {ref, cosign_key}` works for `agent.prompt` and a subagent template's
 instruction.
 

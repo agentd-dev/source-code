@@ -29,11 +29,12 @@ rust_library(
         exclude = ["src/main.rs"],
     ),
     aliases = aliases(),
-    # #[path] modules and include_str! files from agentd-core's tree.
+    # #[path] modules and include_str! files from agentd's tree.
     compile_data = [
-        "//libs/core:embedded",
-        "//libs/core:srcs",
+        "//apps/agentd:embedded",
+        "//apps/agentd:srcs",
     ],
+    crate_features = ["tls"],
     crate_root = "src/lib.rs",
     edition = "2024",
     # The harness finds its TLS fixtures from CARGO_MANIFEST_DIR at run
@@ -44,7 +45,7 @@ rust_library(
         "CARGO_MANIFEST_DIR": "e2e/conformance",
     },
     proc_macro_deps = all_crate_deps(proc_macro = True),
-    deps = ["//libs/net"] + all_crate_deps(normal = True),
+    deps = all_crate_deps(normal = True),
 )
 
 rust_binary(
@@ -59,20 +60,20 @@ rust_binary(
 
 CONFORMANCE_DATA = [
     "//apps/agentd",
-    "//libs/core:all_files",
-    "//libs/net:all_files",
+    "//apps/agentd:all_files",
 ]
 
 rust_test(
     name = "unit",
     size = "medium",
     crate = ":agentd_conformance",
+    crate_features = ["tls"],
     # The unit tests hold CONFORMANCE.md and the README to the checks.
     compile_data = [
         "README.md",
         "//:CONFORMANCE.md",
-        "//libs/core:embedded",
-        "//libs/core:srcs",
+        "//apps/agentd:embedded",
+        "//apps/agentd:srcs",
     ],
     data = CONFORMANCE_DATA,
     env = {"AGENTD_CONFORMANCE_BIN": "$(rootpath //apps/agentd)"},

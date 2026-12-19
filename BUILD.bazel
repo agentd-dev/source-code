@@ -1,4 +1,4 @@
-# The workspace root. Crates are packages of their own (libs/*, apps/agentd,
+# The workspace root. Crates are packages of their own (apps/agentd,
 # e2e/conformance); everything else the tests read lives in this package.
 
 package(default_visibility = ["//visibility:public"])

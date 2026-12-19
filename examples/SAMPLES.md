@@ -331,7 +331,7 @@ redacted (`***`) in all agentd output, including panic messages.
 ## Flag reference (used by these samples)
 
 Most flags below are aliases in the `ALIASES` table in
-`libs/core/src/config/settings/mod.rs`, which maps each spelling onto a config
+`apps/agentd/src/config/settings/mod.rs`, which maps each spelling onto a config
 path; `--config`/`-c` is parsed by hand instead, because the file layer has already
 consumed it by the time the flag layer runs. Run `agentd --help` for the current
 list. Anything env-settable (12-factor) is shown with its env var; every one is

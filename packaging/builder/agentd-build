@@ -106,7 +106,7 @@ table() {
 }
 
 # agentd-cli's [features] as `name feature…` lines: each feature with the
-# features of agentd-cli it turns on (not the `agentd/…` it forwards).
+# features of agentd-cli it turns on (not what it turns on in a dependency).
 graph() {
 	manifest=$src/apps/agentd/Cargo.toml
 	[ -r "$manifest" ] || fail "no agentd-cli manifest at $manifest"

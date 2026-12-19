@@ -1,5 +1,5 @@
 // Graph validation for the editor — a faithful port of the checks the runtime
-// runs in `parse_workflow` / `validate_graph` (libs/core/src/engine/model.rs).
+// runs in `parse_workflow` / `validate_graph` (apps/agentd/src/engine/model.rs).
 //
 // The point of porting rather than approximating: a graph the editor calls
 // valid must be a graph `agentd --validate-config` also calls valid. Every rule

@@ -403,7 +403,7 @@ without a version signal, so agentd follows one revision until it is
 deliberately re-pinned. The
 draft's specification, Operations extension and guides pages and the 19 JSON
 Schemas of its Company kit are vendored, verbatim, under
-[`libs/core/tests/companies/vendor/`](libs/core/tests/companies/vendor),
+[`apps/agentd/tests/companies/vendor/`](apps/agentd/tests/companies/vendor),
 with the `PIN` that names the commit and the Apache-2.0 licence they are
 published under. A drift test compares them, byte for byte, with a checkout of
 that commit, which CI makes.

@@ -202,7 +202,7 @@ release set's three newest features add, measured on 2026-10-23 when
 | Container image | `FROM scratch` plus the binary, `LICENSE` and `NOTICE` | the repository's `Dockerfile` |
 | Idle daemon | 1 thread, 9.3 MiB resident, 1 CPU tick (10 ms) in 6 s | v1.18.0 x86_64 release binary, one `schedule` workflow, `file` store, no MCP server or listener |
 | Start-up | about 7 ms for `agentd --version`, against 0.5 ms for `/bin/true` | v1.18.0 x86_64 release binary, 16-core x86_64 host, averaged over 200 runs |
-| Crates resolved | 82 with no default features, 89 by default, 193 for the release feature set | v1.21.0, `cargo tree -p agentd-cli -e normal --prefix none` over the committed `Cargo.lock` |
+| Crates resolved | 83 with no default features, 92 by default, 203 for the release feature set | after v1.35.0, `cargo tree -p agentd-cli -e normal --prefix none` over the committed `Cargo.lock` |
 | Source | about 170,000 lines in `crates/*/src`, 141,000 of them in the engine | v1.18.0, `wc -l`, inline test modules included |
 
 How to read them:
@@ -213,9 +213,9 @@ How to read them:
   width of the build-time graph.
 - **The crate counts** are unique package names, each counted once however
   many versions or paths reach it; `-e normal` drops build and dev
-  dependencies because neither is linked into the binary. Subtract the five
-  workspace crates for the external count (77, 84, 188). The jump from 89 to
-  193 is the A2A stack, the CEL interpreter and the secp256k1 and Keccak-256
+  dependencies because neither is linked into the binary. Subtract one,
+  agentd itself, for the external count (82, 91, 202). The jump from 92 to
+  203 is the A2A stack, the CEL interpreter and the secp256k1 and Keccak-256
   that `x402` needs (`k256`, `sha3` and the RustCrypto crates under them):
   the release set's other features add no crate at all, and the five others
   that need cryptography (`aauth`, `sign`, `oci`, `companies`, `xaa`) reuse
@@ -238,14 +238,14 @@ for the release graph.
 
 - **Compile times.** LTO, one codegen unit and `opt-level = "z"` are right
   for a shipped appliance and wrong for a fast edit loop. CI compounds it: 18
-  feature combinations, clippy and tests for two crates each, because
+  feature combinations, clippy and tests for each, because
   `--all-features` hides a feature that is broken on its own.
 - **You own the hand-written code forever.** The YAML reader is a subset;
   the cron parser is five-field UTC only and finds the next firing by
   stepping a minute at a time for up to four years. Each is a specification
   revision you handle yourself and a bug nobody else reports.
-- **`unsafe` is quarantined, not absent.** There is none in `agentd-net`
-  or `agentd-mcp`, and the instruction.md SDK forbids it. In the engine, 72 `unsafe` blocks in
+- **`unsafe` is quarantined, not absent.** There is none in the transport (`net`)
+  or the MCP client, and the instruction.md SDK forbids it. In the engine, 72 `unsafe` blocks in
   21 files at v1.18.0, test modules included: libc calls for signals,
   spawning, reaping, killing, cgroups, file locks, `statvfs` and terminal
   handling, plus environment changes in tests, which edition 2024 made

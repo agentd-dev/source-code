@@ -32,9 +32,16 @@ serde_json = "1"
 libc = "0.2"
 # The `companies` family acts as a Personal Agent toward the fake Company: it
 # signs ES256 assertions and DPoP Proofs (`ring`) and speaks HTTPS, as client
-# and as the server of its own client metadata document (`agentd-net`'s TLS
-# connect and acceptor, the transport only). Both are already in the
+# and as the server of its own client metadata document (agentd's `net` module,
+# compiled from its source and not linked: TLS
+# connect and acceptor, the transport only). All are already in the
 # workspace's graph — no new crate — and the protocol itself, every JWT,
 # proof and request, is written here from the draft, not taken from agentd.
 ring = "0.17"
-net = { package = "agentd-net", path = "../../libs/net", version = "4.0.0", features = ["tls"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "prefer-post-quantum", "tls12", "logging"] }
+webpki-roots = { version = "1" }
+
+[features]
+default = ["tls"]
+# Read by the `net` module's own `cfg`s (src/lib.rs); the suite always has TLS.
+tls = []

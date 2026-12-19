@@ -58,7 +58,7 @@ const RULES: &[Rule] = &[
 
 #[test]
 fn spec_codes_are_not_reused_for_auth() {
-    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../libs/core");
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     for dir in SCANNED {
         let before = files.len();
@@ -69,7 +69,7 @@ fn spec_codes_are_not_reused_for_auth() {
     let mut found = Vec::new();
     for file in &files {
         let src = std::fs::read_to_string(file).expect("read source");
-        let shown = file.strip_prefix(&crate_dir).unwrap_or(file).display();
+        let shown = file.strip_prefix(crate_dir).unwrap_or(file).display();
         for v in violations(&src) {
             found.push(format!("{shown}:{v}"));
         }

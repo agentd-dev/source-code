@@ -16,6 +16,4 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
-agentd-core = { path = "../../../libs/core", default-features = false, features = ["a2a", "aauth", "cel", "companies", "config-watch", "cron", "decrypt", "exec", "hot-reload", "internal-mocks", "mcp-events", "metrics", "mock-models", "oauth", "oci", "otel", "sign", "tls", "wimse", "x402", "xaa"] }
-agentd-mcp = { path = "../../../libs/mcp", default-features = false, features = ["tls"] }
-agentd-net = { path = "../../../libs/net", default-features = false, features = ["tls"] }
+agentd-cli = { path = "../../../apps/agentd", default-features = false, features = ["a2a", "aauth", "cel", "companies", "config-watch", "cron", "decrypt", "exec", "hot-reload", "internal-mocks", "mcp-events", "metrics", "mock-models", "oauth", "oci", "otel", "sign", "tls", "wimse", "x402", "xaa"] }

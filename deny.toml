@@ -70,10 +70,7 @@ allow = [
 # than allowed — an allow-list entry would let an AGPL dependency in unseen.
 # instruction-md (the instruction.md SDK) is MIT OR Apache-2.0 and needs no exception.
 exceptions = [
-    { allow = ["AGPL-3.0-only"], crate = "agentd-core" },
     { allow = ["AGPL-3.0-only"], crate = "agentd-cli" },
-    { allow = ["AGPL-3.0-only"], crate = "agentd-mcp" },
-    { allow = ["AGPL-3.0-only"], crate = "agentd-net" },
     { allow = ["AGPL-3.0-only"], crate = "agentd-conformance" },
     { allow = ["AGPL-3.0-only"], crate = "agentd-bazel-features" },
 ]

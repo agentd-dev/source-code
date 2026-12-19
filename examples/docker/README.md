@@ -27,8 +27,7 @@ docker build -f examples/docker/Dockerfile \
   --build-arg FEATURES=a2a,cron,metrics,otel -t agentd:full .
 ```
 
-Feature flags map to the crate's `[features]` (see `apps/agentd/Cargo.toml`,
-which forwards 1:1 to `libs/core/Cargo.toml`): `tls` (rustls+ring, bundled roots
+Feature flags map to the crate's `[features]` (see `apps/agentd/Cargo.toml`): `tls` (rustls+ring, bundled roots
 — **on by default**, it is the transport), `a2a`, `cron`, `metrics`, `otel`,
 `hot-reload`, `config-watch`, `cel`, `aauth`, `sign`, `oci`, `decrypt`, `oauth`,
 `exec`. The workflow engine is not among them: it compiles unconditionally.
@@ -50,8 +49,8 @@ docker run --rm \
 
 `AGENTD_INTELLIGENCE_TOKEN` is a secret — it is **never** logged and is
 redacted in any debug output (the `Secret` newtype's `Debug` writes `***` —
-`libs/core/src/config/settings/mod.rs`; resolution never touches a log line —
-`libs/core/src/sec/secret.rs`). Pass it via
+`apps/agentd/src/config/settings/mod.rs`; resolution never touches a log line —
+`apps/agentd/src/sec/secret.rs`). Pass it via
 env or `--intelligence-token`, never via a config file.
 
 The default image (no `FEATURES`) already keeps TLS out — point it at a

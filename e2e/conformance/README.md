@@ -5,7 +5,7 @@ a binary plus the specifications it serves — A2A / JSON-RPC 2.0, the OAuth RFC
 the Personal Agent Protocol draft — and the documented exit-code table. It
 never links the agentd library, so it catches real protocol/behaviour
 regressions instead of agreeing with the implementation's own types; it uses
-`agentd-net` for HTTPS and `ring` for P-256 signatures, the transport and the
+agentd's `net` module (compiled from its source, no engine code) for HTTPS and `ring` for P-256 signatures, the transport and the
 cryptography, and writes every protocol message itself.
 
 Each check drives the real binary (built on demand with

@@ -437,7 +437,7 @@ export const DOCS = [
     "title": "Embed agentd in Rust",
     "group": "guides",
     "section": "integrate",
-    "blurb": "Build your own binary on agentd-core, with tools written in Rust."
+    "blurb": "Build your own binary on agentd's library, with tools written in Rust."
   },
   {
     "slug": "act-at-companies",

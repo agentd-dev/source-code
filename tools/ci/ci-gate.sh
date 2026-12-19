@@ -56,15 +56,13 @@ cargo fmt --all --check || fail=1
 step "clippy (workspace, all features)"
 cargo clippy --workspace --all-targets --all-features -- -D warnings || fail=1
 
-step "clippy matrix (${#ROWS[@]} rows x 2 crates)"
+step "clippy matrix (${#ROWS[@]} rows)"
 for F in "${ROWS[@]}"; do
-  for P in agentd-core agentd-cli; do
-    if ! cargo clippy -p "$P" --all-targets $F -- -D warnings >/tmp/ci-gate.log 2>&1; then
-      echo "  FAIL  $P  ${F:-<default>}"
-      grep -m3 -E '^error' /tmp/ci-gate.log | sed 's/^/        /'
-      fail=1
-    fi
-  done
+  if ! cargo clippy -p agentd-cli --all-targets $F -- -D warnings >/tmp/ci-gate.log 2>&1; then
+    echo "  FAIL  ${F:-<default>}"
+    grep -m3 -E '^error' /tmp/ci-gate.log | sed 's/^/        /'
+    fail=1
+  fi
 done
 [ $fail -eq 0 ] && echo "  all rows clean"
 
@@ -158,50 +156,26 @@ if [ "${1:-}" != "quick" ]; then
     export COMPANIES_DRAFT_REPO="$draft_tree"
     echo "  draft $draft_sha from $draft_clone"
     against=$draft_sha
-    drift agentd-core companies the_vendored_draft_matches_upstream_when_present
+    drift agentd-cli companies the_vendored_draft_matches_upstream_when_present
   fi
 
   step "test (workspace, all features)"
   cargo test --workspace --all-features --no-fail-fast || fail=1
 
 
-  # A release publishes agentd-net, agentd-mcp, agentd-core and agentd-cli to
-  # crates.io. `cargo publish` refuses a crate whose path dependency is not
-  # itself published, and that refusal arrives at TAG time — after the binaries
-  # and the container are built — where it is most expensive. Prove it now.
-  step "the release's crates can be published"
-  # Mirror release.yml: a version already on the index is what a release
-  # SKIPS, and dry-running it compares the working tree against bytes that
-  # were frozen at that version — noise, not signal. Only an unpublished
-  # version is a real question, and that is exactly the state a release is in
-  # once it bumps.
-  #
-  # The unpublished crates are dry-run TOGETHER, in one `cargo publish`: cargo
-  # then resolves a dependency on a sibling that is also unpublished (cli on
-  # core, core on mcp, mcp on net) from the packages it just built instead of
-  # from the index, so every crate the release will upload is packaged and
-  # verified here — none has to wait until its dependency is on crates.io.
-  pending=()
-  for c in agentd-net agentd-mcp agentd-core agentd-cli; do
-    v=$(cargo metadata --no-deps --format-version 1 2>/dev/null \
-        | python3 -c "import json,sys;print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name']=='$c'))")
-    if [ "$(curl -s -o /dev/null -w '%{http_code}' -A 'agentd-ci-gate' \
-            "https://crates.io/api/v1/crates/$c/$v")" = "200" ]; then
-      echo "  --    $c $v already on crates.io (a release skips it)"
-    else
-      pending+=("$c")
-    fi
-  done
-  if [ ${#pending[@]} -gt 0 ]; then
-    args=()
-    for c in "${pending[@]}"; do args+=(-p "$c"); done
-    if cargo publish --dry-run --allow-dirty "${args[@]}" >/tmp/ci-gate-pub.log 2>&1; then
-      echo "  ok    ${pending[*]} (packaged and verified together)"
-    else
-      echo "  FAIL  ${pending[*]}"
-      grep -m6 -E '^(error|  )' /tmp/ci-gate-pub.log | sed 's/^/        /'
-      fail=1
-    fi
+  # The release publishes agentd-cli to crates.io. A package that lacks a file
+  # it reads, or names a path dependency, is refused at release time, after the
+  # binaries and the container are built, where it is most expensive. Prove now
+  # that it packages and builds from its own package.
+  step "the release's crate can be published"
+  # A version already on the index is frozen: dry-running it says nothing about
+  # this tree beyond "it packages", so the result is the same question either way.
+  if cargo publish --dry-run --allow-dirty -p agentd-cli >/tmp/ci-gate-pub.log 2>&1; then
+    echo "  ok    agentd-cli (packaged and verified)"
+  else
+    echo "  FAIL  agentd-cli"
+    grep -m6 -E '^(error|  )' /tmp/ci-gate-pub.log | sed 's/^/        /'
+    fail=1
   fi
 
   step "published schemas are current"

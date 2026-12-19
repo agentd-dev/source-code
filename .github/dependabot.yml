@@ -25,7 +25,7 @@ updates:
         update-types: [minor, patch]
     ignore:
       # rmcp's streamable HTTP client takes sse-stream 0.2's types, and agentd's
-      # transport (libs/mcp/src/rmcp_transport.rs) hands it those. Move when rmcp does.
+      # transport (apps/agentd/src/mcp/rmcp_transport.rs) hands it those. Move when rmcp does.
       - dependency-name: sse-stream
         versions: [">=0.3"]
 

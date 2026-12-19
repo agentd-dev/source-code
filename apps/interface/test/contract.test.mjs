@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // MONOREPO-ONLY: this test reads what agentd.dev publishes for each extension
 // URI (apps/site/lib/extensions.json, apps/site/public/a2a/…) and the daemon's Rust
-// constants (libs/core/src/runtime/surface/ext.rs), neither of which the
+// constants (apps/agentd/src/runtime/surface/ext.rs), neither of which the
 // npm package ships. It runs wherever `npm test` runs — inside the agentd tree.
 //
 // The client and the daemon ship separately, so what holds them together has

@@ -3,7 +3,7 @@
 //! not choose: an A2A push target a peer registered, and the `url` of an `http`
 //! workflow node a model (or a workflow author) filled in.
 //!
-//! `libs/net/tests/ssrf_rebinding.rs` proves the primitive. This file proves
+//! `tests/net_ssrf_rebinding.rs` proves the primitive. This file proves
 //! the thing that actually ships: that the callers *use* it. A classifier that
 //! nobody composes is decorative, and the composition it must never be given —
 //! `ssrf::guard_host(host)` followed by `http::connect_tcp(host)` — is two
@@ -464,14 +464,8 @@ fn the_guarded_surfaces_dial_the_vetted_addresses_and_not_the_name() {
     // it — this class of hole is never a broken classifier, it is a socket that
     // never went through one.
     for path in [
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../libs/core/src/a2a/push.rs"
-        ),
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../libs/core/src/runtime/http_node.rs"
-        ),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/src/a2a/push.rs"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/src/runtime/http_node.rs"),
     ] {
         let code = code_of(path);
         assert!(

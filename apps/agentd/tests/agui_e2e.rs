@@ -240,7 +240,7 @@ fn post(addr: &str, input: &Value, bearer: Option<&str>) -> Reply {
 fn schema() -> Value {
     let raw = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../libs/core/tests/ag-ui/vendor/schema.json"
+        "/tests/ag-ui/vendor/schema.json"
     ))
     .expect("the vendored AG-UI 1.0 schema");
     verify::closed_schema(&serde_json::from_str(&raw).unwrap())

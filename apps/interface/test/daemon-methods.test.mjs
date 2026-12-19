@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // MONOREPO-ONLY: this test reads the daemon's Rust sources from the
-// repository (libs/core/src/runtime/surface/), which the npm package
+// repository (apps/agentd/src/runtime/surface/), which the npm package
 // does not ship. It runs wherever `npm test` runs — inside the agentd tree.
 //
 // CORE_METHODS (a2a.ts) is the client's list of the A2A 1.0 methods. The

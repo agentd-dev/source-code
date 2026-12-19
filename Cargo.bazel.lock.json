@@ -1,5 +1,5 @@
 {
-  "checksum": "0efe2498e1136e88b771e16079be46ddd29045e756b5b5f65f21a8ad1365d07a",
+  "checksum": "b515c38aabf24d6e1f205491553cf3a6310350b2e4f81d9333c5478f011d2538",
   "conditions": {
     "aarch64-pc-windows-gnullvm": [],
     "aarch64-unknown-linux-gnu": [
@@ -472,104 +472,22 @@
       "version": "0.0.0"
     },
     "agentd-cli 1.35.0": {
-      "build_script_attrs": {},
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "tls"
-        ],
-        "deps": {
-          "common": [
-            {
-              "id": "serde_json 1.0.157",
-              "target": "serde_json"
-            }
-          ],
-          "selects": {
-            "cfg(unix)": [
-              {
-                "id": "libc 0.2.191",
-                "target": "libc"
-              }
-            ]
-          }
-        },
-        "deps_dev": [
+      "build_script_attrs": {
+        "link_deps": [
           {
-            "id": "instruction-md 0.6.1",
-            "target": "instruction_md"
+            "id": "aws-lc-rs 1.20.0",
+            "target": "aws_lc_rs"
+          },
+          {
+            "id": "aws-lc-sys 0.48.0",
+            "target": "aws_lc_sys"
           },
           {
             "id": "ring 0.17.14",
             "target": "ring"
-          },
-          {
-            "id": "rustls 0.23.49",
-            "target": "rustls"
-          },
-          {
-            "id": "tempfile 3.27.0",
-            "target": "tempfile"
           }
-        ],
-        "edition": "2024",
-        "extra_deps": [
-          ":build_script_build"
         ]
       },
-      "license": "AGPL-3.0-only",
-      "license_ids": [
-        "AGPL-3.0"
-      ],
-      "name": "agentd-cli",
-      "package_url": "https://github.com/agentd-dev/source-code",
-      "repository": null,
-      "targets": [
-        {
-          "BuildScript": {
-            "crate_name": "build_script_build",
-            "crate_root": "build.rs"
-          }
-        }
-      ],
-      "version": "1.35.0"
-    },
-    "agentd-conformance 1.8.0": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "libc 0.2.191",
-            "target": "libc"
-          },
-          {
-            "id": "ring 0.17.14",
-            "target": "ring"
-          },
-          {
-            "id": "serde_json 1.0.157",
-            "target": "serde_json"
-          }
-        ],
-        "edition": "2024"
-      },
-      "library_target_name": "agentd_conformance",
-      "license": "AGPL-3.0-only",
-      "license_ids": [
-        "AGPL-3.0"
-      ],
-      "name": "agentd-conformance",
-      "repository": null,
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "agentd_conformance",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.8.0"
-    },
-    "agentd-core 1.35.0": {
       "common_attrs": {
         "crate_features": [
           "a2a",
@@ -636,8 +554,16 @@
               "target": "chrono"
             },
             {
+              "id": "futures 0.3.34",
+              "target": "futures"
+            },
+            {
               "id": "futures-util 0.3.34",
               "target": "futures_util"
+            },
+            {
+              "id": "http 1.6.0",
+              "target": "http"
             },
             {
               "id": "hyper 1.13.1",
@@ -668,6 +594,14 @@
               "target": "ring"
             },
             {
+              "id": "rmcp 3.15.0",
+              "target": "rmcp"
+            },
+            {
+              "id": "rustls 0.23.49",
+              "target": "rustls"
+            },
+            {
               "id": "serde 1.0.230",
               "target": "serde"
             },
@@ -678,6 +612,14 @@
             {
               "id": "sha3 0.12.0",
               "target": "sha3"
+            },
+            {
+              "id": "sse-stream 0.2.6",
+              "target": "sse_stream"
+            },
+            {
+              "id": "thiserror 2.0.21",
+              "target": "thiserror"
             },
             {
               "id": "tokio 1.54.2",
@@ -702,6 +644,10 @@
             {
               "id": "tower 0.5.3",
               "target": "tower"
+            },
+            {
+              "id": "webpki-roots 1.0.12",
+              "target": "webpki_roots"
             }
           ],
           "selects": {
@@ -720,6 +666,9 @@
           }
         ],
         "edition": "2024",
+        "extra_deps": [
+          ":build_script_build"
+        ],
         "proc_macro_deps": [
           {
             "id": "async-trait 0.1.92",
@@ -732,7 +681,7 @@
       "license_ids": [
         "AGPL-3.0"
       ],
-      "name": "agentd-core",
+      "name": "agentd-cli",
       "package_url": "https://github.com/agentd-dev/source-code",
       "repository": null,
       "targets": [
@@ -741,11 +690,17 @@
             "crate_name": "agentd",
             "crate_root": "src/lib.rs"
           }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
         }
       ],
       "version": "1.35.0"
     },
-    "agentd-mcp 6.0.0": {
+    "agentd-conformance 1.8.0": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -753,72 +708,20 @@
         ],
         "deps": [
           {
-            "id": "futures 0.3.34",
-            "target": "futures"
+            "id": "libc 0.2.191",
+            "target": "libc"
           },
           {
-            "id": "http 1.6.0",
-            "target": "http"
+            "id": "ring 0.17.14",
+            "target": "ring"
           },
           {
-            "id": "rmcp 3.15.0",
-            "target": "rmcp"
-          },
-          {
-            "id": "serde 1.0.230",
-            "target": "serde"
+            "id": "rustls 0.23.49",
+            "target": "rustls"
           },
           {
             "id": "serde_json 1.0.157",
             "target": "serde_json"
-          },
-          {
-            "id": "sse-stream 0.2.6",
-            "target": "sse_stream"
-          },
-          {
-            "id": "thiserror 2.0.21",
-            "target": "thiserror"
-          },
-          {
-            "id": "tokio 1.54.2",
-            "target": "tokio"
-          },
-          {
-            "id": "tokio-stream 0.1.19",
-            "target": "tokio_stream"
-          }
-        ],
-        "edition": "2024"
-      },
-      "library_target_name": "mcp",
-      "license": "AGPL-3.0-only",
-      "license_ids": [
-        "AGPL-3.0"
-      ],
-      "name": "agentd-mcp",
-      "package_url": "https://github.com/agentd-dev/source-code",
-      "repository": null,
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "mcp",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "6.0.0"
-    },
-    "agentd-net 4.1.0": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "tls"
-        ],
-        "deps": [
-          {
-            "id": "rustls 0.23.49",
-            "target": "rustls"
           },
           {
             "id": "webpki-roots 1.0.12",
@@ -827,23 +730,22 @@
         ],
         "edition": "2024"
       },
-      "library_target_name": "net",
+      "library_target_name": "agentd_conformance",
       "license": "AGPL-3.0-only",
       "license_ids": [
         "AGPL-3.0"
       ],
-      "name": "agentd-net",
-      "package_url": "https://github.com/agentd-dev/source-code",
+      "name": "agentd-conformance",
       "repository": null,
       "targets": [
         {
           "Library": {
-            "crate_name": "net",
+            "crate_name": "agentd_conformance",
             "crate_root": "src/lib.rs"
           }
         }
       ],
-      "version": "4.1.0"
+      "version": "1.8.0"
     },
     "aho-corasick 1.1.4": {
       "common_attrs": {
@@ -15181,9 +15083,6 @@
   "workspace_members": {
     "agentd-bazel-features 0.0.0": "tools/bazel/features",
     "agentd-cli 1.35.0": "apps/agentd",
-    "agentd-conformance 1.8.0": "e2e/conformance",
-    "agentd-core 1.35.0": "libs/core",
-    "agentd-mcp 6.0.0": "libs/mcp",
-    "agentd-net 4.1.0": "libs/net"
+    "agentd-conformance 1.8.0": "e2e/conformance"
   }
 }

@@ -480,7 +480,7 @@ fn run(addr: &str, input: &Value, bearer: &str) -> Vec<Value> {
         .collect();
     let raw = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../libs/core/tests/ag-ui/vendor/schema.json"
+        "/tests/ag-ui/vendor/schema.json"
     ))
     .unwrap();
     let schema = verify::closed_schema(&serde_json::from_str(&raw).unwrap());

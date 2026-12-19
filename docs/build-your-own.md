@@ -637,11 +637,11 @@ in the builder image, or with `cross` for the
 `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` targets as the
 release does.
 
-### Embed agentd-core
+### Embed agentd as a library
 
 When you want your own Rust functions as tools the model calls, depend on
-`agentd-core` and build your own binary with the features in your
-`Cargo.toml`. `--build-info` is then yours to answer: `agentd-core` hands it
+`agentd-cli` and build your own binary with the features in your
+`Cargo.toml`. `--build-info` is then yours to answer: the library hands it
 to your binary as `Ask::BuildInfo`, and only your crate knows its features.
 [Embed agentd in Rust](embedding.md) is the guide.
 
@@ -654,7 +654,7 @@ to your binary as `Ask::BuildInfo`, and only your crate knows its features.
 | Repository `Dockerfile` by URL | Docker with BuildKit | yes, with no `--allow` | `--locked`, but it fetches | features | no | about five minutes, all of it a compile |
 | `cargo install` | Rust 1.96, a C compiler | no | `--locked`, but it fetches | features | no | about four minutes |
 | `cargo build` of a checkout | Rust 1.96, a C compiler | no | `--locked`; offline once vendored | features, and what you export | no | about four minutes |
-| Embedding `agentd-core` | Rust 1.96, a C compiler | no | your build's | what your binary reports | no | your build's |
+| Embedding the library | Rust 1.96, a C compiler | no | your build's | what your binary reports | no | your build's |
 
 The times are for a build with `cel`, `cron`, `metrics` and `mock-models` on
 a 16-core amd64 host. The builder image, the allow-list of the repository's
@@ -722,4 +722,4 @@ does not answer `--build-info`.
   Kubernetes.
 - [Harden a deployment](harden.md): the configuration side of a small
   attack surface.
-- [Embed agentd in Rust](embedding.md): your own binary on `agentd-core`.
+- [Embed agentd in Rust](embedding.md): your own binary on agentd's library.

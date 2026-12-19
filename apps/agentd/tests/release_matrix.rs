@@ -342,8 +342,8 @@ const DRIFT_TESTS: &[(&str, &str, &str)] = &[
         "the_vendored_schema_matches_upstream_when_present",
     ),
     (
-        "agentd-core",
-        "libs/core/tests/companies.rs",
+        "agentd-cli",
+        "apps/agentd/tests/companies.rs",
         "the_vendored_draft_matches_upstream_when_present",
     ),
 ];
@@ -528,7 +528,7 @@ fn the_supply_chain_gate_runs_in_ci_and_locally() {
         .map(|m| m.trim().trim_matches('"').to_string())
         .filter(|m| !m.is_empty())
         .collect();
-    assert!(members.len() > 3, "members parsed as {members:?}");
+    assert!(members.len() > 2, "members parsed as {members:?}");
     let package = |manifest: &str, key: &str| -> String {
         manifest
             .lines()
@@ -720,8 +720,7 @@ fn features_named(text: &str) -> Vec<(usize, String)> {
 /// left alone.
 #[test]
 fn every_feature_a_reader_is_told_to_pass_exists() {
-    let mut known = declared_features("Cargo.toml");
-    known.extend(declared_features("../../libs/core/Cargo.toml"));
+    let known = declared_features("Cargo.toml");
     assert!(
         known.iter().any(|f| f == "a2a"),
         "features parsed as {known:?}"
@@ -752,7 +751,6 @@ fn every_feature_a_reader_is_told_to_pass_exists() {
         "examples",
         "tools",
         "packaging",
-        "libs",
         "apps/agentd",
         "e2e",
         ".github",
@@ -816,7 +814,7 @@ fn the_feature_scan_reads_each_spelling() {
 
 /// Bazel builds and tests agentd with every feature. crate_universe resolves
 /// the workspace with each member's default features, so the
-/// `agentd-bazel-features` member asks for every feature of agentd-core,
+/// `agentd-bazel-features` member asks for every feature of agentd-cli,
 /// and `tools/bazel/defs.bzl` compiles the crates with the same list. A
 /// feature missing from either would leave its optional dependencies out of
 /// the Bazel graph or its code out of the Bazel tests, unseen.
@@ -824,7 +822,7 @@ fn the_feature_scan_reads_each_spelling() {
 fn bazel_builds_every_feature_there_is() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
-    let mut declared: Vec<String> = declared_features("../../libs/core/Cargo.toml")
+    let mut declared: Vec<String> = declared_features("Cargo.toml")
         .into_iter()
         .filter(|f| f != "default")
         .collect();
@@ -833,13 +831,13 @@ fn bazel_builds_every_feature_there_is() {
     let carrier = read("tools/bazel/features/Cargo.toml");
     let line = carrier
         .lines()
-        .find(|l| l.starts_with("agentd-core = "))
-        .expect("the features crate depends on agentd-core");
+        .find(|l| l.starts_with("agentd-cli = "))
+        .expect("the features crate depends on agentd-cli");
     let mut asked: Vec<String> = line
         .split("features = [")
         .nth(1)
         .and_then(|s| s.split(']').next())
-        .expect("agentd-core's features are listed")
+        .expect("agentd-cli's features are listed")
         .split(',')
         .map(|f| f.trim().trim_matches('"').to_string())
         .filter(|f| !f.is_empty())
@@ -847,7 +845,7 @@ fn bazel_builds_every_feature_there_is() {
     asked.sort();
     assert_eq!(
         asked, declared,
-        "tools/bazel/features/Cargo.toml must ask for every feature of agentd-core"
+        "tools/bazel/features/Cargo.toml must ask for every feature of agentd-cli"
     );
 
     let defs = read("tools/bazel/defs.bzl");
@@ -863,7 +861,7 @@ fn bazel_builds_every_feature_there_is() {
     built.sort();
     assert_eq!(
         built, declared,
-        "tools/bazel/defs.bzl's ALL_FEATURES must be every feature of agentd-core"
+        "tools/bazel/defs.bzl's ALL_FEATURES must be every feature of agentd-cli"
     );
 
     // The release binary Bazel builds has release.yml's features and the
@@ -912,13 +910,7 @@ fn every_bazel_version_is_its_cargo_version() {
             .trim_matches('"')
             .to_string()
     };
-    for krate in [
-        "libs/net",
-        "libs/mcp",
-        "libs/core",
-        "apps/agentd",
-        "e2e/conformance",
-    ] {
+    for krate in ["apps/agentd", "e2e/conformance"] {
         let cargo = value(&read(&format!("{krate}/Cargo.toml")), "version = ");
         let bazel = value(&read(&format!("{krate}/BUILD.bazel")), "VERSION = ");
         assert_eq!(bazel, cargo, "{krate}/BUILD.bazel's VERSION");

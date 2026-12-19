@@ -53,7 +53,7 @@ fn release_features() -> Vec<String> {
 }
 
 /// agentd-cli's `[features]`: each name with the features of agentd-cli it
-/// turns on (the `agentd/…` it forwards aside). `default` is in it.
+/// turns on (what it turns on in a dependency aside). `default` is in it.
 fn feature_graph() -> BTreeMap<String, Vec<String>> {
     let mut out = BTreeMap::new();
     let mut inside = false;

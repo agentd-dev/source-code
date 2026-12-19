@@ -440,7 +440,7 @@ shortened here):
   "store": "file",
   "store_file": { "defaulted": true, "path": "/root/.local/state/agentd/state" },
   "tools": { "disabled": [], "overrides": [] },
-  "version": "1.35.0",
+  "version": "1.36.0",
   "webhooks": null,
   "workflows": []
 }

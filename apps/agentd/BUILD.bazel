@@ -15,7 +15,7 @@ package(default_visibility = ["//visibility:public"])
 
 # The crate's version, as Cargo.toml has it (CARGO_PKG_VERSION).
 # release_matrix.rs holds the two equal.
-VERSION = "1.35.0"
+VERSION = "1.36.0"
 
 exports_files(["Cargo.toml"])
 

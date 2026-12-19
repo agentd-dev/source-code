@@ -5,7 +5,7 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 [Keep a Changelog](https://keepachangelog.com); versions are the released git tags
 (`vX.Y.Z`) and the published image `ghcr.io/agentd-dev/agentd:X.Y.Z`.
 
-## Unreleased
+## v1.36.0
 
 - **Breaking for Rust embedders: agentd is one crate.** `agentd-core`,
   `agentd-mcp` and `agentd-net` are merged into `agentd-cli`, which now has a

@@ -1,5 +1,5 @@
 {
-  "checksum": "a1f940a9c288958262b2f3c4b6a5132bdfd4d49e79cf72fb4d3771b274f2743f",
+  "checksum": "99904f6bba388fee8967ca2a8d302c59371f5d64c1008e82856d0dc9d549e7f7",
   "conditions": {
     "aarch64-pc-windows-gnullvm": [],
     "aarch64-unknown-linux-gnu": [
@@ -471,7 +471,7 @@
       ],
       "version": "0.0.0"
     },
-    "agentd-cli 1.35.0": {
+    "agentd-cli 1.36.0": {
       "build_script_attrs": {
         "link_deps": [
           {
@@ -698,7 +698,7 @@
           }
         }
       ],
-      "version": "1.35.0"
+      "version": "1.36.0"
     },
     "agentd-conformance 1.8.0": {
       "common_attrs": {
@@ -15082,7 +15082,7 @@
   ],
   "workspace_members": {
     "agentd-bazel-features 0.0.0": "tools/bazel/features",
-    "agentd-cli 1.35.0": "apps/agentd",
+    "agentd-cli 1.36.0": "apps/agentd",
     "agentd-conformance 1.8.0": "e2e/conformance"
   }
 }

@@ -245,7 +245,11 @@ export function originOf(url: string): string {
  * `//oauth2/token`.
  */
 export function join(base: string, path: string): string {
-  return `${base.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
+  // Counted, not matched: `/\/+$/` is quadratic in a run of slashes that does
+  // not end the string, and the base can come from a server's metadata.
+  let end = base.length;
+  while (end > 0 && base[end - 1] === '/') end -= 1;
+  return `${base.slice(0, end)}/${path.replace(/^\/+/, '')}`;
 }
 
 /**

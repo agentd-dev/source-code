@@ -153,7 +153,7 @@ jobs:
             type=semver,pattern={{major}}
             type=raw,value=latest
       - id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           # The Dockerfile's `builder` stage is the published builder.
@@ -226,7 +226,7 @@ jobs:
           labels: |
             org.opencontainers.image.title=agentd-builder
       - id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: builder

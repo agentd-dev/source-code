@@ -44,6 +44,9 @@ for t in "${tags[@]}"; do crane tag "$IMAGE@$digest" "$t"; done
 
 cosign sign --yes "$IMAGE@$digest"
 syft scan "registry:$IMAGE@$digest" --quiet -o "spdx-json=$RUNNER_TEMP/sbom.spdx.json"
+# An SBOM that names nothing but the image itself says nothing about it.
+jq -e '.packages | length > 1' "$RUNNER_TEMP/sbom.spdx.json" > /dev/null \
+  || { echo "::error::the SBOM of $IMAGE@$digest lists no packages"; exit 1; }
 cosign attest --yes --predicate "$RUNNER_TEMP/sbom.spdx.json" --type spdxjson "$IMAGE@$digest"
 
 echo "digest=$digest" >> "$GITHUB_OUTPUT"

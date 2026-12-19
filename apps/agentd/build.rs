@@ -38,4 +38,6 @@ fn main() {
         println!("cargo:rerun-if-env-changed={var}");
     }
     println!("cargo:rerun-if-changed=build.rs");
+    // Set by the release build alone (apps/agentd/BUILD.bazel).
+    println!("cargo:rustc-check-cfg=cfg(agentd_dep_list)");
 }

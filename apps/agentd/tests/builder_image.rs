@@ -516,6 +516,7 @@ fn the_release_publishes_the_builder_like_the_image() {
     let publish = read("tools/release/publish-image.sh");
     for needed in [
         "cosign sign --yes \"$IMAGE@$digest\"",
+        "jq -e '.packages | length > 1'",
         "cosign attest --yes ",
         "--type spdxjson \"$IMAGE@$digest\"",
         "crane push \"$tar\" \"$IMAGE:$VERSION-$arch\"",

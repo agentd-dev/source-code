@@ -12,6 +12,12 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   cosign 2's `sha256-….sig` tag: an instruction or prompt artifact signed with
   cosign 3 was refused as unsigned. agentd now reads both. With cosign 3, sign
   with a P-256 key; Ed25519 bundles are not accepted.
+- **The release binaries name the crates in them.** The SBOM of v1.36.0's
+  image and its `sbom.spdx.json` listed no dependency: a Rust binary says
+  nothing about its crates by itself. The binaries in the archives and the
+  official image now carry the list, in the `.dep-v0` section that
+  `cargo auditable` defined, and scanners such as syft and trivy read it. The
+  image's SBOM lists them, and a release whose binary has no list is refused.
 
 ## v1.36.0
 

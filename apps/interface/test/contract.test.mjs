@@ -84,7 +84,7 @@ function rustConst(src, name) {
 }
 
 test("the client's extension identifiers are the daemon's, and none carries a version", () => {
-  const src = readRepoText('libs', 'core', 'src', 'runtime', 'surface', 'ext.rs');
+  const src = readRepoText('apps', 'agentd', 'src', 'runtime', 'surface', 'ext.rs');
   const names = ['COMMAND_EXTENSION', 'OPERATOR_EXTENSION', 'EVENTS_EXTENSION', 'TASK_ANNOTATIONS_EXTENSION', 'WIMSE_EXTENSION', 'UNIX_BINDING', 'EVENTS_METHOD'];
   for (const name of names) {
     assert.equal(typeof ext[name], 'string', `dist/client/ext.js exports ${name}`);

@@ -41,7 +41,7 @@ async function fake(t) {
   return f;
 }
 
-const VENDOR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'libs', 'core', 'src', 'a2ui', 'vendor');
+const VENDOR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'apps', 'agentd', 'src', 'a2ui', 'vendor');
 const vendored = (name) => JSON.parse(readFileSync(join(VENDOR, name), 'utf8'));
 
 /** renderer_to_agent.json, compiled with ajv against the vendored common types and basic catalog. */

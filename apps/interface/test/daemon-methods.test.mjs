@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { CORE_METHODS } from '../dist/client/a2a.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const surface = join(here, '..', '..', '..', 'libs', 'core', 'src', 'runtime', 'surface');
+const surface = join(here, '..', '..', '..', 'apps', 'agentd', 'src', 'runtime', 'surface');
 
 /** The body of `pub const <name>: <type> = &[ … ];` in a Rust source (rustfmt may break the line at `=`). */
 function constBody(src, name) {

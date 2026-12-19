@@ -108,7 +108,7 @@ jobs:
           cd dist
           tar czf "agentd-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" agentd LICENSE NOTICE
           rm agentd LICENSE NOTICE
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
 
@@ -329,6 +329,6 @@ jobs:
             --pattern 'agentd-*'
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/SHA256SUMS

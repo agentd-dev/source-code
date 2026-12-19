@@ -16,8 +16,8 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   image and its `sbom.spdx.json` listed no dependency: a Rust binary says
   nothing about its crates by itself. The binaries in the archives and the
   official image now carry the list, in the `.dep-v0` section that
-  `cargo auditable` defined, and scanners such as syft and trivy read it. The
-  image's SBOM lists them, and a release whose binary has no list is refused.
+  `cargo auditable` defined, and scanners such as syft and trivy read it. Both
+  SBOMs list them, and a release whose binary has no list is refused.
 
 ## v1.36.0
 

@@ -491,6 +491,22 @@ fn a_port_probe_is_never_taken_for_a_daemon() {
     assert!(!common::port_is_free(held.local_addr().unwrap().port()));
 }
 
+/// The ports one process was given are no other's: their block is claimed
+/// until the process ends, and a second claim of it is refused.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_test_port_belongs_to_one_process() {
+    let ports: Vec<u16> = (0..40).map(|_| common::free_port()).collect();
+    for (i, port) in ports.iter().enumerate() {
+        assert!(!ports[..i].contains(port), "{port} was handed out twice");
+        let first = 10_000 + (port - 10_000) / 32 * 32;
+        assert!(
+            common::claim_ports(first).is_none(),
+            "another process could be given {port}"
+        );
+    }
+}
+
 /// A daemon killed when the test lets go of it.
 #[cfg(all(unix, feature = "a2a"))]
 struct Spawned(std::process::Child, String);

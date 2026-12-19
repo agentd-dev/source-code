@@ -2,9 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-19
-- Deciders: Andrii Tsok, that versions continue semver and manifests carry them. How `main` takes
-  the release commit and the Dockerfile build of the builder image are the implementation's
-  choices, and await confirmation.
+- Deciders: Andrii Tsok
 
 ## Context
 

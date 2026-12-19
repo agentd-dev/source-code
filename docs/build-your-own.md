@@ -549,7 +549,8 @@ provider instead.
 
 **The builder image.** Verify the builder's signature and SBOM before you
 build with it. They are made by the release
-workflow, as the image's are:
+workflow, as the image's are. Use cosign 3: cosign 2 can answer
+`no signatures found`.
 
 ```bash
 cosign verify ghcr.io/agentd-dev/agentd-builder:latest --certificate-identity-regexp '^https://github\.com/agentd-dev/source-code/\.github/workflows/release\.yml@refs/(heads/main|tags/v)' --certificate-oidc-issuer https://token.actions.githubusercontent.com

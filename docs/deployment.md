@@ -267,8 +267,8 @@ so you can read them without running the image:
 docker inspect --format '{{ index .Config.Labels "dev.agentd.features" }}' ghcr.io/agentd-dev/agentd:latest
 ```
 
-The image is signed with cosign in the release workflow. Verify it before
-you deploy:
+The image is signed with cosign in the release workflow. Verify it with
+cosign 3 before you deploy (cosign 2 can answer `no signatures found`):
 
 ```bash
 cosign verify ghcr.io/agentd-dev/agentd:1.36.0 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp '^https://github.com/agentd-dev/'

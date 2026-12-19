@@ -126,7 +126,8 @@ A long-lived container also needs somewhere to keep its state;
 [Deploy](deployment.md) covers volumes, probes and Kubernetes.
 
 Each image is signed with cosign (keyless, from the release workflow) and
-carries an SPDX SBOM attestation. Verify both before you trust a tag:
+carries an SPDX SBOM attestation. Verify both before you trust a tag. Use
+cosign 3: cosign 2 can answer `no signatures found` for an image that is signed.
 
 ```bash
 cosign verify ghcr.io/agentd-dev/agentd:latest \

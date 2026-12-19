@@ -27,7 +27,13 @@ case "$IMAGE" in
     crane push "$RUNNER_TEMP/layout" "$IMAGE:$VERSION"
     ;;
   */agentd-builder)
-    # One image per architecture is there already, from its native runner.
+    # One image per architecture, saved by its native runner.
+    for arch in amd64 arm64; do
+      tar="$RUNNER_TEMP/builder/builder-$arch.tar"
+      zstd -dq --rm "$tar.zst" -o "$tar"
+      crane push "$tar" "$IMAGE:$VERSION-$arch"
+      rm "$tar"
+    done
     docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
     ;;
   *) echo "::error::unknown image $IMAGE"; exit 1 ;;

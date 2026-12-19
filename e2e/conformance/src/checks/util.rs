@@ -617,13 +617,16 @@ pub fn rpc_as(
 /// check running beside this one, the source port of an outgoing
 /// connection — can be handed it before the daemon binds, which then fails
 /// with `Address already in use`. So ports come from below the ephemeral
-/// range, which the kernel never hands out on its own: each process walks
-/// the stretch from an offset its pid picks, never hands a port out twice,
-/// and skips one something already holds.
+/// range, which the kernel never hands out on its own: each is drawn at
+/// random, and no process hands a port out twice or hands out one something
+/// already holds.
 pub fn free_port() -> u16 {
     use std::sync::atomic::{AtomicU64, Ordering};
     const LOW: u64 = 10_000;
-    static HANDED_OUT: AtomicU64 = AtomicU64::new(0);
+    static DRAWN: AtomicU64 = AtomicU64::new(0);
+    static KEYS: std::sync::OnceLock<std::hash::RandomState> = std::sync::OnceLock::new();
+    static HANDED_OUT: std::sync::Mutex<std::collections::BTreeSet<u16>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
     let high = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range")
         .ok()
         .and_then(|r| r.split_whitespace().next()?.parse().ok())
@@ -633,19 +636,51 @@ pub fn free_port() -> u16 {
         "the ephemeral port range starts at {high}: no room below it for check ports"
     );
     let span = high - LOW;
-    // A different stretch from the CLI tests' (which multiply by 7_919), so
-    // the two harnesses running at once start apart too.
-    let start = u64::from(std::process::id()).wrapping_mul(6_007) % span;
     loop {
-        let n = HANDED_OUT.fetch_add(1, Ordering::Relaxed);
-        assert!(
-            n < span,
-            "every port in {LOW}..{high} was handed out or held"
-        );
-        let port = (LOW + (start + n) % span) as u16;
-        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+        // Random, from the hasher's per-process keys and a counter.
+        let n = DRAWN.fetch_add(1, Ordering::Relaxed);
+        assert!(n < 100 * span, "no port in {LOW}..{high} is free");
+        let port = (LOW
+            + std::hash::BuildHasher::hash_one(KEYS.get_or_init(Default::default), n) % span)
+            as u16;
+        if HANDED_OUT.lock().unwrap().contains(&port) || !port_is_free(port) {
+            continue;
+        }
+        if HANDED_OUT.lock().unwrap().insert(port) {
             return port;
         }
+    }
+}
+
+/// Whether nothing listens on this loopback port. It binds and never listens:
+/// a probe that listened would accept a connection, and a test beside this one
+/// waiting for its own daemon there would take that for the daemon.
+pub fn port_is_free(port: u16) -> bool {
+    // SAFETY: plain socket calls on a descriptor this function owns, with an
+    // address and an option value that outlive them.
+    unsafe {
+        let fd = libc::socket(libc::AF_INET, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0);
+        assert!(fd >= 0, "socket: {}", std::io::Error::last_os_error());
+        // As the daemon's own bind does, so a port in TIME_WAIT is free.
+        let on: libc::c_int = 1;
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_REUSEADDR,
+            (&raw const on).cast(),
+            size_of_val(&on) as libc::socklen_t,
+        );
+        let mut addr: libc::sockaddr_in = std::mem::zeroed();
+        addr.sin_family = libc::AF_INET as libc::sa_family_t;
+        addr.sin_port = port.to_be();
+        addr.sin_addr.s_addr = u32::from(std::net::Ipv4Addr::LOCALHOST).to_be();
+        let bound = libc::bind(
+            fd,
+            (&raw const addr).cast(),
+            size_of_val(&addr) as libc::socklen_t,
+        ) == 0;
+        libc::close(fd);
+        bound
     }
 }
 

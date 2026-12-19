@@ -7,6 +7,8 @@
 //! checked before the code is exchanged. [feature: oauth]
 #![cfg(all(unix, feature = "oauth"))]
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -232,11 +234,7 @@ fn browser_authorization_code_pkce_flow() {
 /// and sends the URI with that port, keeping the registered path.
 #[test]
 fn a_document_client_returns_to_the_redirect_uri_it_registers() {
-    let free = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let free = common::free_port();
     for (registered, fixed) in [
         (format!("http://127.0.0.1:{free}/oauth/callback"), true),
         ("http://127.0.0.1/oauth/callback".to_string(), false),

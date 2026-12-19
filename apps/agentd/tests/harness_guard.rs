@@ -444,6 +444,53 @@ fn only_the_harness_builds_requests() {
     );
 }
 
+/// A test that picks its daemon's port picks it with `common::free_port`. A
+/// helper of its own that reads a port back from `bind :0` gives it up to any
+/// other process on the host, and the test then talks to that process.
+#[test]
+fn only_the_harness_picks_ports() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut files = Vec::new();
+    sources(&tests, &mut files);
+    let own: Vec<String> = files
+        .iter()
+        .filter(|f| !f.ends_with("common/mod.rs") && !f.ends_with("harness_guard.rs"))
+        .filter(|f| {
+            std::fs::read_to_string(f)
+                .unwrap()
+                .contains("fn free_port(")
+        })
+        .map(|f| f.display().to_string())
+        .collect();
+    assert!(own.is_empty(), "use common::free_port: {own:?}");
+}
+
+/// Looking for a free port never answers a connection. If it did, a test
+/// waiting for its daemon on that port would go on before the daemon is there.
+#[test]
+#[cfg(unix)]
+fn a_port_probe_is_never_taken_for_a_daemon() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let port = common::free_port();
+    let done = Arc::new(AtomicBool::new(false));
+    let prober = {
+        let done = Arc::clone(&done);
+        std::thread::spawn(move || {
+            while !done.load(Ordering::Relaxed) {
+                common::port_is_free(port);
+            }
+        })
+    };
+    let answered = (0..20_000)
+        .filter(|_| TcpStream::connect(("127.0.0.1", port)).is_ok())
+        .count();
+    done.store(true, Ordering::Relaxed);
+    prober.join().unwrap();
+    assert_eq!(answered, 0, "a probe accepted {answered} connections");
+    let held = TcpListener::bind("127.0.0.1:0").unwrap();
+    assert!(!common::port_is_free(held.local_addr().unwrap().port()));
+}
+
 /// A daemon killed when the test lets go of it.
 #[cfg(all(unix, feature = "a2a"))]
 struct Spawned(std::process::Child, String);

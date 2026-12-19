@@ -497,8 +497,7 @@ fn the_release_publishes_the_builder_like_the_image() {
         "--build-arg \"FEATURES=$FEATURES\"",
         "arch: amd64",
         "arch: arm64",
-        "packages: write",
-        "if: ${{ !inputs.dry-run }}",
+        "name: builder-${{ matrix.arch }}",
     ] {
         assert!(builder.contains(needed), "the builder job lacks {needed}");
     }
@@ -507,6 +506,7 @@ fn the_release_publishes_the_builder_like_the_image() {
         "image: [agentd, agentd-builder]",
         "run: |\n          docker login ghcr.io",
         "tools/release/publish-image.sh",
+        "pattern: builder-*",
         "actions/attest-build-provenance@",
         "packages: write",
         "id-token: write",
@@ -518,6 +518,7 @@ fn the_release_publishes_the_builder_like_the_image() {
         "cosign sign --yes \"$IMAGE@$digest\"",
         "cosign attest --yes ",
         "--type spdxjson \"$IMAGE@$digest\"",
+        "crane push \"$tar\" \"$IMAGE:$VERSION-$arch\"",
         "\"$IMAGE:$VERSION-amd64\" \"$IMAGE:$VERSION-arm64\"",
     ] {
         assert!(publish.contains(needed), "publish-image.sh lacks {needed}");
@@ -594,6 +595,32 @@ fn a_release_publishes_nothing_its_supply_chain_gate_refuses() {
                 "{registry} does not wait for the {artifact} job"
             );
         }
+    }
+    // Nothing is public before every artifact is good: only a job that waits
+    // for all of them may write to a registry or a release. (The cut's tag and
+    // main's commit go through the release App, not the job's own token.)
+    for j in &jobs {
+        let body = job(&release, j);
+        if ["packages: write", "contents: write", "id-token: write"]
+            .iter()
+            .any(|w| body.lines().any(|l| l.starts_with(&format!("      {w}"))))
+        {
+            let waits = after(j);
+            for artifact in ["verify", "build", "smoke", "builder", "packages"] {
+                assert!(
+                    waits.contains(artifact),
+                    "release.yml's {j} job can publish before the {artifact} job is done"
+                );
+            }
+        }
+    }
+    // main is last: its push deploys docs that name the new version.
+    let waits = after("main");
+    for j in jobs.iter().filter(|j| *j != "main") {
+        assert!(
+            waits.contains(j),
+            "main takes the release commit before the {j} job is done"
+        );
     }
     // A dry run stops before anything is public.
     for j in [

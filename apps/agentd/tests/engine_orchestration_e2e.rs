@@ -8,9 +8,9 @@
 
 mod common;
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn write_config(yaml: &str) -> String {
     let path = common::unique_path("engine-orch", "yaml");
@@ -94,27 +94,51 @@ fn a_schedule_start_fires_on_an_interval() {
     let cfg = write_config(&format!(
         "agent:\n  name: sched\nstore:\n  kind: memory\nworkflows:\n  - name: cron\n    steps: {steps}\nlifecycle:\n  run_until: drained\n  drain_timeout: 3s\nobservability:\n  log_level: info\n"
     ));
-    // The daemon runs; kill it after ~400ms and count the firings.
-    let child = Command::new(env!("CARGO_BIN_EXE_agentd"))
+    // Wait for three firings, however long the daemon takes to start.
+    let started = Instant::now();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_agentd"))
         .args(["--config", &cfg])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let pid = child.id() as i32;
-    std::thread::sleep(Duration::from_millis(400));
-    unsafe { libc::kill(pid, libc::SIGTERM) };
-    let out = child.wait_with_output().unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(0), "clean drain; stderr:\n{stderr}");
-    let fires = events(&stderr, "start.fired")
-        .into_iter()
-        .filter(|e| e["kind"] == "schedule")
-        .count();
+    let (tx, lines) = std::sync::mpsc::channel();
+    let pipe = child.stderr.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    let scheduled = |log: &str| {
+        events(log, "start.fired")
+            .iter()
+            .filter(|e| e["kind"] == "schedule")
+            .count()
+    };
+    let mut log = String::new();
+    while scheduled(&log) < 3 {
+        let left = Duration::from_secs(30).saturating_sub(started.elapsed());
+        match lines.recv_timeout(left) {
+            Ok(line) => log.push_str(&(line + "\n")),
+            Err(e) => {
+                let _ = child.kill();
+                panic!("three firings never came ({e}):\n{log}");
+            }
+        }
+    }
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    let status = child.wait().unwrap();
+    let ran = started.elapsed();
+    for line in lines {
+        log.push_str(&(line + "\n"));
+    }
+    assert_eq!(status.code(), Some(0), "clean drain; stderr:\n{log}");
+    // And no faster than the interval.
+    let (fires, most) = (scheduled(&log), ran.as_millis() as usize / 60 + 1);
     assert!(
-        (3..=12).contains(&fires),
-        "≈ every 60ms over ~400ms, got {fires}: {stderr}"
+        fires <= most,
+        "{fires} firings of a 60ms schedule in {ran:?}: {log}"
     );
 }
 

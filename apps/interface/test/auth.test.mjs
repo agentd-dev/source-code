@@ -229,6 +229,17 @@ test('device login', async (t) => {
   });
 });
 
+test('join puts one slash between base and path, in linear time', () => {
+  assert.equal(join('https://h', 'token'), 'https://h/token');
+  assert.equal(join('https://h///', '//oauth2/token'), 'https://h/oauth2/token');
+  assert.equal(join('///', '/x'), '/x');
+  // A long run of slashes that does not end the base took a `/\/+$/` seconds.
+  const base = `https://h${'/'.repeat(200_000)}x`;
+  const from = performance.now();
+  assert.equal(join(base, '/t'), `${base}/t`);
+  assert.ok(performance.now() - from < 1000);
+});
+
 test('revocation endpoint', async () => {
   const flow = { tokenUrl: `${ORIGIN}/oauth2/token` };
   const meta = (issuer, revocation_endpoint = `${ORIGIN}/oauth2/revoke`) => ({

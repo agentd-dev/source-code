@@ -351,7 +351,9 @@ test('the feed frames, through the client’s frame reader, land in the Mirror a
   // config and auth: notes an operator reads, keyed by the event.
   const note = (seq) => s.transcript.find((e) => e.key.endsWith(`-${seq}`) && e.kind === 'info');
   const config = frames.get('event-config.json').event;
-  assert.match(note(config.seq)?.text ?? '', new RegExp(`${config.data.paths[0].replace(/\./g, '\\.')}.*${config.data.source.replace(/\./g, '\\.')}`));
+  const configNote = note(config.seq)?.text ?? '';
+  const pathAt = configNote.indexOf(config.data.paths[0]);
+  assert.ok(pathAt >= 0 && configNote.indexOf(config.data.source, pathAt) > pathAt, configNote);
   const auth = frames.get('event-auth.json').event;
   assert.match(note(auth.seq)?.text ?? '', new RegExp(`${auth.data.user_code}.*/approve ${auth.data.user_code}`));
 });

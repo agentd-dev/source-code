@@ -63,6 +63,12 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   are added. The decision records moved from `docs/rfcs/adr/` to
   `docs/adrs/`, and ADR 0004 records that agentd is AGPL-3.0-only.
 
+- **Fixes from the first CodeQL triage.** The clients join URLs and trim an
+  agent's text in linear time: a long run of slashes or spaces could hold
+  the terminal client for seconds. The voice example hands a sentence to the
+  text-to-speech program on stdin, so one that starts with `-` is not read
+  as an option.
+
 - **Dependencies updated.** The official A2A SDK moves to `a2a-lf` 0.4.3,
   `a2a-pb` 0.4, `a2a-server-lf` 0.6 and `a2a-client-lf` 0.3; `instruction-md`
   to 0.6.1; `rmcp` to 3.15, with the other crates on their minor and patch

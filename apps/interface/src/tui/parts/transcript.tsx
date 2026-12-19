@@ -35,7 +35,7 @@ const GUTTER = 2;
 
 /** Split on newlines, dropping a single trailing blank line. */
 function lines(text: string): string[] {
-  const out = text.replace(/\s+$/, '').split('\n');
+  const out = text.trimEnd().split('\n');
   return out.length > 0 ? out : [''];
 }
 

@@ -40,6 +40,7 @@ import queue
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -110,14 +111,24 @@ class State:
         if interrupt:
             self.stop()
         log(f"say    {text!r}")
-        cmd = tts_command(text)
+        cmd = tts_command()
         if cmd is None:
             print(f"\n    🔊 {text}\n", flush=True)
             return "spoken (stdout)"
-        with self.lock:
-            self.tts = subprocess.Popen(
-                cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-            )
+        # The sentence goes in on stdin, never as an argument: the model wrote
+        # it, and one that starts with `-` would be read as an option (espeak's
+        # `-f` and `-w` read and write files). A file, not a pipe, so a long
+        # sentence cannot block here while the lock is held.
+        with tempfile.TemporaryFile() as spoken:
+            spoken.write(text.encode())
+            spoken.seek(0)
+            with self.lock:
+                self.tts = subprocess.Popen(
+                    cmd,
+                    stdin=spoken,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
         return "spoken"
 
     def stop(self) -> str:
@@ -129,18 +140,20 @@ class State:
         return "nothing playing"
 
 
-def tts_command(text: str) -> list[str] | None:
+def tts_command() -> list[str] | None:
     """The first text-to-speech binary on this box, or None to print instead.
+
+    Each reads the sentence from stdin.
 
     Deliberately only binaries whose invocation needs no configuration. For a
     neural voice (piper, kokoro) put it here with your own model path.
     """
     if shutil.which("say"):  # macOS
-        return ["say", text]
+        return ["say", "-f", "-"]
     if shutil.which("espeak-ng"):
-        return ["espeak-ng", text]
+        return ["espeak-ng", "--stdin"]
     if shutil.which("espeak"):
-        return ["espeak", text]
+        return ["espeak", "--stdin"]
     return None
 
 

@@ -390,7 +390,7 @@ signature on a request to an A2A peer, and a signed answer from one.
 | Installer | `curl -fsSL https://agentd.dev/install.sh \| sh` picks the architecture and verifies the checksum |
 | Container image | `ghcr.io/agentd-dev/agentd`, multi-arch (`linux/amd64`, `linux/arm64`), `FROM scratch`, runs as uid 65532, cosign-signed (keyless) with an SPDX SBOM attestation |
 | Display clients | the npm package `@agentd-dev/cli`: `agentd-tui`, `agentd-ui` and the thin-client core they share |
-| Rust crates | `agentd-core` (the engine, library name `agentd`), `agentd-cli`, `agentd-mcp`, `agentd-net` on crates.io |
+| Rust crate | `agentd-cli` on crates.io: the `agentd` binary, and the engine as the library `agentd` |
 | Host install | a hardened systemd unit and environment file under `packaging/` |
 
 There are no prebuilt macOS or Windows binaries. A source build needs Rust

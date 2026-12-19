@@ -62,7 +62,31 @@ workflows:
 `agentd --validate-config -c agent.yaml` checks it — including the workflow
 bodies — before anything runs.
 
+## As a library
+
+The same crate is agentd's engine, for a program that wants the agent loop in
+its own process or tools written in Rust:
+
+```toml
+[dependencies]
+agentd = { package = "agentd-cli", version = "1" }
+```
+
+```rust,no_run
+use agentd::tools;
+
+// Register a tool the model can call, in-process — no MCP server needed.
+tools::register("deploy.status", "Current deployment status", |_args| {
+    Ok(serde_json::json!({"env": "prod", "healthy": true}))
+});
+```
+
+`agentd::mcp` is a blocking MCP client over the official `rmcp` SDK, and
+`agentd::net` the HTTP/1.1, SSE and TLS transport under it, with its SSRF
+guard. [Embed agentd in Rust](https://agentd.dev/docs/embedding/) is the
+guide. This library was the crate `agentd-core` up to 1.35.0.
+
 ## Documentation
 
 <https://agentd.dev/docs/> — getting started, configuration, workflows, MCP,
-A2A, security, deployment. Licensed under Apache-2.0.
+A2A, security, deployment. Licensed under AGPL-3.0-only.

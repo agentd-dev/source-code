@@ -91,14 +91,13 @@ The documentation lives in [`docs/`](docs/) and is published at
 [agentd.dev/docs](https://agentd.dev/docs/). Design decisions are recorded
 in [`docs/rfcs/`](docs/rfcs/).
 
-## Crates
+## Crate
 
-| Crate | Responsible for |
-|---|---|
-| `agentd-cli` | The `agentd` binary |
-| `agentd-core` | The engine: supervisor, agent loop, workflows, intelligence, A2A, state |
-| `agentd-mcp` | The MCP client over the official Rust SDK, and a raw HTTP listener |
-| `agentd-net` | Blocking HTTP/1.1 and SSE, unix and TLS connects, the SSRF guard |
+[`agentd-cli`](apps/agentd) is the one published crate: the engine as the
+library `agentd`, and the `agentd` binary over it. Its module `net` is the
+transport (HTTP/1.1, SSE, TLS, the SSRF guard) and `mcp` the MCP client over
+the official Rust SDK. To build on it, see
+[Embed agentd in Rust](https://agentd.dev/docs/embedding/).
 
 ## License
 

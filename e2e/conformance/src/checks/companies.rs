@@ -14,7 +14,7 @@
 //! Every check quotes the draft sentence it tests ([`QUOTES`]), as the
 //! draft's own Company validator does, and a unit test requires each quote
 //! to appear verbatim, in its section, in the pages vendored at the pin
-//! (`libs/core/tests/companies/vendor/`). A re-pin that rewords a
+//! (`apps/agentd/tests/companies/vendor/`). A re-pin that rewords a
 //! requirement fails until the check that tests it is reread.
 
 use serde_json::{Value, json};
@@ -1311,7 +1311,7 @@ fn device_sign_in(h: &Harness) -> Outcome {
             format!("device authorization: {}", r.brief()),
         )?;
         let host = |u: &Value| {
-            net::http::Url::parse(u.as_str().unwrap_or_default())
+            crate::net::http::Url::parse(u.as_str().unwrap_or_default())
                 .map(|u| u.host)
                 .unwrap_or_default()
         };
@@ -1851,7 +1851,7 @@ mod tests {
 
     const VENDOR: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../libs/core/tests/companies/vendor"
+        "/../../apps/agentd/tests/companies/vendor"
     );
 
     /// The text of `section` of a page: from the heading whose title is

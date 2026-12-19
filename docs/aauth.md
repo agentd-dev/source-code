@@ -311,7 +311,7 @@ person's behalf; it carries the token the Person Server hands back.
 
 ## Embedding
 
-An embedder building on the `agentd-core` crate with its `aauth` feature can
+An embedder building on agentd's library with its `aauth` feature can
 drive AAuth directly through `agentd::aauth`: build an `AgentKey` and an
 `ApdConfig`, construct an `AAuthClient`, optionally call `prime()` to
 validate the provider's metadata, enroll and fetch the first token up front,

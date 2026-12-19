@@ -197,7 +197,7 @@ fn spawn_mock() -> (String, Arc<Mutex<Seen>>) {
 // Scope: a connection starts with `server/discover` (MCP 2026-07-28); this
 // mock predates it, refuses it as a method it does not have, and is reached
 // through the 2025-11-25 `initialize` handshake. The revision dialects
-// themselves are the SDK's and libs/mcp's tests'.
+// themselves are the SDK's and the mcp_wire_* tests'.
 //
 // So what these cover is the part that is agentd's own: that a real server's
 // lifecycle works end to end over agentd's own credentialed transport, that

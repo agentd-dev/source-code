@@ -1,10 +1,10 @@
-# agentd-cli: the `agentd` binary (CLI, daemon and subagent re-exec in one).
-# Built here with every feature, as the tests and `cargo test --all-features`
-# build it. Third-party deps come from Cargo.toml through crate_universe.
+# agentd: the engine (the library `agentd`) and the `agentd` binary over it
+# (CLI, daemon and subagent re-exec in one). Built here with every feature, as
+# the tests and `cargo test --all-features` build it. Third-party deps come from Cargo.toml through crate_universe.
 
 load("@crates//:defs.bzl", "aliases", "all_crate_deps")
 load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//tools/bazel:defs.bzl", "ALL_FEATURES", "RELEASE_FEATURES", "integration_tests")
 
 package(default_visibility = ["//visibility:public"])
@@ -29,17 +29,80 @@ cargo_build_script(
     edition = "2024",
 )
 
+# The binary's own files; everything else under src/ is the library.
+BIN_SRCS = [
+    "src/build_info.rs",
+    "src/launcher.rs",
+    "src/main.rs",
+]
+
+# Files the sources embed with include_str!/include_bytes!: vendored
+# schemas and test corpora under tests/, and data beside the sources.
+filegroup(
+    name = "embedded",
+    srcs = glob(
+        [
+            "src/**",
+            "tests/**",
+        ],
+        exclude = [
+            "src/**/*.rs",
+            "tests/**/*.rs",
+        ],
+    ),
+)
+
+# Sources the conformance suite compiles with #[path].
+filegroup(
+    name = "srcs",
+    srcs = glob(["src/**/*.rs"]),
+)
+
+rust_library(
+    name = "lib",
+    version = VERSION,
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = BIN_SRCS,
+    ),
+    aliases = aliases(),
+    compile_data = [":embedded"],
+    crate_features = ALL_FEATURES,
+    crate_name = "agentd",
+    edition = "2024",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    deps = all_crate_deps(normal = True),
+)
+
+# The engine as a release binary links it: release.yml's features, no
+# test-only ones (internal-mocks, exec).
+rust_library(
+    name = "lib_release",
+    version = VERSION,
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = BIN_SRCS,
+    ),
+    aliases = aliases(),
+    compile_data = [":embedded"],
+    crate_features = RELEASE_FEATURES,
+    crate_name = "agentd",
+    edition = "2024",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    deps = all_crate_deps(normal = True),
+)
+
 rust_binary(
     name = "agentd",
     version = VERSION,
-    srcs = glob(["src/**/*.rs"]),
+    srcs = BIN_SRCS,
     aliases = aliases(),
     crate_features = ALL_FEATURES,
     edition = "2024",
     proc_macro_deps = all_crate_deps(proc_macro = True),
     deps = [
         ":build_script",
-        "//libs/core:agentd",
+        ":lib",
     ] + all_crate_deps(normal = True),
 )
 
@@ -50,7 +113,7 @@ rust_binary(
 rust_binary(
     name = "agentd_release",
     version = VERSION,
-    srcs = glob(["src/**/*.rs"]),
+    srcs = BIN_SRCS,
     aliases = aliases(),
     crate_features = RELEASE_FEATURES,
     crate_name = "agentd",
@@ -58,7 +121,7 @@ rust_binary(
     proc_macro_deps = all_crate_deps(proc_macro = True),
     deps = [
         ":build_script",
-        "//libs/core:agentd_release",
+        ":lib_release",
     ] + all_crate_deps(normal = True),
 )
 
@@ -66,14 +129,24 @@ REPO_DATA = [
     "//:repo_files",
     "//apps/agentd:all_files",
     "//e2e/conformance:all_files",
-    "//libs/core:all_files",
-    "//libs/mcp:all_files",
-    "//libs/net:all_files",
     "//tools/bazel:all_files",
 ]
 
+# The engine's unit tests. The worker-uid ones set a uid and chown as real
+# root; the sandbox's user namespace refuses both.
 rust_test(
     name = "unit",
+    size = "large",
+    crate = ":lib",
+    crate_features = ALL_FEATURES,
+    data = REPO_DATA,
+    rustc_env = {"CARGO_MANIFEST_DIR": "apps/agentd"},
+    tags = ["no-sandbox"],
+    deps = all_crate_deps(normal_dev = True),
+)
+
+rust_test(
+    name = "unit_bin",
     size = "medium",
     crate = ":agentd",
     crate_features = ALL_FEATURES,
@@ -91,11 +164,9 @@ integration_tests(
     crate_features = ALL_FEATURES,
     data = REPO_DATA + [":agentd"],
     rustc_env = {"CARGO_BIN_EXE_agentd": "$(rootpath :agentd)"},
-    shared = glob(["tests/common/**/*.rs"]),
+    shared = glob(["tests/*/**/*.rs"]),
     tags = ["no-sandbox"],
     deps = [
-        "//libs/core:agentd",
-        "//libs/mcp",
-        "//libs/net",
+        ":lib",
     ],
 )

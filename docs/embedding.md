@@ -1,7 +1,7 @@
 # Embed agentd in Rust
 
 agentd is a library as well as a binary: the stock `agentd` command is a thin
-shell, `agentd-cli`, over the published engine crate, `agentd-core`. This
+shell over it, and both ship in one crate, `agentd-cli`. This
 guide is for Rust developers who want agentic logic inside their own program,
 with their own native Rust functions as tools the model can call. It walks
 through a minimal agent binary, the rules every embedding binary follows, the
@@ -15,33 +15,37 @@ that does the job:
 | You want | Use |
 |---|---|
 | the stock agent runtime | the release binary or image ([Install](install.md)), or `cargo install agentd-cli --features …` (its default build has `tls` only) |
-| your own binary with native Rust tools | depend on `agentd-core` and follow this guide |
-| agentd's MCP client or its HTTP transport, without the agent | `agentd-mcp` or `agentd-net` |
+| your own binary with native Rust tools | depend on `agentd-cli` and follow this guide |
+| agentd's MCP client or its HTTP transport, without the agent | the modules `agentd::mcp` and `agentd::net` of the same crate |
 | to drive a running agentd from another program | no linking: its A2A listener ([Build a client](build-a-client.md)) or the process contract of exit codes and signals ([CLI, environment and exit codes](cli.md)) |
 
-The crates, from the top of the stack down:
+One package holds all of it:
 
 ```mermaid
 flowchart TD
-    CLI["agentd-cli<br/>the stock binary"] -- "calls" --> CORE["agentd-core (lib agentd)<br/>loop, supervisor, workflows, A2A"]
-    APP["your binary"] -- "calls" --> CORE
-    CORE -- "MCP client" --> MCP["agentd-mcp (lib mcp)"]
-    CORE -- "HTTP, TLS, SSRF guard" --> NET["agentd-net (lib net)"]
-    CORE -- "instruction documents" --> INS["instruction-md (lib instruction_md)<br/>the instruction.md SDK"]
+    CLI["the stock binary agentd"] -- "calls" --> LIB["the library agentd<br/>loop, supervisor, workflows, A2A"]
+    APP["your binary"] -- "calls" --> LIB
+    LIB --- MCP["agentd::mcp<br/>the MCP client"]
+    LIB --- NET["agentd::net<br/>HTTP, TLS, SSRF guard"]
+    LIB -- "instruction documents" --> INS["instruction-md (lib instruction_md)<br/>the instruction.md SDK"]
     MCP -- "transport" --> NET
 ```
 
 | Package | Lib name | Version | License | What it is |
 |---|---|---|---|---|
-| `agentd-core` | `agentd` | 1.35.0 | AGPL-3.0-only | the engine: the agent loop, the supervisor, workflows, the A2A listener, code-registered tools |
-| `agentd-cli` | (binary) | 1.35.0 | AGPL-3.0-only | the stock `agentd` command, including the `tui` and `ui` launcher |
-| `agentd-mcp` | `mcp` | 6.0.0 | AGPL-3.0-only | a blocking MCP client over the official `rmcp` SDK, on agentd's credentialed Streamable HTTP socket, plus a raw HTTP listener for embedders that serve plain HTTP; it serves no MCP |
-| `agentd-net` | `net` | 4.1.0 | AGPL-3.0-only | a blocking HTTP/1.1 and SSE client, unix-socket and TLS connects, and the SSRF egress classifier |
+| `agentd-cli` | `agentd` | 1.35.0 | AGPL-3.0-only | the engine as a library (the agent loop, the supervisor, workflows, the A2A listener, code-registered tools, the MCP client, the HTTP transport) and the stock `agentd` command, including the `tui` and `ui` launcher |
 
 The crates.io name `agentd` belongs to an unrelated project, which is why the
-engine's package is `agentd-core` while its library name is `agentd`.
-Instruction documents are read with the official instruction.md Rust SDK,
-`instruction-md` (MIT OR Apache-2.0), a dependency of `agentd-core`.
+package is `agentd-cli` while its library name is `agentd`. Instruction
+documents are read with the official instruction.md Rust SDK,
+`instruction-md` (MIT OR Apache-2.0).
+
+> **Note.** The library is in `agentd-cli` from the next release. Up to
+> v1.35.0 it was the package `agentd-core`, with the MCP client and the
+> transport in `agentd-mcp` and `agentd-net`. Those get no further releases.
+> To move, depend on `agentd-cli` instead and write `agentd::mcp::…` for
+> `mcp::…` and `agentd::net::…` for `net::…`; the engine's own paths are the
+> same.
 
 ## Build a minimal agent binary
 
@@ -64,7 +68,7 @@ edition = "2024"
 
 [dependencies]
 # The library name is `agentd`, so code reads `use agentd::…`.
-agentd = { package = "agentd-core", version = "1.27" }
+agentd = { package = "agentd-cli", version = "1" }
 serde_json = "1"
 ```
 
@@ -184,15 +188,15 @@ default; `.with_dialect(Some("anthropic"))` on an `https://api.anthropic.com`
 endpoint switches it ([Connect model providers](connect-models.md)).
 
 > **Note.** `mock:` endpoints are agentd's built-in test endpoint.
-> `agentd-core` compiles it into a debug build (`cargo run`), and into a
+> The library carries it in a debug build (`cargo run`), and into a
 > release build with the `mock-models` feature, which the stock release
 > binaries carry. Never ship a binary that points at it.
 
 The repository's
-[`libs/core/examples/embedded-agent.rs`](../libs/core/examples/embedded-agent.rs)
+[`apps/agentd/examples/embedded-agent.rs`](../apps/agentd/examples/embedded-agent.rs)
 is the same program wired from environment variables, with an optional remote
 MCP server; CI compiles it. Run it with
-`cargo run -p agentd-core --example embedded-agent`.
+`cargo run -p agentd-cli --example embedded-agent`.
 
 ## The rules of an embedding binary
 
@@ -315,11 +319,11 @@ variables as `agentd`. Two differences from the stock command:
   `apps/agentd/src/main.rs` answers each one; copy what you need from
   it, or refuse them as above. Answer `Ask::BuildInfo` from your own crate:
   the stock CLI's answer lists agentd-cli's cargo features, not yours.
-- **The launcher.** `agentd tui` and `agentd ui` live in `agentd-cli`, not in
+- **The launcher.** `agentd tui` and `agentd ui` live in the stock binary, not in
   the library. Attach the display clients to your binary's listener with
   `agentd-tui --endpoint …` ([Use the terminal and web UI](interface.md)).
 
-Build `agentd-core` with the features your configuration uses: a
+Build the library with the features your configuration uses: a
 configuration that sets an `a2a.*` listener setting is refused at load by a
 build without the `a2a` feature.
 
@@ -364,9 +368,9 @@ checkpoints) is the runtime's job, not the engine's. Use the engine alone to
 validate documents, serve the schema, or inspect the scheduler's decisions;
 to run a workflow, hand it to the full runtime.
 
-### Individual crates
+### Individual modules
 
-- `agentd-mcp`: agentd's MCP client, without the agent. A credential plugs
+- `agentd::mcp`: agentd's MCP client, without the agent. A credential plugs
   into its socket as an `http::RequestSigner`: `sign` returns the headers a
   request carries (none, to send it unsigned), or an error when the
   credential cannot be produced, and then the request is not sent and fails
@@ -375,31 +379,29 @@ to run a workflow, hand it to the full runtime.
   `Retry-After` the server sent, and may ask for a retry; a refusal it does
   not retry is `HttpError::Refused`, carrying the challenge's error code and
   scope, and a `429` or `503` with `Retry-After` is `HttpError::RetryAfter`.
-- `agentd-net`: the blocking HTTP/1.1 and SSE client, unix and TLS connects,
+- `agentd::net`: the blocking HTTP/1.1 and SSE client, unix and TLS connects,
   the SSRF guard, and `Retry-After` parsing (`http::parse_retry_after`).
 - `agentd::intel::client::IntelClient`: the model client, with endpoint-list
   failover and circuit breakers. It speaks the OpenAI-compatible, Anthropic,
   Bedrock and decision-model dialects; `from_parts` starts on the
   OpenAI-compatible one and `with_dialect` picks another.
 
-## Depend on the crates
+## Depend on the crate
 
 ```toml
 # fragment: under [dependencies] in Cargo.toml
-agentd = { package = "agentd-core", version = "1.27", features = ["a2a", "metrics"] }
+agentd = { package = "agentd-cli", version = "1", features = ["a2a", "metrics"] }
 ```
 
 The default build enables `tls` only. The features are the same ones the
 stock binary is built with (`a2a`, `metrics`, `cron`, `otel`, `hot-reload`,
 `cel`, `oauth`, and the rest); [Build features and crates](features.md) lists
-each with what it adds. API documentation for each crate is on docs.rs under
-its package name.
+each with what it adds. API documentation is on docs.rs under `agentd-cli`.
 
 ## Licensing
 
-`agentd-core`, `agentd-cli`, `agentd-mcp` and `agentd-net` are licensed
-AGPL-3.0-only. A binary you distribute, or offer to users over a network,
-that links them carries the AGPL's obligations. Commercial licensing, for proprietary embedding or use
+`agentd-cli` is licensed AGPL-3.0-only. A binary you distribute, or offer
+to users over a network, that links it carries the AGPL's obligations. Commercial licensing, for proprietary embedding or use
 without the AGPL, and commercial support are available from the project:
 contact agent@agentd.dev.
 

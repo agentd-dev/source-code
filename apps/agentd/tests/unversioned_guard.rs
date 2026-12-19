@@ -24,7 +24,6 @@ use std::path::{Path, PathBuf};
 /// History — `CHANGELOG.md`, the RFCs before 0043 and their index — is never
 /// scanned: it records what was, versions included.
 const ROOTS: &[&str] = &[
-    "libs",
     "apps/agentd",
     "e2e",
     "examples",

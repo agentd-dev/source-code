@@ -191,11 +191,9 @@ fn a_platform_calls_with_signed_assertions() {
     let es = ClientKey::from_pkcs8(&ClientKey::generate_pkcs8().unwrap())
         .unwrap()
         .with_kid("es-1");
-    let rs = RsaClientKey::from_pem(include_str!(
-        "../../../libs/core/tests/fixtures/rsa2048-test-key.pem"
-    ))
-    .unwrap()
-    .with_kid("rs-1");
+    let rs = RsaClientKey::from_pem(include_str!("fixtures/rsa2048-test-key.pem"))
+        .unwrap()
+        .with_kid("rs-1");
     let mut rjwk = rs.public_jwk();
     rjwk["kid"] = json!("rs-1");
     let jwks_uri = serve_jwks(json!({"keys": [es.public_jwk(), rjwk]}));

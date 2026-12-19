@@ -169,7 +169,7 @@ fn agentd_login_completes_the_device_flow_and_caches_the_token() {
 
     // Close the loop: the daemon's own path (`signer_for`) reads the same cache
     // and injects the cached bearer on the wire — no re-login, no network (the
-    // token is still valid). This is exactly what `mcp::from_spec` attaches.
+    // token is still valid). This is exactly what `agentd::mcp::from_spec` attaches.
     // SAFETY: no other test of this binary reads the variable in-process:
     // each passes its directory, or sets it on the child it runs.
     unsafe { std::env::set_var("AGENTD_CRED_DIR", &cred_dir) };

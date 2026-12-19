@@ -134,7 +134,7 @@ jobs:
           path: .spec-upstream
       - run: echo "INSTRUCTION_SPEC_REPO=$GITHUB_WORKSPACE/.spec-upstream" >> "$GITHUB_ENV"
       # The Personal Agent Protocol draft, at the commit its vendored copy
-      # was taken from (libs/core/tests/companies/vendor/PIN), for the
+      # was taken from (apps/agentd/tests/companies/vendor/PIN), for the
       # same reason. The ref moves only with a re-pin, in the same commit as
       # the PIN; a test holds the two equal.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -162,7 +162,7 @@ jobs:
             fi
           }
           drift agentd-cli instruction_spec_corpus the_vendored_schema_matches_upstream_when_present
-          drift agentd-core companies the_vendored_draft_matches_upstream_when_present
+          drift agentd-cli companies the_vendored_draft_matches_upstream_when_present
       # The whole workspace under all features: agentd's feature-gated tests
       # (a2a_*_e2e / otel_e2e / …) and the black-box agentd-conformance suite,
       # which builds + drives the real binary, both run here.
@@ -192,9 +192,8 @@ jobs:
           fi
 
   # Workflow lint and security audit, a secret scan of the whole history
-  # (.gitleaksignore lists the test fixtures it finds), and OSV advisories. release.yml, npm.yml
-  # and publish-crate.yml join actionlint and zizmor when the release PR
-  # rewrites them.
+  # (.gitleaksignore lists the test fixtures it finds), and OSV advisories. release.yml and
+  # npm.yml join actionlint and zizmor when the release PR rewrites them.
   policy:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -214,7 +213,7 @@ jobs:
           set -euo pipefail
           files=()
           for f in .github/workflows/*.yml; do
-            case "$(basename "$f")" in release.yml|npm.yml|publish-crate.yml) continue ;; esac
+            case "$(basename "$f")" in release.yml|npm.yml) continue ;; esac
             files+=("$f")
           done
           bazel run @multitool//tools/actionlint:cwd -- "${files[@]}"
@@ -417,15 +416,9 @@ jobs:
       # Per-feature lint: --all-features unification hides a solo-build clippy
       # error (a dead test helper, a duplicated cfg_attr) — each combo must lint
       # clean on its own, not just compile.
-      # The feature graphs of the engine and the CLI shell are isomorphic (the
-      # CLI mirrors + forwards); each matrix row gates BOTH crates so a drift
-      # between them fails loudly.
+      # One crate: its library, binary, tests and examples, each row.
       # The row's flags arrive through env, split into words here.
-      - run: read -ra f <<<"$FEATURES"; cargo clippy -p agentd-core --all-targets "${f[@]}" -- -D warnings
-      - if: ${{ !cancelled() }}
-        run: read -ra f <<<"$FEATURES"; cargo clippy -p agentd-cli --all-targets "${f[@]}" -- -D warnings
-      - if: ${{ !cancelled() }}
-        run: read -ra f <<<"$FEATURES"; cargo test -p agentd-core "${f[@]}" --no-fail-fast
+      - run: read -ra f <<<"$FEATURES"; cargo clippy -p agentd-cli --all-targets "${f[@]}" -- -D warnings
       - if: ${{ !cancelled() }}
         run: read -ra f <<<"$FEATURES"; cargo test -p agentd-cli "${f[@]}" --no-fail-fast
 

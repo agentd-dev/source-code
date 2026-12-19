@@ -12,10 +12,7 @@ This repo follows the tsok engineering practice. This file holds what is specifi
 
 | Project | Path | Ships |
 |---|---|---|
-| agentd-net | `libs/net` | crate (crates.io) |
-| agentd-mcp | `libs/mcp` | crate (crates.io) |
-| agentd-core | `libs/core` | crate (crates.io): the engine |
-| agentd-cli | `apps/agentd` | crate (crates.io); static musl binaries (GitHub Release); OCI image and builder image (GHCR) |
+| agentd-cli | `apps/agentd` | crate (crates.io): the engine (library `agentd`) and the binary; static musl binaries (GitHub Release); OCI image and builder image (GHCR) |
 | agentd-conformance | `e2e/conformance` | the black-box behavioural suite (not published) |
 | @agentd-dev/cli | `apps/interface` | npm: the TUI and web clients; the hosted UI image (`deploy.yml`) |
 | site | `apps/site` | https://agentd.dev (GitHub Pages, `deploy.yml`) |
@@ -50,8 +47,8 @@ build. Clients: `cd apps/interface && npm ci && npm run build && npm test`.
   goes into `tools/bazel/features/Cargo.toml` and `tools/bazel/defs.bzl`. `release_matrix.rs`
   checks both.
 - Never edit a release version or create a tag; the maintainer cuts releases (`release.yml`).
-  The workflow file names `release.yml`, `npm.yml` and `publish-crate.yml` are bound to the
-  registries. Do not rename them.
+  The workflow file names `release.yml` and `npm.yml` are bound to the registries. Do not
+  rename them.
 - Workflows: `ci.yml`, `pr.yml`, `deploy.yml`, `nightly.yml`, `codeql.yml`, and the release
   workflows above. Another file needs an ADR in `docs/adrs/`. Every `uses:` is pinned to a SHA
   with the tag in a comment. CLI tools come from `tools/tools.lock.json` (`@multitool`), not
@@ -69,8 +66,8 @@ build. Clients: `cd apps/interface && npm ci && npm run build && npm test`.
 
 | Path | What |
 |---|---|
-| `libs/core/src/` | the engine: config, runtime, workflows, auth, A2A, MCP wiring |
-| `apps/agentd/` | the CLI binary; `tests/` the end-to-end tests |
+| `apps/agentd/src/` | the engine: config, runtime, workflows, auth, A2A, `mcp` (the MCP client), `net` (the transport); `main.rs`, `launcher.rs` and `build_info.rs` are the binary |
+| `apps/agentd/tests/` | the end-to-end tests |
 | `e2e/conformance/` | the behavioural conformance suite (`CONFORMANCE.md`) |
 | `apps/interface/`, `apps/site/` | the clients and the website |
 | `docs/` | user docs; `docs/rfcs/` designs; `docs/adrs/` decisions |

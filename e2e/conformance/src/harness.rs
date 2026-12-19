@@ -438,12 +438,12 @@ impl RunResult {
     }
 }
 
-/// A file of the workspace's test PKI (`libs/net/tests/fixtures`): a CA and
+/// A file of the workspace's test PKI (`apps/agentd/tests/fixtures`): a CA and
 /// a server identity for `localhost`, `127.0.0.1` and `::1`, committed test
 /// data that protects nothing.
 pub fn tls_fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../libs/net/tests/fixtures")
+        .join("../../apps/agentd/tests/fixtures")
         .join(name)
 }
 

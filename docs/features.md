@@ -177,41 +177,40 @@ what a build carries.
 
 ## Crates
 
-The workspace publishes four crates to crates.io. A fifth, the conformance
-suite, is not published and links none of the others: it drives the binary
-from outside.
+The workspace publishes one crate to crates.io. A second, the conformance
+suite, is not published and links none of agentd's engine: it drives the
+binary from outside.
 
 | Crate | Library name | Version (v1.35.0) | Licence | Owns |
 |---|---|---|---|---|
-| `agentd-net` | `net` | 4.1.0 | AGPL-3.0-only | A blocking HTTP/1.1 and SSE client over any `Read + Write`, unix and TLS connects, the SSRF guard, X.509 field extraction. |
-| `agentd-mcp` | `mcp` | 6.0.0 | AGPL-3.0-only | A blocking MCP client over the official `rmcp` SDK, on agentd's own credentialed Streamable-HTTP socket, plus a raw HTTP listener. |
-| `agentd-core` | `agentd` | 1.35.0 | AGPL-3.0-only | The engine: supervisor, agent loop, workflows, tool registry, configuration, durable state, A2A server. |
-| `agentd-cli` | binary `agentd` | 1.35.0 | AGPL-3.0-only | The binary: argument handling, exit codes, and the `tui` and `ui` launchers. |
+| `agentd-cli` | `agentd`, and the binary `agentd` | 1.35.0 | AGPL-3.0-only | The engine as a library, and the binary over it: argument handling, exit codes, and the `tui` and `ui` launchers. |
 | `agentd-conformance` | `agentd_conformance` | 1.8.0 | AGPL-3.0-only | A black-box conformance suite. Not published. |
 
-Each crate's features map onto `agentd-core`'s: `agentd-cli`'s `a2a` turns on
-`agentd-core/a2a`, and so on. `agentd-mcp` and `agentd-net` have one feature
-each, `tls`.
+Two of the library's modules are worth knowing by name. `agentd::net` is a
+blocking HTTP/1.1 and SSE client over any `Read + Write`, unix and TLS
+connects, the SSRF guard and X.509 field extraction; it parses no payload and
+uses nothing else of agentd. `agentd::mcp` is a blocking MCP client over the
+official `rmcp` SDK, on that transport, with agentd's credentials.
 
 The package and library names differ on purpose. `agentd` on crates.io belongs
-to an unrelated project, so the engine is published as `agentd-core` with
-`[lib] name = "agentd"`, and code still writes `use agentd::…`. Instruction
+to an unrelated project, so the package is `agentd-cli` with
+`[lib] name = "agentd"`, and code writes `use agentd::…`. Instruction
 documents are read with the instruction.md project's own Rust SDK,
 `instruction-md` (MIT OR Apache-2.0): the format belongs to instruction.md,
 not to agentd.
 
+> **Note.** Up to v1.35.0 the library was published as `agentd-core`, with
+> `agentd-mcp` and `agentd-net` beside it. From the next release it is in
+> `agentd-cli`; [Embed agentd in Rust](embedding.md) says how to move.
+
 ```mermaid
 flowchart LR
-  CLI["agentd-cli<br/>binary agentd"] -->|"depends on"| CORE["agentd-core<br/>lib agentd"]
-  CORE -->|"MCP client"| MCP["agentd-mcp"]
-  CORE -->|"transport"| NET["agentd-net"]
-  CORE -->|"instruction documents"| INS["instruction-md<br/>official instruction.md SDK"]
-  MCP -->|"transport"| NET
-  MCP -->|"protocol"| RMCP["rmcp<br/>official MCP SDK"]
-  CORE -.->|"feature a2a"| A2A["a2a-lf · a2a-pb · a2a-server-lf<br/>official A2A SDK"]
-  CORE -.->|"feature cel"| CEL["cel-interpreter"]
-  CORE -.->|"feature x402"| X402["k256 · sha3<br/>RustCrypto"]
-  CONF["agentd-conformance"] -.->|"runs the binary"| CLI
+  AGENTD["agentd-cli<br/>lib agentd, binary agentd"] -->|"MCP protocol"| RMCP["rmcp<br/>official MCP SDK"]
+  AGENTD -->|"instruction documents"| INS["instruction-md<br/>official instruction.md SDK"]
+  AGENTD -.->|"feature a2a"| A2A["a2a-lf · a2a-pb · a2a-server-lf<br/>official A2A SDK"]
+  AGENTD -.->|"feature cel"| CEL["cel-interpreter"]
+  AGENTD -.->|"feature x402"| X402["k256 · sha3<br/>RustCrypto"]
+  CONF["agentd-conformance"] -.->|"runs the binary"| AGENTD
 ```
 
 Embedding the engine in your own Rust program is
@@ -225,14 +224,14 @@ unique package names from `cargo tree -p agentd-cli -e normal --prefix none`
 
 | Build | Crates | Not from this repository |
 |---|---|---|
-| `--no-default-features` | 82 | 78 |
-| default (`tls`) | 89 | 85 |
-| default + `cel` | 111 | 107 |
-| default + `a2a` | 146 | 142 |
-| default + `x402` | 119 | 115 |
-| the release feature set | 193 | 189 |
+| `--no-default-features` | 83 | 82 |
+| default (`tls`) | 92 | 91 |
+| default + `cel` | 116 | 115 |
+| default + `a2a` | 156 | 155 |
+| default + `x402` | 123 | 122 |
+| the release feature set | 203 | 202 |
 
-The right-hand column leaves out the four workspace crates the command lists.
+The right-hand column leaves out `agentd-cli` itself.
 `a2a` and `cel` overlap in five crates and `x402` overlaps neither; the other
 fifteen release features add none (`wimse`'s crates are all `a2a`'s, and
 adding it to the release set left the count unchanged). Measured with cargo 1.98.0 against the
@@ -256,6 +255,6 @@ connection and the A2A listener add threads of their own; the
   features you choose.
 - [Configuration reference](configuration.md) — every path, with the feature
   it needs.
-- [Embed agentd in Rust](embedding.md) — use `agentd-core` as a library.
+- [Embed agentd in Rust](embedding.md) — use agentd as a library.
 - [Engineering choices](why-rust.md) — why the dependency graph looks like
   this.

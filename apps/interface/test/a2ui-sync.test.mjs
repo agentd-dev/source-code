@@ -29,7 +29,7 @@ import {
   userMessage,
 } from '../dist/client/index.js';
 
-const VENDOR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'libs', 'core', 'src', 'a2ui', 'vendor');
+const VENDOR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'apps', 'agentd', 'src', 'a2ui', 'vendor');
 const vendored = (name) => JSON.parse(readFileSync(join(VENDOR, name), 'utf8'));
 
 function ajv() {

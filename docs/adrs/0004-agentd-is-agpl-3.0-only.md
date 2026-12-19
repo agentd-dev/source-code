@@ -16,8 +16,8 @@ differs from the default records why. This record does that. It does not change 
 
 agentd stays AGPL-3.0-only:
 
-- `LICENSE`, the `license` field of every crate (`agentd-core`, `agentd-cli`, `agentd-mcp`,
-  `agentd-net`, `agentd-conformance`, and the unpublished `agentd-bazel-features`) and of the npm
+- `LICENSE`, the `license` field of every crate (`agentd-cli`, and the unpublished
+  `agentd-conformance` and `agentd-bazel-features`) and of the npm
   package `@agentd-dev/cli` say `AGPL-3.0-only`.
 - agentd is a network daemon. The AGPL's network clause is the point: anyone who runs a modified
   agentd as a service offers its source to the people who use it. Commercial licensing covers

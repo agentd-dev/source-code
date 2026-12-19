@@ -1067,7 +1067,7 @@ fn spki_sha256(pem: &str) -> String {
 /// One JSON-RPC call over mutual TLS to `addr` as the client certificate
 /// `cert`/`key`: the envelope.
 fn mtls_rpc(addr: &str, cert: &Path, key: &Path, method: &str, params: Value) -> Value {
-    let identity = net::tls::ClientIdentity::from_pem(
+    let identity = crate::net::tls::ClientIdentity::from_pem(
         &std::fs::read(cert).expect("cert"),
         &std::fs::read(key).expect("key"),
     )
@@ -1075,7 +1075,8 @@ fn mtls_rpc(addr: &str, cert: &Path, key: &Path, method: &str, params: Value) ->
     let ca = std::fs::read(crate::harness::tls_fixture("ca.pem")).expect("ca");
     let tcp = std::net::TcpStream::connect(addr).expect("connect");
     tcp.set_read_timeout(Some(Duration::from_secs(30))).ok();
-    let mut tls = net::tls::connect_with_ca(tcp, "127.0.0.1", &ca, Some(&identity)).expect("tls");
+    let mut tls =
+        crate::net::tls::connect_with_ca(tcp, "127.0.0.1", &ca, Some(&identity)).expect("tls");
     let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
     let _ = write!(
         tls,

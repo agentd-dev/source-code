@@ -740,7 +740,7 @@ fn approve_names_are_required_and_well_formed() {
 /// advertised origin.
 #[test]
 fn wildcard_listener_has_no_loopback_operator() {
-    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../../libs/net/tests/fixtures");
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
     let port = common::free_port();
     let origin = format!("https://localhost:{port}");
     let yaml = config(&format!("https://0.0.0.0:{port}"), "", MEMORY).replace(

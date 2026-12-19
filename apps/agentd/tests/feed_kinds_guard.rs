@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use agentd::runtime::surface::events::FeedKind;
 
 /// The trees that push onto the feed.
-const SCANNED: &[&str] = &["../../libs/core/src", "src"];
+const SCANNED: &[&str] = &["src"];
 
 /// The file that forwards a kind it was handed rather than naming one.
 const FORWARDS: &str = "runtime/a2a_server/feed.rs";

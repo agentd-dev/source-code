@@ -3,11 +3,11 @@
 //! AG-UI over HTTP + SSE and nothing else drives the real daemon, and every
 //! stream it reads is held to the protocol — `200 text/event-stream`, one
 //! `data:` line per event, LF only, every event valid against AG-UI 1.0's
-//! own schema (vendored under `libs/core/tests/ag-ui/vendor/`), the
+//! own schema (vendored under `apps/agentd/tests/ag-ui/vendor/`), the
 //! stream in the specification's order and ending with its terminal event.
 //!
 //! The order and the schema are checked by the same checker agentd's own
-//! tests use (`libs/core/src/a2a/agui/verify.rs`, with the dependency-free
+//! tests use (`apps/agentd/src/a2a/agui/verify.rs`, with the dependency-free
 //! JSON Schema validator and JSON Patch it reads), compiled into this crate
 //! from its source — never linked from the agentd library — and itself held
 //! to the specification's own conformance streams in agentd's unit tests.
@@ -18,7 +18,7 @@ use crate::checks::util::{exchange, free_port, mock_llm, wait_ready, write_file}
 use crate::harness::{Daemon, MockLlm, TempDir};
 use crate::{Category, Check, Harness, Outcome};
 
-#[path = "../../../../libs/core/src/a2a/agui/verify.rs"]
+#[path = "../../../../apps/agentd/src/a2a/agui/verify.rs"]
 #[allow(dead_code)]
 mod verify;
 
@@ -88,7 +88,7 @@ const A2UI_BASIC: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/cat
 
 /// The vendored AG-UI 1.0 schema, made checkable.
 fn schema() -> Value {
-    let raw = include_str!("../../../../libs/core/tests/ag-ui/vendor/schema.json");
+    let raw = include_str!("../../../../apps/agentd/tests/ag-ui/vendor/schema.json");
     verify::closed_schema(&serde_json::from_str(raw).expect("the vendored AG-UI schema"))
 }
 

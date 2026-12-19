@@ -1,13 +1,12 @@
 # agent workspace.
 #
-# `libs/core` is the engine library (`agentd-core`) and `apps/agentd`
-# is the thin binary shell over it — one `agentd` binary that is CLI, daemon,
-# and subagent re-exec in one. `e2e/conformance` is the black-box
+# `apps/agentd` is agentd: the engine (the library `agentd`) and the thin binary
+# over it, one `agentd` that is CLI, daemon, and subagent re-exec in one. `e2e/conformance` is the black-box
 # conformance suite: it drives the real binary (MCP client/server, supervisor,
 # the ReAct loop) and asserts each contract, never linking the agent library.
 [workspace]
 resolver = "3"
-members = ["libs/net", "libs/mcp", "libs/core", "apps/agentd", "e2e/conformance", "tools/bazel/features"]
+members = ["apps/agentd", "e2e/conformance", "tools/bazel/features"]
 # Release profile for a distributable single binary: size-first, LTO'd, stripped,
 # abort-on-panic. This is a cloud appliance shipped on `scratch`, so a smaller
 # static binary (faster pulls, smaller attack surface) beats peak CPU — and

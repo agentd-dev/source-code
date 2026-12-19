@@ -8,7 +8,7 @@ file never repeats a version.
 load("@crates//:defs.bzl", "aliases", "all_crate_deps")
 load("@rules_rust//rust:defs.bzl", "rust_test")
 
-# Every feature of agentd-core and agentd-cli: what `cargo test
+# Every feature of agentd-cli: what `cargo test
 # --all-features` builds, and what the test targets here build.
 ALL_FEATURES = [
     "a2a",
@@ -67,7 +67,7 @@ def integration_tests(package, version, deps = [], shared = [], data = [], env =
     path from there.
 
     Args:
-        package: the package path, e.g. "libs/net".
+        package: the package path, e.g. "apps/agentd".
         version: the crate's version, CARGO_PKG_VERSION of the test crates.
         deps: workspace crates the tests use, besides the crate's own deps.
         shared: modules every test crate includes (tests/common/**).

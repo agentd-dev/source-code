@@ -9,7 +9,7 @@ JSON spec) over the Streamable-HTTP transport agentd's client speaks, and return
 scripted (or echo) results — so a benchmark that provides its own functions
 (BFCL) or a stubbed environment (MCP-Universe offline) is a data file, not code.
 
-Speaks the minimal wire agentd expects (mirrors libs/core/src/mcp/mock_http.rs):
+Speaks the minimal wire agentd expects (mirrors apps/agentd/src/mcp/mock_http.rs):
   * any method it does not implement -> JSON-RPC -32601;
   * `initialize` -> capabilities {tools:{}} + serverInfo, stamping Mcp-Session-Id;
   * `notifications/initialized` (a POST notification) -> 202, no body;

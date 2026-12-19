@@ -161,16 +161,16 @@ pub fn request(
     headers: &[(&str, &str)],
     body: &[u8],
 ) -> Result<Resp, String> {
-    let u = net::http::Url::parse(url)?;
+    let u = crate::net::http::Url::parse(url)?;
     if !u.is_tls() {
         return Err(format!("{url} is not an HTTPS URL"));
     }
     let ca = std::fs::read(tls_fixture("ca.pem")).map_err(|e| format!("the test CA: {e}"))?;
-    let tcp = net::http::connect_tcp(&u.host, u.port, Duration::from_secs(10))
+    let tcp = crate::net::http::connect_tcp(&u.host, u.port, Duration::from_secs(10))
         .map_err(|e| format!("connect {url}: {e}"))?;
-    let mut tls = net::tls::connect_with_ca(tcp, &u.host, &ca, None)
+    let mut tls = crate::net::tls::connect_with_ca(tcp, &u.host, &ca, None)
         .map_err(|e| format!("tls {url}: {e}"))?;
-    let r = net::http::send(&mut tls, &u.host_header(), method, &u.path, headers, body)
+    let r = crate::net::http::send(&mut tls, &u.host_header(), method, &u.path, headers, body)
         .map_err(|e| format!("{method} {url}: {e}"))?;
     Ok(Resp {
         status: r.status,
@@ -294,7 +294,7 @@ impl Discovered {
 }
 
 fn host_of(url: &str) -> String {
-    net::http::Url::parse(url)
+    crate::net::http::Url::parse(url)
         .map(|u| u.host)
         .unwrap_or_default()
 }
@@ -434,9 +434,10 @@ impl Agent {
     pub fn start() -> Agent {
         let cert = std::fs::read(tls_fixture("server.pem")).expect("the test server certificate");
         let pem = std::fs::read(tls_fixture("server.key")).expect("the test server key");
-        let identity = net::tls::ServerIdentity::from_pem(&cert, &pem).expect("the test identity");
+        let identity =
+            crate::net::tls::ServerIdentity::from_pem(&cert, &pem).expect("the test identity");
         let acceptor =
-            Arc::new(net::tls::TlsAcceptor::new(identity, None).expect("a TLS acceptor"));
+            Arc::new(crate::net::tls::TlsAcceptor::new(identity, None).expect("a TLS acceptor"));
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         listener.set_nonblocking(true).expect("nonblocking");
         let origin = format!("https://{}", listener.local_addr().expect("address"));

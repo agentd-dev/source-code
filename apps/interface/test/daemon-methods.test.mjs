@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // MONOREPO-ONLY: this test reads the daemon's Rust sources from the
-// repository (libs/core/src/runtime/surface/), which the npm package
+// repository (apps/agentd/src/runtime/surface/), which the npm package
 // does not ship. It runs wherever `npm test` runs — inside the agentd tree.
 //
 // CORE_METHODS (a2a.ts) is the client's list of the A2A 1.0 methods. The
@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { CORE_METHODS } from '../dist/client/a2a.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const surface = join(here, '..', '..', '..', 'libs', 'core', 'src', 'runtime', 'surface');
+const surface = join(here, '..', '..', '..', 'apps', 'agentd', 'src', 'runtime', 'surface');
 
 /** The body of `pub const <name>: <type> = &[ … ];` in a Rust source (rustfmt may break the line at `=`). */
 function constBody(src, name) {

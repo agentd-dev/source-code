@@ -43,7 +43,7 @@ store contract):
 ## Dev workflow
 
 ```sh
-cargo build -p agentd-core                     # the engine, default features
+cargo build -p agentd-cli                      # default features
 cargo test --workspace --all-features
 cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --all
@@ -53,8 +53,7 @@ cargo run -p agentd-conformance                # the black-box behavioural suite
 Build with **default** features too, not only `--all-features`: the default
 build carries a three-dependency moat (`libc`, `serde`, `serde_json`) that a
 full-feature build hides, and a new dependency that lands there is a decision,
-not an accident. Features are compile-time and each one is a 1:1 forward from
-`agentd-cli` to `agentd-core`, so a feature-solo build is the only way to catch
+not an accident. Features are compile-time, and a feature-solo build is the only way to catch
 a `cfg` that only compiles when a neighbour is also on.
 
 ### Bazel

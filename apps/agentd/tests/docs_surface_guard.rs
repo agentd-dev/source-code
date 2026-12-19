@@ -77,7 +77,7 @@ fn scan_set() -> Vec<PathBuf> {
         assert!(root.join(f).is_file(), "{f} is gone — update the scan set");
         files.push(PathBuf::from(f));
     }
-    for group in ["libs", "apps", "e2e"] {
+    for group in ["apps", "e2e"] {
         for project in std::fs::read_dir(root.join(group)).unwrap().flatten() {
             let readme = Path::new(group).join(project.file_name()).join("README.md");
             if root.join(&readme).is_file() {
@@ -158,10 +158,11 @@ fn method_like(token: &str) -> bool {
 fn mcp_methods() -> &'static [String] {
     static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     NAMES.get_or_init(|| {
-        let src = std::fs::read_to_string(workspace_root().join("libs/mcp/src/wire.rs")).unwrap();
+        let src =
+            std::fs::read_to_string(workspace_root().join("apps/agentd/src/mcp/wire.rs")).unwrap();
         let (_, module) = src
             .split_once("pub mod method {")
-            .expect("libs/mcp/src/wire.rs keeps its method names in `pub mod method`");
+            .expect("apps/agentd/src/mcp/wire.rs keeps its method names in `pub mod method`");
         let module = module.split("\n}").next().unwrap();
         let names: Vec<String> = module
             .lines()

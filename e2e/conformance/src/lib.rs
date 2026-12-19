@@ -19,12 +19,19 @@ pub mod report;
 // linked from its library: the checker the `ag-ui` family holds every stream
 // to is the one agentd's own tests prove against AG-UI 1.0's conformance
 // streams.
-#[path = "../../../libs/core/src/jsonpatch.rs"]
+#[path = "../../../apps/agentd/src/jsonpatch.rs"]
 #[allow(dead_code)]
 mod jsonpatch;
-#[path = "../../../libs/core/src/jsonschema.rs"]
+#[path = "../../../apps/agentd/src/jsonschema.rs"]
 #[allow(dead_code)]
 mod jsonschema;
+// The transport the `companies` family dials and serves with: HTTP/1.1 and TLS
+// over a socket, with no agentd type in it. `net` uses nothing else of agentd
+// (apps/agentd/tests/net_stands_alone.rs holds it to that), so compiling it
+// here links none of the engine.
+#[path = "../../../apps/agentd/src/net/mod.rs"]
+#[allow(dead_code, unused_imports)]
+mod net;
 
 pub use harness::Harness;
 pub use report::Report;

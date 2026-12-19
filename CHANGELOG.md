@@ -7,15 +7,30 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 
 ## Unreleased
 
-- **The repository has the standard layout.** The crates moved:
-  `crates/net` → `libs/net`, `crates/mcp` → `libs/mcp`, `crates/agentd` →
-  `libs/core`, `crates/agentd-cli` → `apps/agentd`, and
-  `crates/agentd-conformance` → `e2e/conformance`. So did the rest:
+- **Breaking for Rust embedders: agentd is one crate.** `agentd-core`,
+  `agentd-mcp` and `agentd-net` are merged into `agentd-cli`, which now has a
+  library, `agentd`, beside the binary. `cargo install agentd-cli` is
+  unchanged, and so are the binary, its features and its defaults. If your
+  program depends on `agentd-core`, change the package; the paths under
+  `agentd::` are the same:
+
+  ```toml
+  agentd = { package = "agentd-core", version = "1.35" }  # old
+  agentd = { package = "agentd-cli", version = "1.36" }   # new
+  ```
+
+  `mcp::…` of `agentd-mcp` is now `agentd::mcp::…`, and `net::…` of
+  `agentd-net` is `agentd::net::…`. The three old crates stay on crates.io and
+  get no further releases. The source is all in `apps/agentd/`
+  ([ADR 0005](docs/adrs/0005-agentd-is-one-crate.md)).
+
+- **The repository has the standard layout.** `crates/agentd-cli` is
+  `apps/agentd`, which the library crates joined (above), and
+  `crates/agentd-conformance` is `e2e/conformance`. The rest moved too:
   `web/` → `apps/site/`, `interface/` → `apps/interface/`, `scripts/` →
-  `tools/ci/`, `bench/` → `tools/bench/`, `rfcs/` → `docs/rfcs/`. Crate
-  names, package names and published artifacts are unchanged. The site
-  now resolves a doc's repository links against that doc's own directory,
-  and two path guards that skipped missing directories now fail on them.
+  `tools/ci/`, `bench/` → `tools/bench/`, `rfcs/` → `docs/rfcs/`. The site now
+  resolves a doc's repository links against that doc's own directory, and two
+  path guards that skipped missing directories now fail on them.
 
 - **Bazel builds and tests agentd.** `MODULE.bazel` (Bazel 9.3.3, rules_rust
   0.75 with crate_universe, toolchains_musl) reads the dependencies from

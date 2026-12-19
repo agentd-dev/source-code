@@ -88,51 +88,26 @@ dependencies = [
 name = "agentd-bazel-features"
 version = "0.0.0"
 dependencies = [
- "agentd-core",
- "agentd-mcp",
- "agentd-net",
+ "agentd-cli",
 ]
 
 [[package]]
 name = "agentd-cli"
 version = "1.35.0"
 dependencies = [
- "agentd-core",
- "instruction-md",
- "libc",
- "ring",
- "rustls",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "agentd-conformance"
-version = "1.8.0"
-dependencies = [
- "agentd-net",
- "libc",
- "ring",
- "serde_json",
-]
-
-[[package]]
-name = "agentd-core"
-version = "1.35.0"
-dependencies = [
  "a2a-client-lf",
  "a2a-lf",
  "a2a-pb",
  "a2a-server-lf",
- "agentd-mcp",
- "agentd-net",
  "async-trait",
  "aws-lc-rs",
  "aws-lc-sys",
  "axum",
  "cel-interpreter",
  "chrono",
+ "futures",
  "futures-util",
+ "http",
  "hyper",
  "hyper-util",
  "instruction-md",
@@ -141,39 +116,31 @@ dependencies = [
  "prost",
  "reqwest",
  "ring",
+ "rmcp",
+ "rustls",
  "serde",
  "serde_json",
  "sha3",
+ "sse-stream",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
  "tokio-stream",
  "tonic",
  "tonic-prost",
  "tower",
+ "webpki-roots",
 ]
 
 [[package]]
-name = "agentd-mcp"
-version = "6.0.0"
+name = "agentd-conformance"
+version = "1.8.0"
 dependencies = [
- "agentd-net",
- "futures",
- "http",
- "rmcp",
- "serde",
- "serde_json",
- "sse-stream",
- "thiserror 2.0.21",
- "tokio",
- "tokio-stream",
-]
-
-[[package]]
-name = "agentd-net"
-version = "4.1.0"
-dependencies = [
+ "libc",
+ "ring",
  "rustls",
+ "serde_json",
  "webpki-roots",
 ]
 

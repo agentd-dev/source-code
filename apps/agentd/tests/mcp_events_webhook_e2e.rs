@@ -21,10 +21,7 @@ use std::time::{Duration, Instant};
 const REVISION: &str = "2026-07-28";
 
 fn fixtures() -> String {
-    format!(
-        "{}/../../libs/net/tests/fixtures",
-        env!("CARGO_MANIFEST_DIR")
-    )
+    format!("{}/tests/fixtures", env!("CARGO_MANIFEST_DIR"))
 }
 
 fn events(log: &str, name: &str) -> Vec<Value> {

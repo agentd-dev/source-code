@@ -5,8 +5,10 @@
 //! refused.
 #![cfg(all(unix, feature = "a2a"))]
 
+mod common;
+
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,14 +19,6 @@ use serde_json::Value;
 
 fn fixture(name: &str) -> String {
     format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 /// The child, its log, and the directory both live in (kept until drop).
@@ -49,7 +43,7 @@ impl Drop for Daemon {
 
 fn start(extra: &[&str]) -> (Daemon, u16) {
     let dir = tempfile::tempdir().unwrap();
-    let port = free_port();
+    let port = common::free_port();
     let cfg = dir.path().join("agentd.yaml");
     std::fs::write(
         &cfg,

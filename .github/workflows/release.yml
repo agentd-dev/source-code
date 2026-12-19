@@ -259,7 +259,7 @@ jobs:
   # vendored, cargo-deny with an advisory snapshot, and agentd-build, which
   # builds agentd with a feature set of your own, offline. Not a Bazel target
   # (ADR 0006): what it ships is a cargo toolchain. Built natively on each
-  # architecture; the push by digest is the last step.
+  # architecture and kept as an artifact: the `images` job pushes it.
   builder:
     needs: [plan, cut]
     strategy:
@@ -273,7 +273,6 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
-      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -295,15 +294,20 @@ jobs:
           docker build --target builder -t agentd-builder \
             --build-arg "FEATURES=$FEATURES" --build-arg "VERSION=v$VERSION" --build-arg "REVISION=$REVISION" .
           docker run --rm agentd-builder --list
-      - name: Push
-        if: ${{ !inputs.dry-run }}
+      - name: Save
         env:
-          GH_TOKEN: ${{ github.token }}
-          IMAGE: ghcr.io/${{ github.repository_owner }}/agentd-builder:${{ needs.plan.outputs.version }}-${{ matrix.arch }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
-          docker tag agentd-builder "$IMAGE"
-          docker push "$IMAGE"
+          set -o pipefail
+          docker save agentd-builder | zstd -q -T0 -o "$RUNNER_TEMP/builder-$ARCH.tar.zst"
+          ls -l "$RUNNER_TEMP/builder-$ARCH.tar.zst"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: builder-${{ matrix.arch }}
+          path: ${{ runner.temp }}/builder-${{ matrix.arch }}.tar.zst
+          if-no-files-found: error
+          compression-level: 0 # zstd has done it
+          retention-days: 7
 
   # The npm tarball, and the crate's dry run.
   packages:
@@ -430,6 +434,12 @@ jobs:
         with:
           name: image
           path: ${{ runner.temp }}/image
+      - if: matrix.image == 'agentd-builder'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: builder-*
+          path: ${{ runner.temp }}/builder
+          merge-multiple: true
       - id: push
         name: Push, tag, sign and attest the SBOM
         env:
@@ -489,8 +499,10 @@ jobs:
   # main's manifests keep the real version, so main takes the release commit:
   # a fast-forward, after a check that the commit writes a release and nothing
   # else. If main moved meanwhile, a pull request brings it. Never a force.
+  # Last of all: the push deploys agentd.dev, whose docs then name this
+  # version, so by now a reader can install it from everywhere they say.
   main:
-    needs: [cut, verify, build]
+    needs: [cut, github-release, images, publish-npm, publish-crates]
     if: ${{ !inputs.dry-run && inputs.channel == 'stable' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

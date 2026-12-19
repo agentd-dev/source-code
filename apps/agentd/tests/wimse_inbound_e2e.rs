@@ -23,12 +23,14 @@
 //! [feature: wimse]
 #![cfg(all(feature = "wimse", feature = "a2a", unix))]
 
+mod common;
+
 use agentd::wimse::httpsig::{self, Policy, RequestSigning, Response, Target};
 use agentd::wimse::jose::{Alg, SigningKey, sign_compact};
 use agentd::wimse::wit::Anchors;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -351,14 +353,6 @@ fn fixture(name: &str) -> String {
     format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
 }
 
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 struct Daemon {
     child: Child,
     log: PathBuf,
@@ -369,7 +363,7 @@ impl Daemon {
     /// Write `config` (its `PORT` the port) and start agentd on it; wait
     /// until the port answers.
     fn start(dir: tempfile::TempDir, config: &str) -> (Daemon, u16) {
-        let port = free_port();
+        let port = common::free_port();
         let cfg = dir.path().join("agentd.yaml");
         std::fs::write(&cfg, config.replace("PORT", &port.to_string())).unwrap();
         let log = dir.path().join("agentd.log");

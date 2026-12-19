@@ -2,7 +2,9 @@
 
 - Status: accepted
 - Date: 2026-12-19
-- Deciders: Andrii Tsok
+- Deciders: Andrii Tsok, that versions continue semver and manifests carry them. How `main` takes
+  the release commit and the Dockerfile build of the builder image are the implementation's
+  choices, and await confirmation.
 
 ## Context
 
@@ -21,7 +23,7 @@ manifests on the branch stay at `0.0.0`.
 is the default. It departs from the practice in two places.
 
 **`main` carries the real version.** agentd's versions continue from 1.35.0. The engine takes the
-last version from the `v*` tags. After the cut, the `main` job fast-forwards `main` to the release
+last version from the `v*` tags. When everything is published, the `main` job fast-forwards `main` to the release
 commit with the release App's token, when `tools/release/version.mjs check` has shown that the
 commit changes versions, lockfiles and the changelog and nothing else. If `main` moved meanwhile,
 the job opens a pull request with the commit. It never forces.
@@ -45,8 +47,9 @@ Also decided here:
   The changelog stays written by people; the commit list is used only when nobody wrote a section.
 - A real release needs `CI / gate` to have passed on the commit, then runs `cargo deny` again and
   the tests that read versions on the cut itself.
-- The registries come last. crates.io and npm take nothing until the release, its archives and both
-  images are out.
+- Nothing but the tag is public until every artifact is built and checked. The registries come after
+  the GitHub Release, its archives and both images. `main` takes the release commit last, because
+  that push deploys the docs on agentd.dev, which name the version a reader installs.
 - `packaging/` and `skills/` stay at the root. `packaging/` holds what is neither an app nor a
   library: the builder's files, the systemd unit, the Debian script and the SchemaStore entries
   (which were `contrib/`). `skills/agentd` is at the path that skill installers read.

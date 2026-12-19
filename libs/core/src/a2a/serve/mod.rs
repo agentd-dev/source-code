@@ -1364,7 +1364,7 @@ mod tests {
         );
 
         // A null id and null params are a request the SDK reads — the id
-        // echoed as null, the params as `{}` (`sdk_gaps::request`).
+        // echoed as null, the params as `{}`.
         for body in [
             r#"{"jsonrpc":"2.0","id":null,"method":"GetTask","params":{"id":"t"}}"#,
             r#"{"jsonrpc":"2.0","id":"p","method":"GetTask","params":null}"#,
@@ -1440,8 +1440,7 @@ mod tests {
         );
     }
 
-    /// The last page of a listing says so, as the spec's response does
-    /// ([`crate::a2a::sdk_gaps::answer`]).
+    /// The last page of a listing says so, as the spec's response does.
     #[tokio::test]
     async fn a_listing_keeps_its_required_fields() {
         let (router, _) = listener(|_| json!({"pageSize": 50}), None);

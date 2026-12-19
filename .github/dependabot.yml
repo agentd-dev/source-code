@@ -23,6 +23,11 @@ updates:
     groups:
       cargo:
         update-types: [minor, patch]
+    ignore:
+      # rmcp's streamable HTTP client takes sse-stream 0.2's types, and agentd's
+      # transport (libs/mcp/src/rmcp_transport.rs) hands it those. Move when rmcp does.
+      - dependency-name: sse-stream
+        versions: [">=0.3"]
 
   # Two packages, each with its own package-lock.json.
   - package-ecosystem: npm
@@ -36,6 +41,11 @@ updates:
     groups:
       npm:
         update-types: [minor, patch]
+    ignore:
+      # @a2ui/react takes zod 3 as a peer; the interface names zod only to
+      # supply it. Move when @a2ui does.
+      - dependency-name: zod
+        update-types: [version-update:semver-major]
 
   # The official A2A Python SDK the interop tests use. Its pin is
   # deliberate (a new SDK release is a new reading of the spec), so its
@@ -60,6 +70,11 @@ updates:
     groups:
       docker:
         update-types: [minor, patch]
+    ignore:
+      # The image builds with the crates' rust-version (builder_image.rs holds
+      # the two equal), so the rust tag moves with rust-version, not on its own.
+      - dependency-name: rust
+        update-types: [version-update:semver-major, version-update:semver-minor]
 
   - package-ecosystem: bazel
     directory: /

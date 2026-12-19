@@ -13,7 +13,7 @@
 #   docker run --rm -p 8080:8080 agentd-ui
 #   docker run --rm -p 8080:8080 -e AGENTD_UI_MEDIA_ORIGINS=https://cdn.example.com agentd-ui
 
-FROM node:22-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /src
 # Install with the lockfile so a build is reproducible from the committed tree.
 COPY package.json package-lock.json ./
@@ -23,7 +23,7 @@ RUN npm run build
 
 # `nginx-unprivileged` listens on 8080 as a non-root user, which is what most
 # schedulers want and avoids a CAP_NET_BIND_SERVICE just to serve files.
-FROM nginxinc/nginx-unprivileged:1.27-alpine
+FROM nginxinc/nginx-unprivileged:1.31-alpine
 COPY --from=build /src/dist/web /usr/share/nginx/html
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
 # AGENTD_UI_MEDIA_ORIGINS (https origins for A2UI images, video and audio) is

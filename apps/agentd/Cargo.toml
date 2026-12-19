@@ -81,7 +81,7 @@ rustls = { version = "0.23", default-features = false, features = ["std", "aws_l
 tempfile = "3"
 # The instruction.md SDK, read directly: the agent text agentd delivers is
 # compared with the SDK's own, byte for byte (instruction_document_e2e).
-instruction-md = "0.5.0"
+instruction-md = "0.6.1"
 
 # Unix-only test helper: send SIGTERM to a spawned agent to exercise the
 # graceful-drain → exit-0 contract for the long-lived (loop/schedule/reactive)

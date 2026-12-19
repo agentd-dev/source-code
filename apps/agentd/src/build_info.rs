@@ -11,6 +11,17 @@
 
 use serde_json::{Value, json};
 
+/// The crates this binary links, for the scanner that makes its SBOM: a
+/// release build gives the list (tools/release/dep_list.bzl). `build_info`
+/// refers to it, because `#[used]` alone does not keep it: that asks the linker
+/// for a section flag binutils has had only since 2.36, and the release's musl
+/// toolchain has 2.33.
+#[cfg(agentd_dep_list)]
+#[used]
+#[unsafe(link_section = ".dep-v0")]
+static DEP_LIST: [u8; include_bytes!(env!("AGENTD_DEP_LIST")).len()] =
+    *include_bytes!(env!("AGENTD_DEP_LIST"));
+
 /// Every cargo feature of agentd-cli, with whether this build has it.
 /// `default` is not among them: it names the set `tls` belongs to rather than
 /// a capability. A test holds this list to `Cargo.toml`'s `[features]`.
@@ -56,6 +67,8 @@ fn given(v: Option<&'static str>) -> Option<&'static str> {
 
 /// The `--build-info` document.
 pub(crate) fn build_info() -> Value {
+    #[cfg(agentd_dep_list)]
+    std::hint::black_box(&DEP_LIST);
     json!({
         "name": "agentd",
         "version": agentd::VERSION,

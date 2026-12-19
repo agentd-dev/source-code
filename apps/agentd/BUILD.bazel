@@ -10,6 +10,7 @@ load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//tools/bazel:defs.bzl", "ALL_FEATURES", "RELEASE_FEATURES", "integration_tests")
 load("//tools/release:defs.bzl", "for_platform", "image_labels", "revision_env")
+load("//tools/release:dep_list.bzl", "dep_list")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -118,15 +119,34 @@ rust_binary(
     version = VERSION,
     srcs = BIN_SRCS,
     aliases = aliases(),
+    compile_data = [":dep_list"],
     crate_features = RELEASE_FEATURES,
     crate_name = "agentd",
     edition = "2024",
     proc_macro_deps = all_crate_deps(proc_macro = True),
-    rustc_env_files = [":revision_env"],
+    rustc_env_files = [
+        ":dep_list_env",
+        ":revision_env",
+    ],
+    rustc_flags = ["--cfg=agentd_dep_list"],
     deps = [
         ":build_script",
         ":lib_release",
     ] + all_crate_deps(normal = True),
+)
+
+# The crates the release binary links, which it carries for SBOM scanners.
+dep_list(
+    name = "dep_list",
+    package = "agentd-cli",
+    version = VERSION,
+    deps = [":lib_release"] + all_crate_deps(normal = True),
+)
+
+filegroup(
+    name = "dep_list_env",
+    srcs = [":dep_list"],
+    output_group = "env",
 )
 
 # The commit `--build-info` names, when the build is told one:

@@ -1,7 +1,8 @@
 # What a release ships and how its version is written: defs.bzl (the facts a
-# build is told), version.mjs and projects.json (the cut).
+# build is told), dep_list.bzl (the crates it links), version.mjs and projects.json (the cut).
 
 load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("@rules_rust//rust:defs.bzl", "rust_binary")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -10,6 +11,13 @@ package(default_visibility = ["//visibility:public"])
 string_flag(
     name = "revision",
     build_setting_default = "",
+)
+
+# dep_list.bzl's tool.
+rust_binary(
+    name = "zlib",
+    srcs = ["zlib.rs"],
+    edition = "2024",
 )
 
 filegroup(

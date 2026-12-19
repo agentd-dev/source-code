@@ -571,7 +571,7 @@ test('echo verification', async (t) => {
   await rejects(call(EP, 'SendMessage', {}, o), (e) => {
     assert.ok(e instanceof ClientError);
     assert.equal(e.kind, 'extension-not-activated');
-    assert.ok(e.message.includes(X), e.message);
+    assert.equal(e.message, `the agent did not activate ${X} for this call`);
   });
   // An empty echo is an answer too: nothing was activated.
   echo = '';

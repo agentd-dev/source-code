@@ -1,4 +1,4 @@
-# Git hooks. Install once per clone: `lefthook install`.
+# Git hooks. Install once per clone: `bazel run @multitool//tools/lefthook:cwd -- install`.
 # Hooks are a convenience for people; CI runs the same checks and is the gate.
 pre-commit:
   parallel: true
@@ -16,4 +16,5 @@ pre-commit:
 commit-msg:
   commands:
     dco:
-      run: grep -qiE '^Signed-off-by: .+ <.+@.+>' {1} || { echo "commit needs a DCO sign-off (git commit -s)"; exit 1; }
+      run: |
+        grep -qiE '^Signed-off-by: .+ <.+@.+>' {1} || { echo "commit needs a DCO sign-off (git commit -s)"; exit 1; }

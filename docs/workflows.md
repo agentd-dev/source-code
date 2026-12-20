@@ -57,7 +57,7 @@ with, each step's status and output, the run's variables, and the
 definition hash it is pinned to. Steps read each other's outputs through
 templates such as `{{ steps.fetch.output.json }}`.
 
-The [node reference](node-registry.md) lists all 74 kinds. The
+The [node reference](node-registry.md) lists all 76 kinds. The
 [workflow language reference](workflow-language.md) covers templates, the
 document keys, statuses and limits.
 

@@ -1554,7 +1554,13 @@ fn a_server_refusing_the_list_changed_flag_keeps_its_uri_subscriptions() {
     let c = standing(&server, &["tools"]);
     c.subscribe("demo://a")
         .expect("subscribed without the flag");
-    let last = server.requests("subscriptions/listen").pop().unwrap();
+    // The last listen that names the URI: the standing one is asked for in the
+    // background, so it can reach the server after the subscribe.
+    let last = server
+        .requests("subscriptions/listen")
+        .into_iter()
+        .rfind(|r| !r.body["params"]["notifications"]["resourceSubscriptions"].is_null())
+        .expect("a listen for the URI");
     assert!(last.body["params"]["notifications"]["toolsListChanged"].is_null());
     let mut events = Vec::new();
     wait_until("the downgrade said", || {

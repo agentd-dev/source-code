@@ -91,9 +91,14 @@ agent all three — the "lethal trifecta" that turns an injected instruction
 into exfiltration — does not start, and a server with no tags counts as
 `untrusted_input`: what it answers taints the work that reads it, until the
 operator tags it, `trusted` for a server that carries no leg. The check runs
-again when an agent spawns a child, and over every workflow that text from a
-webhook, an A2A caller or an upstream event can reach. Overriding it takes
-an explicit `security.allow_trifecta`, which a hot reload cannot change.
+again when an agent spawns a child, and over every workflow that reads a
+stream fed by a webhook, an A2A caller or an upstream event. Overriding it
+takes an explicit `security.allow_trifecta`, which a hot reload cannot change.
+
+> **Limit.** A run that a webhook or an A2A caller starts directly, not
+> through a stream, is not judged on what it can reach. Narrow its steps with
+> `servers:` and `tools:`
+> ([Security model](security.md#outside-input-that-arrives-through-streams)).
 
 ## Untrusted input stays where it was read
 

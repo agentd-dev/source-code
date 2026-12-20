@@ -2,8 +2,8 @@
 //! Every complete configuration sample in the documentation loads.
 //!
 //! A reader copies a sample and runs it; one that does not load teaches the
-//! wrong key and costs the reader the debugging. So every ```yaml block in
-//! `docs/` whose top-level keys are agentd's own is validated by the binary
+//! wrong key and costs the reader the debugging. So every ```yaml block in the
+//! README and `docs/` whose top-level keys are agentd's own is validated by the binary
 //! (`--validate-config`), the way `examples/` is. A block that is part of a
 //! configuration says so on its first line (`# fragment: under <path>`) and
 //! is skipped; so is YAML that is not an agentd configuration at all (a
@@ -62,14 +62,16 @@ fn config_keys() -> BTreeSet<String> {
         .collect()
 }
 
-/// (file, first line of the block, the block) for every ```yaml block.
-fn yaml_blocks(dir: &Path) -> Vec<(PathBuf, usize, String)> {
+/// (file, first line of the block, the block) for every ```yaml block of the
+/// README and the pages in `docs/`.
+fn yaml_blocks(root: &Path) -> Vec<(PathBuf, usize, String)> {
     let mut out = Vec::new();
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root.join("docs"))
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "md"))
         .collect();
+    files.push(root.join("README.md"));
     files.sort();
     for f in files {
         let text = std::fs::read_to_string(&f).unwrap();
@@ -120,7 +122,7 @@ fn every_complete_configuration_sample_in_the_docs_loads() {
     std::fs::create_dir_all(&scratch).unwrap();
     let mut checked = 0;
     let mut failures = Vec::new();
-    for (file, line, body) in yaml_blocks(&workspace().join("docs")) {
+    for (file, line, body) in yaml_blocks(&workspace()) {
         let first = body.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
         if first.trim_start().starts_with("# fragment") {
             continue;
@@ -176,7 +178,7 @@ fn every_complete_configuration_sample_in_the_docs_loads() {
     assert!(checked > 0, "no configuration sample was found to check");
     assert!(
         failures.is_empty(),
-        "{} of {checked} configuration samples in docs/ do not load:\n{}",
+        "{} of {checked} configuration samples in the README and docs/ do not load:\n{}",
         failures.len(),
         failures.join("\n")
     );

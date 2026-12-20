@@ -1,8 +1,8 @@
 # Workflow node reference
 
 This page lists every workflow node kind agentd implements: the fields it
-takes, what it outputs, and a short sample. There are 75 kinds: 11 start
-nodes and 64 steps. It is for builders looking up a field;
+takes, what it outputs, and a short sample. There are 76 kinds: 11 start
+nodes and 65 steps. It is for builders looking up a field;
 [Author workflows](author-workflows.md) shows how the kinds fit together.
 
 ## How to read this page
@@ -25,7 +25,7 @@ agentd --workflow-schema | jq '.["$defs"].kinds | keys | length'
 ```
 
 ```
-75
+76
 ```
 
 ## Fields every step accepts

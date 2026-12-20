@@ -208,7 +208,7 @@ const SPECS = [
   ["protocols", "official SDKs · rmcp (MCP) · a2aproject/a2a-rs (A2A)"],
   ["transport", "HTTPS everywhere · rustls + ring · bundled roots"],
   ["reactor", "one writer thread · blocking I/O · kernel-enforced cancel"],
-  ["binary", "one static musl ELF · 8.5 MiB · stripped · on scratch"],
+  ["binary", "one static musl ELF · 20 MiB · stripped · on scratch"],
   ["arch", "amd64 + arm64 · nonroot · read-only rootfs"],
   ["supply chain", "cosign-signed · SPDX SBOM attested"],
 ];
@@ -247,9 +247,9 @@ export default function Home() {
               than adjectives: the two identity words carry the emphasis, the
               numbers behind them are the evidence. Four items, not five: a
               fifth wraps at desktop widths and strands a separator at the end
-              of the first line, which reads as a typo. Figures are the shipped
-              v2.1.0 amd64 artifact — keep them in step with the footprint table
-              in README.md and docs/why-rust.md. */}
+              of the first line, which reads as a typo. The size is the
+              released v1.36.0 amd64 binary (21,239,584 bytes): keep it in step
+              with the Footprint line in README.md. */}
           <div className="speclist mt-7 flex flex-wrap items-center gap-y-1 border-t border-[var(--line)] pt-4 font-mono text-xs text-[var(--dim)]">
             <span className="text-[var(--fg-strong)]">Rust</span>
             <span className="text-[var(--fg-strong)]">cloud-native</span>
@@ -261,7 +261,7 @@ export default function Home() {
                 item; `.speclist > span + span::before` only draws separators
                 between DIRECT children, so hiding one cannot strand a dot. */}
             <span>
-              8.5 MiB<span className="hidden sm:inline"> static binary</span>
+              20 MiB<span className="hidden sm:inline"> static binary</span>
             </span>
             <span>
               &lt; 1 ms<span className="hidden sm:inline"> cold</span> start
@@ -509,7 +509,7 @@ export default function Home() {
 COPY agentd /agentd
 ENTRYPOINT ["/agentd"]
 
-# 3.6 MiB download · cold start <1 ms · idle 5.5 MiB RSS`}</Term>
+# 20 MiB download · cold start <1 ms · idle 5.5 MiB RSS`}</Term>
         </div>
       </Section>
 

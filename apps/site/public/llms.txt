@@ -1,6 +1,6 @@
 # agentd
 
-> The runtime for autonomous AI agents. One static Rust binary (~8.5 MiB, musl,
+> The runtime for autonomous AI agents. One static Rust binary (~20 MiB, musl,
 > runs on `FROM scratch`) that runs an LLM agent as a **daemon**: a one-shot job,
 > a long-lived reactive daemon, or a durable DAG workflow. Tools come only from
 > remote **MCP** servers over HTTPS; it speaks **A2A** to other agents; it

@@ -108,6 +108,38 @@
       }
     ]
   },
+  "lefthook": {
+    "binaries": [
+      {
+        "kind": "file",
+        "url": "https://github.com/evilmartians/lefthook/releases/download/v2.3.3/lefthook_2.3.3_Linux_x86_64",
+        "sha256": "4c3fe083094aac832cd739a7bc66db729d176c4094b5a6440de122634504d7d7",
+        "os": "linux",
+        "cpu": "x86_64"
+      },
+      {
+        "kind": "file",
+        "url": "https://github.com/evilmartians/lefthook/releases/download/v2.3.3/lefthook_2.3.3_Linux_aarch64",
+        "sha256": "88f74d941442643f64d47ae88b0d7ab9bd33b96d2ebf561996cb4f2fe03b2956",
+        "os": "linux",
+        "cpu": "arm64"
+      },
+      {
+        "kind": "file",
+        "url": "https://github.com/evilmartians/lefthook/releases/download/v2.3.3/lefthook_2.3.3_MacOS_x86_64",
+        "sha256": "c8f2a02abc29db4c7294d79e5753ba8863dca6cc9ee6a66756e1c219fcf87aae",
+        "os": "macos",
+        "cpu": "x86_64"
+      },
+      {
+        "kind": "file",
+        "url": "https://github.com/evilmartians/lefthook/releases/download/v2.3.3/lefthook_2.3.3_MacOS_arm64",
+        "sha256": "4ad2e85a039f06d1d8436625575bc9e9b90ed67f527e11e0d7564e50b6579576",
+        "os": "macos",
+        "cpu": "arm64"
+      }
+    ]
+  },
   "osv-scanner": {
     "binaries": [
       {

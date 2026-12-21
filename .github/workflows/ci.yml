@@ -202,6 +202,10 @@ jobs:
           set -euo pipefail
           bazel run @multitool//tools/actionlint:cwd -- .github/workflows/*.yml
           bazel run @multitool//tools/zizmor:cwd -- --offline --min-severity=low .github/workflows/*.yml
+      # A lefthook.yml that does not parse runs no hook, and says so only on
+      # the commit of someone who installed them.
+      - name: the git hooks load
+        run: bazel run @multitool//tools/lefthook:cwd -- validate
       - name: what a release writes
         run: node --test tools/release/version.test.mjs
       - run: bazel run @multitool//tools/gitleaks:cwd -- git --redact --no-banner .

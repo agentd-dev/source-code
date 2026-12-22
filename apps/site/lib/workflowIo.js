@@ -3,7 +3,7 @@
 // `depends_on` entry becomes an edge (source → target means "target depends on
 // source"). The rest of the config document is preserved verbatim so an
 // import → edit → export round-trips the whole file, not just the graph.
-import yaml from "js-yaml";
+import { dump, load } from "js-yaml";
 
 // Fields the editor manages structurally on the node itself (not in the free-form
 // spec): `kind` becomes the node type, `depends_on` becomes edges.
@@ -14,7 +14,10 @@ const uid = (p) => `${p}_${(_seq++).toString(36)}${Date.now().toString(36).slice
 
 /** Parse a YAML config document into { doc, workflows: [editorWorkflow] }. */
 export function parseConfig(text) {
-  const doc = yaml.load(text) || {};
+  // js-yaml refuses a document with nothing in it (blank, or only comments);
+  // here that is an empty config.
+  const content = text.split(/\r?\n/).some((l) => l.trim() && !l.trim().startsWith("#"));
+  const doc = (content ? load(text) : null) || {};
   if (typeof doc !== "object" || Array.isArray(doc)) {
     throw new Error("config must be a YAML mapping");
   }
@@ -75,7 +78,7 @@ export function serializeConfig(doc, workflows) {
     "lifecycle",
     "observability",
   ]);
-  return yaml.dump(ordered, { lineWidth: -1, noRefs: true, sortKeys: false });
+  return dump(ordered, { lineWidth: -1, noRefs: true, sortKeys: false });
 }
 
 /** One editor workflow → a plain workflow object for the config. */

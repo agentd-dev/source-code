@@ -19,6 +19,14 @@ bazel_dep(name = "rules_multitool", version = "1.11.1")
 # Pinned CLI tools for CI and people (actionlint, zizmor, gitleaks,
 # osv-scanner): bazel run @multitool//tools/<name>:cwd -- <args>.
 # Dependabot does not move tools/tools.lock.json; update it by hand.
+#
+# Dependabot's Bazel updater runs `bazel mod deps` on a copy holding only
+# the files this file names in attributes it knows (`lock_file`, crate
+# `from_cargo`, ...). It does not know multitool's `lockfile`, so the copy
+# lacked tools/ and the run failed: "BUILD file not found ... //tools". Its
+# scanner reads the raw text, comments too, so the next line names the file
+# for it; it then copies tools/BUILD.bazel with it.
+# lock_file = "//tools:tools.lock.json"
 multitool = use_extension("@rules_multitool//multitool:extension.bzl", "multitool")
 multitool.hub(lockfile = "//tools:tools.lock.json")
 use_repo(multitool, "multitool")

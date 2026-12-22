@@ -3,7 +3,11 @@
 #
 # - Minor and patch updates come as one grouped PR per ecosystem each week.
 #   Major updates come as one PR each. Security updates come at once.
-# - Titles are conventional commits ("build(deps): ..."), so pr.yml accepts them.
+# - Titles are conventional commits ("build: ..."), so pr.yml accepts them.
+#   pr.yml allows 100 characters. A scope ("(deps-dev)") and a group over
+#   several directories ("in the npm group across 1 directory") made titles
+#   longer (#64: 107), so there is no scope and each grouped directory has
+#   its own entry.
 # - A Cargo.lock change also needs Cargo.bazel.lock.json and MODULE.bazel.lock.
 #   The "lock" job in pr.yml repins them on each Dependabot PR and approves
 #   the runs on its commit.
@@ -19,7 +23,6 @@ updates:
       day: monday
     commit-message:
       prefix: build
-      include: scope
     groups:
       cargo:
         update-types: [minor, patch]
@@ -29,15 +32,25 @@ updates:
       - dependency-name: sse-stream
         versions: [">=0.3"]
 
-  # Two packages, each with its own package-lock.json.
+  # Two packages, each with its own package-lock.json and its own entry.
   - package-ecosystem: npm
-    directories: [/apps/site, /apps/interface]
+    directory: /apps/site
     schedule:
       interval: weekly
       day: monday
     commit-message:
       prefix: build
-      include: scope
+    groups:
+      npm:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /apps/interface
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: build
     groups:
       npm:
         update-types: [minor, patch]
@@ -57,16 +70,41 @@ updates:
       day: monday
     commit-message:
       prefix: build
-      include: scope
 
   - package-ecosystem: docker
-    directories: [/, /apps/interface, /examples/docker]
+    directory: /
     schedule:
       interval: weekly
       day: monday
     commit-message:
       prefix: build
-      include: scope
+    groups:
+      docker:
+        update-types: [minor, patch]
+    ignore:
+      # The image builds with the crates' rust-version (builder_image.rs holds
+      # the two equal), so the rust tag moves with rust-version, not on its own.
+      - dependency-name: rust
+        update-types: [version-update:semver-major, version-update:semver-minor]
+
+  - package-ecosystem: docker
+    directory: /apps/interface
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: build
+    groups:
+      docker:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /examples/docker
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: build
     groups:
       docker:
         update-types: [minor, patch]
@@ -83,7 +121,6 @@ updates:
       day: monday
     commit-message:
       prefix: build
-      include: scope
     groups:
       bazel:
         update-types: [minor, patch]
@@ -95,7 +132,6 @@ updates:
       day: monday
     commit-message:
       prefix: ci
-      include: scope
     groups:
       actions:
         update-types: [minor, patch]

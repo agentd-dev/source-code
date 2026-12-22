@@ -12,7 +12,7 @@ bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "rules_cc", version = "0.2.31")
 bazel_dep(name = "rules_oci", version = "2.3.5")
 bazel_dep(name = "rules_pkg", version = "1.4.0")
-bazel_dep(name = "rules_rust", version = "0.75.0")
+bazel_dep(name = "rules_rust", version = "0.76.0")
 
 bazel_dep(name = "rules_multitool", version = "1.11.1")
 
@@ -113,8 +113,9 @@ crate.from_cargo(
 # vendored binary from protoc-bin-vendored, found through that crate's
 # CARGO_MANIFEST_DIR, which is not a path inside the build script's
 # sandbox. It honours PROTOC first, so give it the same vendored binary as
-# an input. The label names the vendored crate's version: a bump fails
-# here, loudly, until this line follows it.
+# an input. rules_rust resolves annotation labels from this module, so the
+# vendored crate's repo is also in `use_repo` below. Both name its version:
+# a bump fails here, loudly, until they follow it.
 crate.annotation(
     additive_build_file_content = 'exports_files(["bin/protoc"])',
     crate = "protoc-bin-vendored-linux-x86_64",
@@ -131,4 +132,4 @@ crate.annotation(
     build_script_env = {"AWS_LC_SYS_CMAKE_BUILDER": "0"},
     crate = "aws-lc-sys",
 )
-use_repo(crate, "crates")
+use_repo(crate, "crates", "crates__protoc-bin-vendored-linux-x86_64-3.2.0")

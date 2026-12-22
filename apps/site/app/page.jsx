@@ -206,7 +206,7 @@ const CAPS = [
 
 const SPECS = [
   ["protocols", "official SDKs · rmcp (MCP) · a2aproject/a2a-rs (A2A)"],
-  ["transport", "HTTPS everywhere · rustls + ring · bundled roots"],
+  ["transport", "HTTPS everywhere · rustls + aws-lc · bundled roots"],
   ["reactor", "one writer thread · blocking I/O · kernel-enforced cancel"],
   ["binary", "one static musl ELF · 20 MiB · stripped · on scratch"],
   ["arch", "amd64 + arm64 · nonroot · read-only rootfs"],
@@ -245,26 +245,22 @@ export default function Home() {
 
           {/* The claims a sceptical infra reader checks, as measured facts rather
               than adjectives: the two identity words carry the emphasis, the
-              numbers behind them are the evidence. Four items, not five: a
+              numbers behind them are the evidence. At most four items: a
               fifth wraps at desktop widths and strands a separator at the end
               of the first line, which reads as a typo. The size is the
               released v1.36.0 amd64 binary (21,239,584 bytes): keep it in step
-              with the Footprint line in README.md. */}
+              with the Footprint line in README.md. No start-up time here: v1.36.0
+              is ready in about 18 ms, which is no headline. */}
           <div className="speclist mt-7 flex flex-wrap items-center gap-y-1 border-t border-[var(--line)] pt-4 font-mono text-xs text-[var(--dim)]">
             <span className="text-[var(--fg-strong)]">Rust</span>
             <span className="text-[var(--fg-strong)]">cloud-native</span>
-            {/* Below `sm` the qualifiers go ("static binary", "cold") and the
-                numbers stay: the row is four facts wide and a phone is not, and
-                the size and the latency are what the reader came for. Measured,
-                not guessed — at 390px the full row overshot by 4px and at 360px
-                by 20px. Each qualifier is a NESTED span so it stays inside its
-                item; `.speclist > span + span::before` only draws separators
-                between DIRECT children, so hiding one cannot strand a dot. */}
+            {/* Below `sm` the qualifier ("static binary") goes and the number
+                stays: the size is what the reader came for. The qualifier is a
+                NESTED span so it stays inside its item; `.speclist > span +
+                span::before` only draws separators between DIRECT children, so
+                hiding it cannot strand a dot. */}
             <span>
               20 MiB<span className="hidden sm:inline"> static binary</span>
-            </span>
-            <span>
-              &lt; 1 ms<span className="hidden sm:inline"> cold</span> start
             </span>
           </div>
         </div>
@@ -505,11 +501,13 @@ export default function Home() {
               </div>
             ))}
           </div>
+          {/* v1.36.0 amd64: the image is one 20.3 MiB layer; idle with one
+              schedule it holds 15.4 MiB RSS on one thread (README Footprint). */}
           <Term title="the whole image">{`FROM scratch
 COPY agentd /agentd
 ENTRYPOINT ["/agentd"]
 
-# 20 MiB download · cold start <1 ms · idle 5.5 MiB RSS`}</Term>
+# 20 MiB download · idle 15 MiB RSS · one thread`}</Term>
         </div>
       </Section>
 

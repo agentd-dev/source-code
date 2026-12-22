@@ -28,10 +28,11 @@
 # ---------------------------------------------------------------------------
 FROM rust:1.96-bookworm AS build
 
-# Capability surface is compile-time. The default build links `tls` (the
-# transport). Override to add opt-in surfaces, e.g.
-# --build-arg FEATURES=a2a,cron,metrics,otel — or --no-default-features
-# (empty FEATURES + the build below) for the TLS-free loopback-sidecar posture.
+# Capability surface is compile-time. The build below passes
+# --no-default-features, so an empty FEATURES gives the TLS-free
+# loopback-sidecar posture; name what the image needs, e.g.
+# --build-arg FEATURES=tls, or FEATURES=a2a,cron,metrics,otel (`a2a` implies
+# `tls`).
 ARG FEATURES=""
 
 # Static musl target so the runtime stage needs no libc / dynamic loader.

@@ -27,10 +27,14 @@ docker build -f examples/docker/Dockerfile \
   --build-arg FEATURES=a2a,cron,metrics,otel -t agentd:full .
 ```
 
-Feature flags map to the crate's `[features]` (see `apps/agentd/Cargo.toml`): `tls` (rustls+ring, bundled roots
-— **on by default**, it is the transport), `a2a`, `cron`, `metrics`, `otel`,
-`hot-reload`, `config-watch`, `cel`, `aauth`, `sign`, `oci`, `decrypt`, `oauth`,
-`exec`. The workflow engine is not among them: it compiles unconditionally.
+Feature flags map to the crate's `[features]` (see `apps/agentd/Cargo.toml`, and
+[docs/features.md](../../docs/features.md) for what each one adds): `tls`
+(rustls with aws-lc, bundled roots; the crate's default, which this Dockerfile
+builds without unless `FEATURES` names it),
+`a2a`, `cron`, `metrics`, `otel`, `hot-reload`, `config-watch`, `cel`, `aauth`,
+`sign`, `oci`, `decrypt`, `oauth`, `mcp-events`, `companies`, `xaa`, `x402`,
+`wimse`, `mock-models`, `exec`. `internal-mocks` is test scaffolding, not for an
+image. The workflow engine is not among them: it compiles unconditionally.
 
 ## Run — one-shot (`once`)
 

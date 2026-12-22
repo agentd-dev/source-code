@@ -277,6 +277,39 @@ jobs:
       - run: npm test
       - run: npm run frames
 
+  # The website (apps/site/), built as deploy.yml builds it, so a change that
+  # breaks it fails here and not after the merge. A missing export fails a
+  # Turbopack build, but webpack only warns ("Attempted import error") and
+  # exits 0, and the page then breaks in the browser; the log is checked for
+  # both spellings.
+  site:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: apps/site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/site/package-lock.json
+      - run: npm ci
+      - run: cp ../../install.sh public/install.sh
+      - name: the site builds, with every import found
+        run: |
+          set -o pipefail
+          npm run build 2>&1 | tee "$RUNNER_TEMP/site-build.log"
+          if grep -nE "Attempted import error|export .* was not found|doesn't exist in target module" "$RUNNER_TEMP/site-build.log"; then
+            echo "::error::the site build reports a missing import (the lines above)"
+            exit 1
+          fi
+
   # The contract between the daemon and its clients, held three ways: to the
   # published extension files (the golden examples, validated with ajv), to
   # the real daemon over the wire (live.e2e.mjs, every frame and reply against
@@ -519,7 +552,7 @@ jobs:
   gate:
     # The ONE required check: "CI / gate". Do not rename this job.
     if: always()
-    needs: [lint, build-test, test, policy, deny, interface, contract, features, static-binary, image]
+    needs: [lint, build-test, test, policy, deny, interface, site, contract, features, static-binary, image]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

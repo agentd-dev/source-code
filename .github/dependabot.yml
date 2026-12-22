@@ -43,6 +43,12 @@ updates:
     groups:
       npm:
         update-types: [minor, patch]
+    ignore:
+      # mermaid 13 removes dagre ("dagre" names its new layout engine), and
+      # 120 of the site's 142 diagram figures change layout with it (#75).
+      # Majors only: 11.x minors and patches still come.
+      - dependency-name: mermaid
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: npm
     directory: /apps/interface

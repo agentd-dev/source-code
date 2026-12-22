@@ -130,6 +130,11 @@ updates:
     groups:
       bazel:
         update-types: [minor, patch]
+    ignore:
+      # Each rules_rust bump needs CARGO_BAZEL_REPIN (it changes the crate
+      # lock's digest), and Dependabot's `bazel mod deps` cannot repin, so its
+      # bazel job fails on every new version (#81). It is bumped by hand.
+      - dependency-name: rules_rust
 
   - package-ecosystem: github-actions
     directory: /

@@ -684,7 +684,7 @@ mod tests {
     #[test]
     fn the_sdk_client_negotiates_a_transport_from_our_card() {
         // a2a-client-lf 0.3.0 `factory.rs`, `TransportKey::from_interface`
-        // (unchanged since 0.2.7; re-read for a2a-lf 0.4.3, `VERSION` "1.0").
+        // (unchanged since 0.2.7, and in 0.3.1; re-read for a2a-lf 0.4.4, `VERSION` "1.0").
         fn version_compatible(version: &str) -> bool {
             version
                 .split('.')
@@ -705,7 +705,7 @@ mod tests {
             .and_then(|p| p.lines().find_map(|l| l.strip_prefix("version = ")))
             .expect("a2a-lf is locked");
         assert_eq!(
-            locked, "\"0.4.3\"",
+            locked, "\"0.4.4\"",
             "the A2A SDK moved: re-check version_compatible against a2a-client's factory.rs"
         );
         let s = settings(

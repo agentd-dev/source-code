@@ -16,8 +16,6 @@ import {
   MiniMap,
   Handle,
   Position,
-  applyNodeChanges,
-  applyEdgeChanges,
   addEdge,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -153,25 +151,28 @@ function Editor() {
     [active, commit]
   );
 
+  // React Flow hands over a changeset (NodeChangeset, EdgeChangeset): its
+  // changes are read with toArray() and applied with applyTo().
   const onNodesChange = useCallback(
-    (changes) => {
+    (changeset) => {
       // A drag emits a position change per frame; selection changes are not
       // edits at all. Tagging the first as one unit and skipping the second
       // keeps the undo stack made of things a person actually did.
+      const changes = changeset.toArray();
       const onlySelection = changes.every((c) => c.type === "select");
       const dragging = changes.some((c) => c.type === "position" && c.dragging);
       if (onlySelection) {
         setWorkflows((ws) =>
-          ws.map((w, i) => (i === active ? { ...w, nodes: applyNodeChanges(changes, w.nodes) } : w))
+          ws.map((w, i) => (i === active ? { ...w, nodes: changeset.applyTo(w.nodes) } : w))
         );
         return;
       }
-      updateActive({ nodes: applyNodeChanges(changes, wf.nodes) }, dragging ? "drag" : null);
+      updateActive({ nodes: changeset.applyTo(wf.nodes) }, dragging ? "drag" : null);
     },
     [wf, updateActive, active]
   );
   const onEdgesChange = useCallback(
-    (changes) => updateActive({ edges: applyEdgeChanges(changes, wf.edges) }),
+    (changeset) => updateActive({ edges: changeset.applyTo(wf.edges) }),
     [wf, updateActive]
   );
   // Whether an edge is legal at all — asked while the user is still dragging,

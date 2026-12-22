@@ -142,9 +142,8 @@ fn oauth_bearer_signer_fails_the_request_when_no_token_can_be_fetched() {
     // fetch error, under the server's name — it never goes out with no
     // `Authorization` header.
     use agentd::mcp::http::RequestSigner;
-    let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let token_url = format!("http://{}/token", dead.local_addr().unwrap());
-    drop(dead);
+    // Port 1: nothing listens there, and no test server can be given it.
+    let token_url = "http://127.0.0.1:1/token".to_string();
     let spec = agentd::config::McpOauthSpec {
         token_url,
         client_id: "agentd".into(),

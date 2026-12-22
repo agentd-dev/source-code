@@ -283,10 +283,10 @@ fn a_restored_wait_on_a_server_without_subscriptions_fails_at_boot() {
 fn a_restored_wait_whose_server_is_down_at_boot_stays_parked_until_a_reload_connects_it() {
     let (dir, cfg) = first_life("wait-resource-down");
 
-    // Nothing listens on the endpoint the next life dials.
-    let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!("http://{}/mcp", dead.local_addr().unwrap());
-    drop(dead);
+    // Nothing listens on the endpoint the next life dials. Port 1, not a
+    // freed ephemeral port: a test beside this one can be given a freed port
+    // for its own mock server, and the daemon would then connect to it.
+    let endpoint = "http://127.0.0.1:1/mcp".to_string();
     std::fs::write(&cfg, config(&dir, Some(&endpoint))).unwrap();
     let err_path = common::unique_path("wait-resource", "log");
     let errf = std::fs::File::create(&err_path).unwrap();

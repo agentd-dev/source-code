@@ -1,5 +1,5 @@
 {
-  "checksum": "99904f6bba388fee8967ca2a8d302c59371f5d64c1008e82856d0dc9d549e7f7",
+  "checksum": "a63af977f5d58ff37e83a73751c5002f83b67e95df2a02b72e1450ba16569dca",
   "conditions": {
     "aarch64-pc-windows-gnullvm": [],
     "aarch64-unknown-linux-gnu": [
@@ -107,11 +107,11 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "a2a-lf 0.4.3",
+            "id": "a2a-lf 0.4.4",
             "target": "a2a"
           },
           {
-            "id": "a2a-pb 0.4.0",
+            "id": "a2a-pb 0.4.1",
             "target": "a2a_pb"
           },
           {
@@ -194,7 +194,7 @@
       ],
       "version": "0.3.0"
     },
-    "a2a-lf 0.4.3": {
+    "a2a-lf 0.4.4": {
       "common_attrs": {
         "deps": [
           {
@@ -233,8 +233,8 @@
       "package_url": "https://github.com/a2aproject/a2a-rs",
       "repository": {
         "Http": {
-          "sha256": "f28300b03cd5de82c7d2547ea6afa43c59ad435ac91f69fbfffbe7442d52dab0",
-          "url": "https://static.crates.io/crates/a2a-lf/0.4.3/download"
+          "sha256": "3848351aa6116d278e88f722c817008e08a2bcb15ffdcb68a863b397878bba39",
+          "url": "https://static.crates.io/crates/a2a-lf/0.4.4/download"
         }
       },
       "targets": [
@@ -245,9 +245,9 @@
           }
         }
       ],
-      "version": "0.4.3"
+      "version": "0.4.4"
     },
-    "a2a-pb 0.4.0": {
+    "a2a-pb 0.4.1": {
       "build_script_attrs": {
         "build_script_env": {
           "PROTOC": "$(execpath @crates__protoc-bin-vendored-linux-x86_64-3.2.0//:bin/protoc)"
@@ -281,7 +281,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "a2a-lf 0.4.3",
+            "id": "a2a-lf 0.4.4",
             "target": "a2a"
           },
           {
@@ -335,8 +335,8 @@
       "package_url": "https://github.com/a2aproject/a2a-rs",
       "repository": {
         "Http": {
-          "sha256": "331267ee0dafe9e24927cbeb8bea39f88d77ff80c8e17db8de382956be5344c7",
-          "url": "https://static.crates.io/crates/a2a-pb/0.4.0/download"
+          "sha256": "d1681ee0c270a595fcd6159540fa6551e36ffff542d9a915db36caf0daeb1acf",
+          "url": "https://static.crates.io/crates/a2a-pb/0.4.1/download"
         }
       },
       "targets": [
@@ -353,17 +353,17 @@
           }
         }
       ],
-      "version": "0.4.0"
+      "version": "0.4.1"
     },
     "a2a-server-lf 0.6.0": {
       "common_attrs": {
         "deps": [
           {
-            "id": "a2a-lf 0.4.3",
+            "id": "a2a-lf 0.4.4",
             "target": "a2a"
           },
           {
-            "id": "a2a-pb 0.4.0",
+            "id": "a2a-pb 0.4.1",
             "target": "a2a_pb"
           },
           {
@@ -522,11 +522,11 @@
             },
             {
               "alias": "a2a_types",
-              "id": "a2a-lf 0.4.3",
+              "id": "a2a-lf 0.4.4",
               "target": "a2a"
             },
             {
-              "id": "a2a-pb 0.4.0",
+              "id": "a2a-pb 0.4.1",
               "target": "a2a_pb"
             },
             {
@@ -594,7 +594,7 @@
               "target": "ring"
             },
             {
-              "id": "rmcp 3.15.0",
+              "id": "rmcp 3.16.0",
               "target": "rmcp"
             },
             {
@@ -3054,7 +3054,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -8816,7 +8816,7 @@
       ],
       "version": "0.17.14"
     },
-    "rmcp 3.15.0": {
+    "rmcp 3.16.0": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -8934,8 +8934,8 @@
       "package_url": "https://github.com/modelcontextprotocol/rust-sdk/",
       "repository": {
         "Http": {
-          "sha256": "1bc956cc52c2f4e749a22e0f8f88749ced0622a9743ea897dedc1ecf182c5036",
-          "url": "https://static.crates.io/crates/rmcp/3.15.0/download"
+          "sha256": "e0bd0df65c02a8f9ea22a93879a9dffb1636f1ec5fb248b932067c1f2d7e7e50",
+          "url": "https://static.crates.io/crates/rmcp/3.16.0/download"
         }
       },
       "targets": [
@@ -8952,7 +8952,7 @@
           }
         }
       ],
-      "version": "3.15.0"
+      "version": "3.16.0"
     },
     "rustc_version 0.4.1": {
       "common_attrs": {
@@ -9036,7 +9036,7 @@
                 "target": "errno"
               },
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -9336,7 +9336,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -10987,7 +10987,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -13368,7 +13368,7 @@
           "selects": {
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.52.0",
+                "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
               }
             ]
@@ -15042,8 +15042,8 @@
   },
   "direct_deps": [
     "a2a-client-lf 0.3.0",
-    "a2a-lf 0.4.3",
-    "a2a-pb 0.4.0",
+    "a2a-lf 0.4.4",
+    "a2a-pb 0.4.1",
     "a2a-server-lf 0.6.0",
     "async-trait 0.1.92",
     "aws-lc-rs 1.20.0",
@@ -15062,7 +15062,7 @@
     "prost 0.14.6",
     "reqwest 0.13.5",
     "ring 0.17.14",
-    "rmcp 3.15.0",
+    "rmcp 3.16.0",
     "rustls 0.23.49",
     "serde 1.0.230",
     "serde_json 1.0.157",

@@ -2656,11 +2656,8 @@ impl Runtime {
                 }
             }
         }
-        // Manifest: budget counters + lifecycle, debounced.
-        let budget = self.governor.to_value();
-        self.durable.manifest_update(|m| {
-            m.budget = budget;
-        });
+        // Manifest: budget counters, debounced; unchanged counters write nothing.
+        self.durable.manifest_set_budget(self.governor.to_value());
         match self.durable.flush(force) {
             Ok(_) => {}
             Err(e) => failed = Some(format!("manifest: {e}")),
@@ -2953,13 +2950,23 @@ impl Runtime {
         if let Some(t) = self.timers.next_deadline() {
             soonest = soonest.min(t);
         }
-        for st in self.durable.manifest().starts.values() {
-            for k in ["next_ms", "debounce_until"] {
-                if let Some(n) = st[k].as_u64() {
-                    soonest = soonest.min(n);
+        // Only the starts that can fire: the state of a workflow since removed
+        // (or disarmed) stays in the manifest, and its overdue deadline, which
+        // nothing will ever fire or clear, held the loop at its 5 ms floor.
+        self.durable.with_manifest(|m| {
+            for w in self.workflows.values().filter(|w| w.armed) {
+                for s in w.start_steps() {
+                    let Some(st) = m.starts.get(&Self::start_key(&w.name, &s.id)) else {
+                        continue;
+                    };
+                    for k in ["next_ms", "debounce_until"] {
+                        if let Some(n) = st[k].as_u64() {
+                            soonest = soonest.min(n);
+                        }
+                    }
                 }
             }
-        }
+        });
         for run in self.runs.values() {
             if run.status.is_terminal() {
                 continue;

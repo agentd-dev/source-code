@@ -65,7 +65,7 @@ impl Admission {
 
 impl Runtime {
     /// The manifest key for a start node's state.
-    fn start_key(workflow: &str, node: &str) -> String {
+    pub(super) fn start_key(workflow: &str, node: &str) -> String {
         format!("{workflow}.{node}")
     }
 
@@ -78,11 +78,9 @@ impl Runtime {
     }
 
     fn start_state(&self, workflow: &str, node: &str) -> Value {
+        let key = Self::start_key(workflow, node);
         self.durable
-            .manifest()
-            .starts
-            .get(&Self::start_key(workflow, node))
-            .cloned()
+            .with_manifest(|m| m.starts.get(&key).cloned())
             .unwrap_or(json!({}))
     }
 

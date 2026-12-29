@@ -7,6 +7,15 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 
 ## Unreleased
 
+- **An idle agent is idle.** Two faults kept an agent with nothing to do busy
+  for ever. Every pass of the loop marked the manifest as changed, so an agent
+  on the file store rewrote and fsynced its whole manifest every 250 ms; the
+  manifest lists every kept run, so the write grew with them (110 KB after
+  1,600 runs). And the state of a workflow removed from the configuration
+  stayed in the manifest, where its overdue schedule woke the loop every 5 ms
+  instead of every 200 ms. Now unchanged budget counters write nothing, and
+  only an armed workflow's starts decide when the loop wakes. On a fleet, the
+  two cost an agent a third of a core.
 - **`cosign_key` reads what cosign 3 signs.** cosign 3 stores a signature as a
   Sigstore bundle that refers to the artifact, and agentd looked only for
   cosign 2's `sha256-….sig` tag: an instruction or prompt artifact signed with

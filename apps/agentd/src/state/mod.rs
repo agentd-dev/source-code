@@ -912,11 +912,32 @@ impl Durable {
             .clone()
     }
 
+    /// Read the manifest in place. [`manifest`](Durable::manifest) copies it
+    /// whole, and it grows with every kept record: a reader on the reactor's
+    /// path borrows it here instead.
+    pub fn with_manifest<R>(&self, f: impl FnOnce(&Manifest) -> R) -> R {
+        f(&self.manifest.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
     /// Mutate the manifest (start-node state, budget counters, lifecycle) —
     /// flushed debounced.
     pub fn manifest_update(&self, f: impl FnOnce(&mut Manifest)) {
         let mut m = self.manifest.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut m);
+        m.updated = now_ms();
+        self.manifest_dirty.store(true, Ordering::Relaxed);
+    }
+
+    /// Set the budget counters. The reactor calls this on every tick, so a
+    /// value equal to the one held leaves the manifest clean: otherwise an
+    /// idle agent rewrites (and fsyncs) its whole manifest once per debounce
+    /// window, for ever.
+    pub fn manifest_set_budget(&self, budget: Value) {
+        let mut m = self.manifest.lock().unwrap_or_else(|e| e.into_inner());
+        if m.budget == budget {
+            return;
+        }
+        m.budget = budget;
         m.updated = now_ms();
         self.manifest_dirty.store(true, Ordering::Relaxed);
     }
@@ -1413,6 +1434,24 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn unchanged_budget_counters_leave_the_manifest_clean() {
+        let mem = Arc::new(MemoryStore::new());
+        let d = durable(mem.clone());
+        d.restore().unwrap();
+        d.flush(true).unwrap();
+        let counters = json!({"instance": {"lifetime_used": 7}});
+        d.manifest_set_budget(counters.clone());
+        assert!(d.flush(true).unwrap(), "a new value is written");
+        for _ in 0..10 {
+            d.manifest_set_budget(counters.clone());
+            assert!(!d.flush(true).unwrap(), "the same value writes nothing");
+        }
+        d.manifest_set_budget(json!({"instance": {"lifetime_used": 8}}));
+        assert!(d.flush(true).unwrap(), "a changed value is written");
+        assert_eq!(d.manifest().budget["instance"]["lifetime_used"], 8);
     }
 
     #[test]

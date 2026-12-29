@@ -2955,7 +2955,18 @@ impl Runtime {
         // nothing will ever fire or clear, held the loop at its 5 ms floor.
         self.durable.with_manifest(|m| {
             for w in self.workflows.values().filter(|w| w.armed) {
+                // `poll_starts` holds a loop's deadline while a run of its
+                // workflow is live; counted here, it woke the loop every 5 ms
+                // until that run ended.
+                let live = || {
+                    self.runs
+                        .values()
+                        .any(|r| r.workflow == w.name && !r.status.is_terminal())
+                };
                 for s in w.start_steps() {
+                    if s.kind == "loop" && live() {
+                        continue;
+                    }
                     let Some(st) = m.starts.get(&Self::start_key(&w.name, &s.id)) else {
                         continue;
                     };

@@ -13,8 +13,9 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   manifest lists every kept run, so the write grew with them (110 KB after
   1,600 runs). And the state of a workflow removed from the configuration
   stayed in the manifest, where its overdue schedule woke the loop every 5 ms
-  instead of every 200 ms. Now unchanged budget counters write nothing, and
-  only an armed workflow's starts decide when the loop wakes. On a fleet, the
+  instead of every 200 ms; so did a `loop` start's deadline while a run of its
+  workflow was still live. Now unchanged budget counters write nothing, and
+  only starts that can fire decide when the loop wakes. On a fleet, the
   two cost an agent a third of a core.
 - **`cosign_key` reads what cosign 3 signs.** cosign 3 stores a signature as a
   Sigstore bundle that refers to the artifact, and agentd looked only for

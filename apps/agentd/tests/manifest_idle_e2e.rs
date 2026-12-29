@@ -132,3 +132,36 @@ fn an_overdue_start_of_a_removed_workflow_does_not_wake_the_loop() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(woke < 100, "an idle daemon woke {woke} times in 3 s");
 }
+
+#[test]
+fn an_overdue_loop_start_whose_run_is_live_does_not_wake_the_loop() {
+    let dir = common::unique_path("manifest-loop", "state");
+    let _ = std::fs::remove_dir_all(&dir);
+    // A loop's run sleeps for an hour: it stays live, and a restart restores
+    // it. The loop fires again only when that run has finished.
+    let workflow = "  - name: pacer\n    steps:\n      l: {kind: loop}\n      \
+                    nap: {kind: sleep, depends_on: [l], duration: 1h}\n      \
+                    f: {kind: finish, depends_on: [nap], status: completed}\n";
+    let (child, config) = start(&dir, workflow);
+    stop(child, &config);
+    // The loop's deadline is overdue while its run is still live.
+    let manifest = format!("{dir}/agentd/idle/manifest/agent.json");
+    let mut env: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    assert!(
+        env["state"]["entities"]
+            .as_array()
+            .is_some_and(|e| e.iter().any(|r| r["kind"] == "run")),
+        "life 1 kept the sleeping run: {env}"
+    );
+    env["state"]["starts"]["pacer.l"]["next_ms"] = serde_json::json!(1);
+    std::fs::write(&manifest, env.to_string()).unwrap();
+
+    let (child, config) = start(&dir, workflow);
+    let before = sleeps(child.id());
+    std::thread::sleep(Duration::from_secs(3));
+    let woke = sleeps(child.id()) - before;
+    stop(child, &config);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(woke < 100, "an idle daemon woke {woke} times in 3 s");
+}

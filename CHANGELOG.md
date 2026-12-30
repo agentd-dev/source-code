@@ -17,6 +17,11 @@ runtime (developed in the `agentd-dev` org). The format is loosely
   fail its checks, so an agent that sent a few megabytes of them could stop the
   browser tab. agentd checks every surface it sends, so it sends no such list;
   another A2A agent could.
+- **agentd refuses to paint a surface larger than 256 KB.** A paint that
+  would take one A2UI surface, its components and data model together, past
+  256 KB is refused, and the model is told which surface and how large it would
+  be; a data model a renderer sends back is held to the same limit. agentd's
+  own clients draw none larger.
 
 ## v1.36.1
 

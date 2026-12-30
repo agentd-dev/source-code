@@ -1174,12 +1174,15 @@ workflows:\n\
 
 #[test]
 fn a_data_model_cannot_take_the_surfaces_past_their_weight() {
-    // A surface near the weight agentd keeps, and a small one that asks for
-    // its data model.
-    let big = "x".repeat(1_000_000);
+    // Four surfaces near the weight one surface may have, together near the
+    // weight agentd keeps, and a small one that asks for its data model.
+    let big = |id: &str| {
+        json!({"version": "1.0", "createSurface": {"surfaceId": id, "catalogId": BASIC,
+            "components": [{"id": "root", "component": "Text", "text": "big"}],
+            "dataModel": {"blob": "x".repeat(250_000)}}})
+    };
     let paint = json!({"name": "ui.render", "arguments": {"messages": [
-        {"version": "1.0", "createSurface": {"surfaceId": "big", "catalogId": BASIC,
-            "components": [{"id": "root", "component": "Text", "text": "big"}], "dataModel": {"blob": big}}},
+        big("b1"), big("b2"), big("b3"), big("b4"),
         {"version": "1.0", "createSurface": {"surfaceId": "form", "catalogId": BASIC, "sendDataModel": true,
             "components": [{"id": "root", "component": "Text", "text": "form"}]}}]}});
     let (_d, addr) = spawn(
@@ -1220,6 +1223,137 @@ fn a_data_model_cannot_take_the_surfaces_past_their_weight() {
             .is_some_and(|m| m.contains("would weigh")),
         "{over}"
     );
+}
+
+#[test]
+fn a_data_model_cannot_take_one_surface_past_256_kb() {
+    // A surface of 205 KB that asks for its data model: a model of 60 KB
+    // takes it past 256 KB, though the conversation stays under 1 MiB.
+    let paint = json!({"name": "ui.render", "arguments": {"messages": [
+        {"version": "1.0", "createSurface": {"surfaceId": "form", "catalogId": BASIC, "sendDataModel": true,
+            "components": [{"id": "root", "component": "Text", "text": "x".repeat(205_000)}]}}]}});
+    let (_d, addr) = spawn(
+        &json!({"turns": [{"tool_calls": [paint]}, {"content": "painted"}, {"content": "noted"}]}),
+        "",
+    );
+    let t = task_in(
+        &SendMessage::text("paint")
+            .bearer(ALICE)
+            .context("one")
+            .metadata(caps())
+            .result(&addr),
+    );
+    assert_eq!(a2ui_parts(&t).len(), 1, "{t}");
+    let model = |v: &str| {
+        let mut m = caps();
+        m["a2uiRendererDataModel"] = json!({"version": "1.0", "surfaces": {"form": {"note": v}}});
+        m
+    };
+    let ok = SendMessage::text("small")
+        .bearer(ALICE)
+        .context("one")
+        .metadata(model("hi"))
+        .post(&addr);
+    assert!(ok.get("error").is_none(), "{ok}");
+    let over = SendMessage::text("heavy")
+        .bearer(ALICE)
+        .context("one")
+        .metadata(model(&"y".repeat(60_000)))
+        .post(&addr);
+    assert_eq!(over["error"]["code"], -32602, "{over}");
+    assert!(
+        over["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("surface \"form\" would weigh")
+                && m.contains("past the 262144 one surface may")),
+        "{over}"
+    );
+}
+
+/// What `ui.render` answered the model, as the playbook echoed it last.
+fn render_answer(t: &Value) -> Value {
+    let text = t["status"]["message"]["parts"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    serde_json::from_str(text.trim_start_matches("ERROR: "))
+        .unwrap_or_else(|e| panic!("no ui.render answer ({e}): {t}"))
+}
+
+#[test]
+fn a_surface_past_256_kb_is_refused_and_the_model_told() {
+    // One surface of 300 KB at once.
+    let paint = json!({"name": "ui.render", "arguments": {"messages": [
+        {"version": "1.0", "createSurface": {"surfaceId": "huge", "catalogId": BASIC,
+            "components": [{"id": "root", "component": "Text", "text": "huge"}],
+            "dataModel": {"blob": "x".repeat(300_000)}}}]}});
+    let (_d, addr) = spawn(
+        &json!({"turns": [{"tool_calls": [paint]}, {"echo_tool_result": true}]}),
+        "",
+    );
+    let t = task_in(
+        &SendMessage::text("paint")
+            .bearer(ALICE)
+            .metadata(caps())
+            .result(&addr),
+    );
+    let answer = render_answer(&t);
+    assert_eq!(answer["painted"], false, "{answer}");
+    let error = &answer["errors"][0];
+    assert_eq!(error["surfaceId"], "huge", "{answer}");
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("surface \"huge\" would weigh 3")
+                && m.contains("past the 262144 one surface may")),
+        "{answer}"
+    );
+    assert!(a2ui_parts(&t).is_empty(), "nothing painted: {t}");
+}
+
+#[test]
+fn many_small_updates_cannot_take_a_surface_past_256_kb() {
+    // A surface of 200 KB, then updates of 25 KB each: the third takes it
+    // past 256 KB and is refused; the surface stays as the second left it.
+    let create = json!({"name": "ui.render", "arguments": {"messages": [
+        {"version": "1.0", "createSurface": {"surfaceId": "grow", "catalogId": BASIC,
+            "components": [{"id": "root", "component": "Text", "text": "grow"}],
+            "dataModel": {"base": "x".repeat(200_000)}}}]}});
+    let update = |n: u32| {
+        json!({"name": "ui.render", "arguments": {"messages": [
+            {"version": "1.0", "updateDataModel": {"surfaceId": "grow",
+                "path": format!("/more{n}"), "value": "y".repeat(25_000)}}]}})
+    };
+    let (_d, addr) = spawn(
+        &json!({"turns": [
+            {"tool_calls": [create]},
+            {"tool_calls": [update(1)]},
+            {"tool_calls": [update(2)]},
+            {"tool_calls": [update(3)]},
+            {"echo_tool_result": true}]}),
+        "",
+    );
+    let t = task_in(
+        &SendMessage::text("paint")
+            .bearer(ALICE)
+            .metadata(caps())
+            .result(&addr),
+    );
+    let answer = render_answer(&t);
+    assert_eq!(answer["painted"], false, "{answer}");
+    assert!(
+        answer["errors"][0]["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("surface \"grow\" would weigh")
+                && m.contains("past the 262144 one surface may")),
+        "{answer}"
+    );
+    // The create and the first two updates were painted; the third was not.
+    let paths: Vec<Value> = a2ui_parts(&t)
+        .iter()
+        .flat_map(|p| p["data"].as_array().cloned().unwrap_or_default())
+        .filter_map(|m| m.get("updateDataModel").map(|u| u["path"].clone()))
+        .collect();
+    assert_eq!(paths, vec![json!("/more1"), json!("/more2")], "{t}");
 }
 
 /// An authorization server on loopback: its metadata and its key set.

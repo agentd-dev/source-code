@@ -393,8 +393,9 @@ What comes back is the person's input:
 - The metadata is checked against the schema and is at most 64 KiB of JSON; a
   message whose data model fails either is refused (`INVALID_PARAMS`).
 - A taken model is kept with the conversation's surfaces, which weigh at
-  most 1 MiB however they got there: a message whose models would take
-  them past it is refused (`INVALID_PARAMS`), as a paint that would is.
+  most 256 KB each and 1 MiB in total however they got there: a message
+  whose models would take one surface or all of them past that is refused
+  (`INVALID_PARAMS`), as a paint that would is.
 - Only the models of surfaces agentd painted in the message's conversation
   with `sendDataModel: true` are taken; any other is ignored. A taken model
   becomes the surface's kept data model (the state the person left it in),
@@ -591,6 +592,9 @@ drawn as one line that names its size, and the conversation's other surfaces
 are drawn as before; a `createSurface` that fits draws it again. A
 conversation draws at most 64 surfaces and 1 MiB of them, oldest first: past
 either, the newer ones are drawn as such a line until older ones are deleted.
+These are the limits agentd keeps to ([What agentd keeps](#what-agentd-keeps)),
+so a surface agentd painted is always drawn; the lines are for another A2A
+agent.
 
 The web UI's page loads images, video and audio from its own origin only.
 Whoever serves it may name the https origins A2UI media can come from:
@@ -625,10 +629,13 @@ hosted image ([Hosting the UI](hosting-the-ui.md#serve-it)).
 The surfaces agentd painted are kept per conversation in its store, beside
 its tasks, so a restart keeps them: an update after a restart is checked
 against the tree it lands on, and the AG-UI door repaints them as they stood.
-A conversation holds at most 64 surfaces and 1 MiB of them; past either, a
-paint that would add to them is refused until one is deleted. A surface goes
-with its `deleteSurface`, and every surface of a conversation goes when the
-conversation does: when no task and no context of it is left
+A conversation holds at most 64 surfaces, 1 MiB in total and 256 KB each,
+components and data model together. A paint that would take one surface past
+256 KB is refused, and the model is told which surface and how large; past 64
+surfaces or 1 MiB, a paint that would add to them is refused until one is
+deleted. A data model a renderer sends back is held to the same limits. A
+surface goes with its `deleteSurface`, and every surface of a conversation goes
+when the conversation does: when no task and no context of it is left
 (`store.retention.tasks` decides when its tasks go).
 
 ## Limits

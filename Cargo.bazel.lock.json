@@ -1,5 +1,5 @@
 {
-  "checksum": "fc2c35674ceac73f0b59efb7c10ba823d216c64477565b623f6f3d3221e9da87",
+  "checksum": "155c5dbdcef16f181e16c3a685c4ee42d53bdf1929a96fb551ea75f9416d851f",
   "crates": {
     "a2a-client-lf 0.3.0": {
       "common_attrs": {
@@ -151,7 +151,7 @@
         }
       ]
     },
-    "agentd-cli 1.36.0": {
+    "agentd-cli 1.36.1": {
       "build_script_attrs": {
         "link_deps": [
           {"id": "aws-lc-rs 1.20.0", "target": "aws_lc_rs"},
@@ -7624,10 +7624,10 @@
   "inputs": {
     "cargo_bazel_version": "0.18.0",
     "cargo_config": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-    "cargo_lock": "sha256:44eb92d764f216fd55499dcfa54039932d682f10961e56493888ac3d1e17df92",
+    "cargo_lock": "sha256:97fdabde34a545db193120434f4693a1eda0896b00731cd202cb9490e70e654d",
     "direct_packages": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "manifests": "sha256:eaaca4a1078343c5e5f942dc618678b24858fecd5a8e2cc3e1cc9ce24044384e",
-    "resolution": "sha256:20b722584c043900faa291ebd1409e19ac60b2561213a0785bb427601bb65713",
+    "resolution": "sha256:90d18717f775f368f3cf66b1ab9d94070ee3b47c4bb4186fb208061c4aad616e",
     "resolver_version": "2",
     "rustc_cfgs": "sha256:852a8cd80c14eeef3940b4137c758801f8d6f623a01ba985b4c828c34c28e09a",
     "rustc_release": "1.100.1",
@@ -7635,7 +7635,7 @@
   },
   "workspace_members": {
     "agentd-bazel-features 0.0.0": "tools/bazel/features",
-    "agentd-cli 1.36.0": "apps/agentd",
+    "agentd-cli 1.36.1": "apps/agentd",
     "agentd-conformance 1.8.0": "e2e/conformance"
   }
 }

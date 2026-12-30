@@ -33,7 +33,7 @@ flowchart TD
 
 | Package | Lib name | Version | License | What it is |
 |---|---|---|---|---|
-| `agentd-cli` | `agentd` | 1.36.0 | AGPL-3.0-only | the engine as a library (the agent loop, the supervisor, workflows, the A2A listener, code-registered tools, the MCP client, the HTTP transport) and the stock `agentd` command, including the `tui` and `ui` launcher |
+| `agentd-cli` | `agentd` | 1.36.1 | AGPL-3.0-only | the engine as a library (the agent loop, the supervisor, workflows, the A2A listener, code-registered tools, the MCP client, the HTTP transport) and the stock `agentd` command, including the `tui` and `ui` launcher |
 
 The crates.io name `agentd` belongs to an unrelated project, which is why the
 package is `agentd-cli` while its library name is `agentd`. Instruction

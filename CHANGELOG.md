@@ -5,7 +5,7 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 [Keep a Changelog](https://keepachangelog.com); versions are the released git tags
 (`vX.Y.Z`) and the published image `ghcr.io/agentd-dev/agentd:X.Y.Z`.
 
-## Unreleased
+## v1.36.1
 
 - **An idle agent is idle.** Two faults kept an agent with nothing to do busy
   for ever. Every pass of the loop marked the manifest as changed, so an agent

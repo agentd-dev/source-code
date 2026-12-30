@@ -181,9 +181,9 @@ The workspace publishes one crate to crates.io. A second, the conformance
 suite, is not published and links none of agentd's engine: it drives the
 binary from outside.
 
-| Crate | Library name | Version (v1.36.0) | Licence | Owns |
+| Crate | Library name | Version (v1.36.1) | Licence | Owns |
 |---|---|---|---|---|
-| `agentd-cli` | `agentd`, and the binary `agentd` | 1.36.0 | AGPL-3.0-only | The engine as a library, and the binary over it: argument handling, exit codes, and the `tui` and `ui` launchers. |
+| `agentd-cli` | `agentd`, and the binary `agentd` | 1.36.1 | AGPL-3.0-only | The engine as a library, and the binary over it: argument handling, exit codes, and the `tui` and `ui` launchers. |
 | `agentd-conformance` | `agentd_conformance` | 1.8.0 | AGPL-3.0-only | A black-box conformance suite. Not published. |
 
 Two of the library's modules are worth knowing by name. `agentd::net` is a

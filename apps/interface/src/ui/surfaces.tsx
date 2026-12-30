@@ -113,7 +113,8 @@ export function Surfaces({
       painted.current.delete(id);
     }
     for (const s of surfaces) {
-      if (painted.current.has(s.id)) continue;
+      // A surface the clients refuse never reaches the renderer.
+      if (s.refused !== undefined || painted.current.has(s.id)) continue;
       out.push(createMessage(s));
       painted.current.set(s.id, signature(s));
     }
@@ -122,12 +123,18 @@ export function Surfaces({
     // `key` is what the surfaces were painted from.
   }, [key, processor]);
 
-  if (models.length === 0 && problem === null && answers.length === 0) return null;
+  const refused = surfaces.filter((s) => s.refused !== undefined);
+  if (models.length === 0 && refused.length === 0 && problem === null && answers.length === 0) return null;
   return (
     <div className="surfaces">
       {models.map((m) => (
         <div className="surface" key={m.id}>
           <A2uiSurface surface={m} />
+        </div>
+      ))}
+      {refused.map((s) => (
+        <div className="row err" key={`refused:${s.id}`}>
+          {s.refused}
         </div>
       ))}
       {answers.map((a, i) => (

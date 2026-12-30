@@ -585,6 +585,13 @@ or check that calls an unknown function stays a marker in the TUI. A question as
 form; the TUI's `Ctrl-F` switches to its Structured Input choices, and a
 question without a form keeps them.
 
+Both clients draw a surface of at most 256 KB: its components and data model
+together, as UTF-8 JSON, as the agent's messages left it. A larger one is
+drawn as one line that names its size, and the conversation's other surfaces
+are drawn as before; a `createSurface` that fits draws it again. A
+conversation draws at most 64 surfaces and 1 MiB of them, oldest first: past
+either, the newer ones are drawn as such a line until older ones are deleted.
+
 The web UI's page loads images, video and audio from its own origin only.
 Whoever serves it may name the https origins A2UI media can come from:
 `agentd-ui --media-origins …` or `AGENTD_UI_MEDIA_ORIGINS`

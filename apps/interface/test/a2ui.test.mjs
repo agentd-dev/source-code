@@ -342,3 +342,90 @@ test("an action in a task's history is the person's turn in the transcript", () 
   const rows = m.getState().transcript.filter((e) => e.taskId === 'g1');
   assert.deepEqual(rows.map((e) => [e.kind, e.text]), [['user', '▸ submit {"qty":"8"}']]);
 });
+
+// ---- the clients' limit on one surface ----------------------------------------
+
+const { MAX_CONVERSATION_SURFACES, MAX_CONVERSATION_SURFACE_BYTES, MAX_SURFACE_BYTES, surfaceBytes, surfacesOf: conversation } = await import('../dist/client/index.js');
+const weight = (s) => Number(/too large to draw: (\d+) bytes/.exec(s.refused ?? '')?.[1]);
+
+/** A conversation of one task whose A2UI messages are `messages`. */
+const paintedBy = (messages) => [{ id: 't1', contextId: 'c1', state: 'TASK_STATE_INPUT_REQUIRED', created: 1, updated: 1, a2ui: [{ messageId: 'm1', messages }] }];
+const createText = (id, text) => ({ version: '1.0', createSurface: { surfaceId: id, catalogId: BASIC_CATALOG_ID, components: [{ id: 'root', component: 'Text', text }], dataModel: {} } });
+
+test('a surface of exactly MAX_SURFACE_BYTES is drawn; one byte more is refused with a line that says so', () => {
+  const sized = (n) => conversation(paintedBy([createText('big', 'x'.repeat(n))]), 'c1')[0];
+  const pad = MAX_SURFACE_BYTES - surfaceBytes(sized(0));
+  const at = sized(pad);
+  assert.equal(surfaceBytes(at), MAX_SURFACE_BYTES);
+  assert.equal(at.refused, undefined);
+  assert.equal(renderSurface(at)[0].text.length, pad, 'the text at the limit is drawn whole');
+
+  const over = sized(pad + 1);
+  assert.equal(over.refused, `the agent's surface big is too large to draw: ${MAX_SURFACE_BYTES + 1} bytes; the clients take at most ${MAX_SURFACE_BYTES}`);
+  assert.equal(over.components.size, 0, 'nothing of it is kept to draw');
+  assert.deepEqual(over.dataModel, {});
+  assert.deepEqual(renderSurface(over), [{ text: over.refused, error: true }]);
+  assert.deepEqual(focusables(over), [], 'it offers nothing to act on');
+});
+
+test('an oversized surface leaves the conversation\'s other surfaces drawn, and a smaller repaint draws again', () => {
+  const big = createText('big', 'x'.repeat(MAX_SURFACE_BYTES));
+  const [b, small] = conversation(paintedBy([big, createText('small', 'hello')]), 'c1');
+  assert.ok(b.refused);
+  assert.equal(small.refused, undefined);
+  assert.deepEqual(renderSurface(small).map((l) => l.text), ['hello']);
+
+  const [again] = conversation(paintedBy([big, createText('big', 'fits now')]), 'c1');
+  assert.equal(again.refused, undefined, 'the last createSurface decides');
+  assert.deepEqual(renderSurface(again).map((l) => l.text), ['fits now']);
+});
+
+test('many small updates that add up past the limit are refused: what is kept is weighed, not each message', () => {
+  const piece = 'y'.repeat(1000);
+  const updates = Array.from({ length: 300 }, (_, i) => ({
+    version: '1.0',
+    updateComponents: { surfaceId: 'grow', components: [{ id: `c${i}`, component: 'Text', text: piece }] },
+  }));
+  const data = Array.from({ length: 12 }, (_, i) => ({ version: '1.0', updateDataModel: { surfaceId: 'grow', path: `/k${i}`, value: piece } }));
+  for (const m of [...updates, ...data]) assert.ok(JSON.stringify(m).length < 2000, 'every message alone is small');
+
+  const [grown] = conversation(paintedBy([createText('grow', 'start'), ...updates]), 'c1');
+  assert.ok(weight(grown) > MAX_SURFACE_BYTES, grown.refused);
+  assert.equal(renderSurface(grown).length, 1);
+
+  // The data model counts too: about 160 KB of components and 50 KB of data stay under it; 110 KB of data does not.
+  const comps = updates.slice(0, 150);
+  const under = conversation(paintedBy([createText('grow', 'start'), ...comps, ...data.slice(0, 5).map((m, i) => ({ ...m, updateDataModel: { ...m.updateDataModel, value: 'z'.repeat(10_000) } }))]), 'c1')[0];
+  assert.equal(under.refused, undefined, `${surfaceBytes(under)} bytes`);
+  const past = conversation(paintedBy([createText('grow', 'start'), ...comps, ...data.slice(0, 11).map((m) => ({ ...m, updateDataModel: { ...m.updateDataModel, value: 'z'.repeat(10_000) } }))]), 'c1')[0];
+  assert.ok(weight(past) > MAX_SURFACE_BYTES, 'the data model adds to the weight');
+});
+
+test('the weight counts UTF-8 bytes, not characters', () => {
+  const [ascii] = conversation(paintedBy([createText('w', 'aa')]), 'c1');
+  const [two] = conversation(paintedBy([createText('w', 'éé')]), 'c1');
+  const [four] = conversation(paintedBy([createText('w', '😀')]), 'c1');
+  assert.equal(surfaceBytes(two) - surfaceBytes(ascii), 2);
+  assert.equal(surfaceBytes(four) - surfaceBytes(ascii), 2);
+});
+
+test('a conversation draws at most 1 MiB of surfaces: of five of 250 KB, four are drawn and the newest is refused', () => {
+  const ids = ['s1', 's2', 's3', 's4', 's5'];
+  const surfaces = conversation(paintedBy(ids.map((id) => createText(id, 'x'.repeat(250_000)))), 'c1');
+  assert.deepEqual(surfaces.map((s) => s.id), ids, 'oldest first, as painted');
+  for (const s of surfaces.slice(0, 4)) assert.equal(s.refused, undefined, `${s.id} is drawn`);
+  const fifth = surfaces[4];
+  assert.match(fifth.refused, new RegExp(`^the agent's surface s5 is not drawn: with its \\d+ bytes the conversation's surfaces would weigh \\d+; the clients take at most ${MAX_CONVERSATION_SURFACE_BYTES}$`));
+  assert.deepEqual(renderSurface(fifth), [{ text: fifth.refused, error: true }]);
+  assert.deepEqual(renderSurface(surfaces[0]).map((l) => l.text.length), [250_000], 'the older ones draw whole');
+
+  // Deleting one makes room again.
+  const freed = conversation(paintedBy([...ids.map((id) => createText(id, 'x'.repeat(250_000))), { version: '1.0', deleteSurface: { surfaceId: 's1' } }]), 'c1');
+  assert.deepEqual(freed.map((s) => [s.id, s.refused === undefined]), [['s2', true], ['s3', true], ['s4', true], ['s5', true]]);
+});
+
+test('a conversation draws at most 64 surfaces: the 65th is refused', () => {
+  const surfaces = conversation(paintedBy(Array.from({ length: MAX_CONVERSATION_SURFACES + 1 }, (_, i) => createText(`s${i}`, 'hi'))), 'c1');
+  assert.equal(surfaces.filter((s) => s.refused === undefined).length, MAX_CONVERSATION_SURFACES);
+  assert.equal(surfaces.at(-1).refused, `the agent's surface s${MAX_CONVERSATION_SURFACES} is not drawn: the conversation holds ${MAX_CONVERSATION_SURFACES} surfaces already, the most the clients draw`);
+});

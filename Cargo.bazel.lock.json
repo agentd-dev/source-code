@@ -1,5 +1,5 @@
 {
-  "checksum": "155c5dbdcef16f181e16c3a685c4ee42d53bdf1929a96fb551ea75f9416d851f",
+  "checksum": "1dbbbd4ac81a0a8456a6f12777dc8b690ab64ca0384b46df85afd3d224ca72b7",
   "crates": {
     "a2a-client-lf 0.3.0": {
       "common_attrs": {
@@ -13,14 +13,14 @@
           {"id": "reqwest 0.13.5", "target": "reqwest"},
           {"id": "serde 1.0.230", "target": "serde"},
           {"id": "serde_json 1.0.157", "target": "serde_json"},
-          {"id": "tokio 1.54.2", "target": "tokio"},
+          {"id": "tokio 1.55.0", "target": "tokio"},
           {"id": "tokio-stream 0.1.19", "target": "tokio_stream"},
           {"id": "tracing 0.1.44", "target": "tracing"},
           {"id": "uuid 1.23.4", "target": "uuid"}
         ],
         "edition": "2024",
         "proc_macro_deps": [
-          {"id": "async-trait 0.1.92", "target": "async_trait"},
+          {"id": "async-trait 0.1.95", "target": "async_trait"},
           {"id": "auto_impl 1.4.0", "target": "auto_impl"}
         ]
       },
@@ -44,7 +44,7 @@
           {"id": "chrono 0.4.46", "target": "chrono"},
           {"id": "serde 1.0.230", "target": "serde"},
           {"id": "serde_json 1.0.157", "target": "serde_json"},
-          {"id": "thiserror 2.0.21", "target": "thiserror"},
+          {"id": "thiserror 2.0.24", "target": "thiserror"},
           {"id": "uuid 1.23.4", "target": "uuid"}
         ],
         "edition": "2024"
@@ -117,7 +117,7 @@
           {"id": "reqwest 0.13.5", "target": "reqwest"},
           {"id": "serde 1.0.230", "target": "serde"},
           {"id": "serde_json 1.0.157", "target": "serde_json"},
-          {"id": "tokio 1.54.2", "target": "tokio"},
+          {"id": "tokio 1.55.0", "target": "tokio"},
           {"id": "tokio-stream 0.1.19", "target": "tokio_stream"},
           {"id": "tower 0.5.3", "target": "tower"},
           {"id": "tracing 0.1.44", "target": "tracing"},
@@ -125,7 +125,7 @@
         ],
         "edition": "2024",
         "proc_macro_deps": [
-          {"id": "async-trait 0.1.92", "target": "async_trait"}
+          {"id": "async-trait 0.1.95", "target": "async_trait"}
         ]
       },
       "license": "Apache-2.0",
@@ -205,14 +205,14 @@
             {"id": "prost 0.14.6", "target": "prost"},
             {"id": "reqwest 0.13.5", "target": "reqwest"},
             {"id": "ring 0.17.14", "target": "ring"},
-            {"id": "rmcp 3.16.0", "target": "rmcp"},
+            {"id": "rmcp 3.17.0", "target": "rmcp"},
             {"id": "rustls 0.23.49", "target": "rustls"},
             {"id": "serde 1.0.230", "target": "serde"},
             {"id": "serde_json 1.0.157", "target": "serde_json"},
             {"id": "sha3 0.12.0", "target": "sha3"},
             {"id": "sse-stream 0.2.6", "target": "sse_stream"},
-            {"id": "thiserror 2.0.21", "target": "thiserror"},
-            {"id": "tokio 1.54.2", "target": "tokio"},
+            {"id": "thiserror 2.0.24", "target": "thiserror"},
+            {"id": "tokio 1.55.0", "target": "tokio"},
             {"id": "tokio-rustls 0.26.6", "target": "tokio_rustls"},
             {"id": "tokio-stream 0.1.19", "target": "tokio_stream"},
             {"id": "tonic 0.14.11", "target": "tonic"},
@@ -222,7 +222,7 @@
           ],
           "selects": {
             "cfg(unix)": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ]
           }
         },
@@ -232,7 +232,7 @@
         "edition": "2024",
         "extra_deps": [":build_script_build"],
         "proc_macro_deps": [
-          {"id": "async-trait 0.1.92", "target": "async_trait"}
+          {"id": "async-trait 0.1.95", "target": "async_trait"}
         ]
       },
       "license": "AGPL-3.0-only",
@@ -254,7 +254,7 @@
       "common_attrs": {
         "crate_features": ["default", "tls"],
         "deps": [
-          {"id": "libc 0.2.191", "target": "libc"},
+          {"id": "libc 0.2.192", "target": "libc"},
           {"id": "ring 0.17.14", "target": "ring"},
           {"id": "rustls 0.23.49", "target": "rustls"},
           {"id": "serde_json 1.0.157", "target": "serde_json"},
@@ -297,7 +297,7 @@
     "android_system_properties 0.1.6": {
       "common_attrs": {
         "deps": [
-          {"id": "libc 0.2.191", "target": "libc"}
+          {"id": "libc 0.2.192", "target": "libc"}
         ],
         "edition": "2018"
       },
@@ -365,7 +365,7 @@
         }
       ]
     },
-    "async-trait 0.1.92": {
+    "async-trait 0.1.95": {
       "common_attrs": {
         "deps": [
           {"id": "proc-macro2 1.0.106", "target": "proc_macro2"},
@@ -377,8 +377,8 @@
       "license": "MIT OR Apache-2.0",
       "repository": {
         "Http": {
-          "sha256": "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667",
-          "url": "https://static.crates.io/crates/async-trait/0.1.92/download"
+          "sha256": "1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9",
+          "url": "https://static.crates.io/crates/async-trait/0.1.95/download"
         }
       },
       "targets": [
@@ -545,7 +545,7 @@
           {"id": "serde_path_to_error 0.1.20", "target": "serde_path_to_error"},
           {"id": "serde_urlencoded 0.7.1", "target": "serde_urlencoded"},
           {"id": "sync_wrapper 1.0.2", "target": "sync_wrapper"},
-          {"id": "tokio 1.54.2", "target": "tokio"},
+          {"id": "tokio 1.55.0", "target": "tokio"},
           {"id": "tower 0.5.3", "target": "tower"},
           {"id": "tower-layer 0.3.3", "target": "tower_layer"},
           {"id": "tower-service 0.3.3", "target": "tower_service"},
@@ -826,7 +826,7 @@
         "deps": [
           {"id": "find-msvc-tools 0.1.9", "target": "find_msvc_tools"},
           {"id": "jobserver 0.1.35", "target": "jobserver"},
-          {"id": "libc 0.2.191", "target": "libc"},
+          {"id": "libc 0.2.192", "target": "libc"},
           {"id": "shlex 2.0.1", "target": "shlex"}
         ],
         "edition": "2018"
@@ -1022,7 +1022,7 @@
       "common_attrs": {
         "deps": [
           {"id": "core-foundation-sys 0.8.7", "target": "core_foundation_sys"},
-          {"id": "libc 0.2.191", "target": "libc"}
+          {"id": "libc 0.2.192", "target": "libc"}
         ],
         "edition": "2021"
       },
@@ -1093,16 +1093,16 @@
           "common": [],
           "selects": {
             "cfg(all(target_arch = \"aarch64\", target_os = \"android\"))": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(all(target_arch = \"aarch64\", target_os = \"linux\"))": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(all(target_arch = \"aarch64\", target_vendor = \"apple\"))": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(all(target_arch = \"loongarch64\", target_os = \"linux\"))": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ]
           }
         },
@@ -1416,13 +1416,13 @@
           "common": [],
           "selects": {
             "cfg(target_os = \"hermit\")": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(target_os = \"wasi\")": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(unix)": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(windows)": [
               {"id": "windows-sys 0.61.2", "target": "windows_sys"}
@@ -1790,7 +1790,7 @@
               {"id": "wasi 0.11.1+wasi-snapshot-preview1", "target": "wasi"}
             ],
             "cfg(unix)": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ]
           }
         },
@@ -1818,7 +1818,7 @@
           ],
           "selects": {
             "cfg(all(any(target_os = \"linux\", target_os = \"android\"), not(any(all(target_os = \"linux\", target_env = \"\"), getrandom_backend = \"custom\", getrandom_backend = \"linux_raw\", getrandom_backend = \"rdrand\", getrandom_backend = \"rndr\"))))": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(all(target_arch = \"wasm32\", target_os = \"wasi\", target_env = \"p2\"))": [
               {"id": "wasip2 1.0.1+wasi-0.2.4", "target": "wasip2"}
@@ -1830,25 +1830,25 @@
               {"id": "r-efi 6.0.0", "target": "r_efi"}
             ],
             "cfg(any(target_os = \"dragonfly\", target_os = \"freebsd\", target_os = \"hurd\", target_os = \"illumos\", target_os = \"cygwin\", all(target_os = \"horizon\", target_arch = \"arm\")))": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(any(target_os = \"haiku\", target_os = \"redox\", target_os = \"nto\", target_os = \"aix\"))": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(any(target_os = \"ios\", target_os = \"visionos\", target_os = \"watchos\", target_os = \"tvos\"))": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(any(target_os = \"macos\", target_os = \"openbsd\", target_os = \"vita\", target_os = \"emscripten\"))": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(target_os = \"netbsd\")": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(target_os = \"solaris\")": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(target_os = \"vxworks\")": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ]
           }
         },
@@ -1904,7 +1904,7 @@
           {"id": "http 1.6.0", "target": "http"},
           {"id": "indexmap 2.14.0", "target": "indexmap"},
           {"id": "slab 0.4.12", "target": "slab"},
-          {"id": "tokio 1.54.2", "target": "tokio"},
+          {"id": "tokio 1.55.0", "target": "tokio"},
           {"id": "tokio-util 0.7.19", "target": "tokio_util"},
           {"id": "tracing 0.1.44", "target": "tracing"}
         ],
@@ -2139,7 +2139,7 @@
           {"id": "itoa 1.0.18", "target": "itoa"},
           {"id": "pin-project-lite 0.2.19", "target": "pin_project_lite"},
           {"id": "smallvec 1.15.2", "target": "smallvec"},
-          {"id": "tokio 1.54.2", "target": "tokio"},
+          {"id": "tokio 1.55.0", "target": "tokio"},
           {"id": "want 0.3.2", "target": "want"}
         ],
         "edition": "2021"
@@ -2165,7 +2165,7 @@
           {"id": "hyper 1.13.1", "target": "hyper"},
           {"id": "hyper-util 0.1.22", "target": "hyper_util"},
           {"id": "rustls 0.23.49", "target": "rustls"},
-          {"id": "tokio 1.54.2", "target": "tokio"},
+          {"id": "tokio 1.55.0", "target": "tokio"},
           {"id": "tokio-rustls 0.26.6", "target": "tokio_rustls"},
           {"id": "tower-service 0.3.3", "target": "tower_service"}
         ],
@@ -2190,7 +2190,7 @@
           {"id": "hyper 1.13.1", "target": "hyper"},
           {"id": "hyper-util 0.1.22", "target": "hyper_util"},
           {"id": "pin-project-lite 0.2.19", "target": "pin_project_lite"},
-          {"id": "tokio 1.54.2", "target": "tokio"},
+          {"id": "tokio 1.55.0", "target": "tokio"},
           {"id": "tower-service 0.3.3", "target": "tower_service"}
         ],
         "edition": "2018"
@@ -2233,12 +2233,12 @@
           {"id": "httparse 1.10.1", "target": "httparse"},
           {"id": "hyper 1.13.1", "target": "hyper"},
           {"id": "ipnet 2.12.2", "target": "ipnet"},
-          {"id": "libc 0.2.191", "target": "libc"},
+          {"id": "libc 0.2.192", "target": "libc"},
           {"id": "percent-encoding 2.3.2", "target": "percent_encoding"},
           {"id": "pin-project-lite 0.2.19", "target": "pin_project_lite"},
           {"id": "socket2 0.6.5", "target": "socket2"},
           {"id": "sync_wrapper 1.0.2", "target": "sync_wrapper"},
-          {"id": "tokio 1.54.2", "target": "tokio"},
+          {"id": "tokio 1.55.0", "target": "tokio"},
           {"id": "tower-service 0.3.3", "target": "tower_service"},
           {"id": "tracing 0.1.44", "target": "tracing"}
         ],
@@ -2756,7 +2756,7 @@
             {"id": "jni-sys 0.4.1", "target": "jni_sys"},
             {"id": "log 0.4.32", "target": "log"},
             {"id": "simd_cesu8 1.2.0", "target": "simd_cesu8"},
-            {"id": "thiserror 2.0.21", "target": "thiserror"}
+            {"id": "thiserror 2.0.24", "target": "thiserror"}
           ],
           "selects": {
             "cfg(windows)": [
@@ -2865,7 +2865,7 @@
           "common": [],
           "selects": {
             "cfg(unix)": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(windows)": [
               {"id": "getrandom 0.4.2", "target": "getrandom"}
@@ -2991,7 +2991,7 @@
         }
       ]
     },
-    "libc 0.2.191": {
+    "libc 0.2.192": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": ["default", "std"],
@@ -3001,8 +3001,8 @@
       "license": "MIT OR Apache-2.0",
       "repository": {
         "Http": {
-          "sha256": "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a",
-          "url": "https://static.crates.io/crates/libc/0.2.191/download"
+          "sha256": "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308",
+          "url": "https://static.crates.io/crates/libc/0.2.192/download"
         }
       },
       "targets": [
@@ -3152,14 +3152,14 @@
         }
       ]
     },
-    "mio 1.2.2": {
+    "mio 1.2.6": {
       "common_attrs": {
         "crate_features": ["net", "os-ext", "os-poll"],
         "deps": {
           "common": [],
           "selects": {
             "cfg(any(unix, target_os = \"hermit\", target_os = \"wasi\"))": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(target_os = \"wasi\")": [
               {"id": "wasi 0.11.1+wasi-snapshot-preview1", "target": "wasi"}
@@ -3174,8 +3174,8 @@
       "license": "MIT",
       "repository": {
         "Http": {
-          "sha256": "30d65c71f1ce40ab09135ce117d742b9f8a19ff91a41a8b57ed50bc2de59c427",
-          "url": "https://static.crates.io/crates/mio/1.2.2/download"
+          "sha256": "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b",
+          "url": "https://static.crates.io/crates/mio/1.2.6/download"
         }
       },
       "targets": [
@@ -3350,7 +3350,7 @@
               {"id": "redox_syscall 0.5.18", "target": "syscall"}
             ],
             "cfg(unix)": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(windows)": [
               {"id": "windows-link 0.2.1", "target": "windows_link"}
@@ -4304,7 +4304,7 @@
               {"id": "log 0.4.32", "target": "log"},
               {"id": "percent-encoding 2.3.2", "target": "percent_encoding"},
               {"id": "pin-project-lite 0.2.19", "target": "pin_project_lite"},
-              {"id": "tokio 1.54.2", "target": "tokio"},
+              {"id": "tokio 1.55.0", "target": "tokio"},
               {"id": "tower 0.5.3", "target": "tower"},
               {"id": "tower-http 0.6.11", "target": "tower_http"},
               {"id": "tower-service 0.3.3", "target": "tower_service"}
@@ -4367,10 +4367,10 @@
               {"id": "windows-sys 0.52.0", "target": "windows_sys"}
             ],
             "cfg(all(all(target_arch = \"aarch64\", target_endian = \"little\"), target_vendor = \"apple\", any(target_os = \"ios\", target_os = \"macos\", target_os = \"tvos\", target_os = \"visionos\", target_os = \"watchos\")))": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(all(any(all(target_arch = \"aarch64\", target_endian = \"little\"), all(target_arch = \"arm\", target_endian = \"little\")), any(target_os = \"android\", target_os = \"linux\")))": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ]
           }
         },
@@ -4393,7 +4393,7 @@
         }
       ]
     },
-    "rmcp 3.16.0": {
+    "rmcp 3.17.0": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": [
@@ -4418,8 +4418,8 @@
             {"id": "serde_json 1.0.157", "target": "serde_json"},
             {"id": "serde_path_to_error 0.1.20", "target": "serde_path_to_error"},
             {"id": "sse-stream 0.2.6", "target": "sse_stream"},
-            {"id": "thiserror 2.0.21", "target": "thiserror"},
-            {"id": "tokio 1.54.2", "target": "tokio"},
+            {"id": "thiserror 2.0.24", "target": "thiserror"},
+            {"id": "tokio 1.55.0", "target": "tokio"},
             {"id": "tokio-stream 0.1.19", "target": "tokio_stream"},
             {"id": "tokio-util 0.7.19", "target": "tokio_util"},
             {"id": "tracing 0.1.44", "target": "tracing"},
@@ -4429,7 +4429,7 @@
           ],
           "selects": {
             "cfg(unix)": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ]
           }
         },
@@ -4439,8 +4439,8 @@
       "license": "Apache-2.0",
       "repository": {
         "Http": {
-          "sha256": "e0bd0df65c02a8f9ea22a93879a9dffb1636f1ec5fb248b932067c1f2d7e7e50",
-          "url": "https://static.crates.io/crates/rmcp/3.16.0/download"
+          "sha256": "7c873a454021a27fbfcb2f04c63f8d1fae9998d3f0b3eff277795ed78794ffcf",
+          "url": "https://static.crates.io/crates/rmcp/3.17.0/download"
         }
       },
       "targets": [
@@ -4489,7 +4489,7 @@
             ],
             "cfg(all(not(windows), any(rustix_use_libc, miri, not(all(target_os = \"linux\", any(target_endian = \"little\", any(target_arch = \"s390x\", target_arch = \"powerpc\")), any(target_arch = \"arm\", all(target_arch = \"aarch64\", target_pointer_width = \"64\"), target_arch = \"riscv64\", all(rustix_use_experimental_asm, target_arch = \"powerpc\"), all(rustix_use_experimental_asm, target_arch = \"powerpc64\"), all(rustix_use_experimental_asm, target_arch = \"s390x\"), all(rustix_use_experimental_asm, target_arch = \"mips\"), all(rustix_use_experimental_asm, target_arch = \"mips32r6\"), all(rustix_use_experimental_asm, target_arch = \"mips64\"), all(rustix_use_experimental_asm, target_arch = \"mips64r6\"), target_arch = \"x86\", all(target_arch = \"x86_64\", target_pointer_width = \"64\")))))))": [
               {"alias": "libc_errno", "id": "errno 0.3.14", "target": "errno"},
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(windows)": [
               {"alias": "libc_errno", "id": "errno 0.3.14", "target": "errno"},
@@ -4821,7 +4821,7 @@
           {"id": "bitflags 2.13.0", "target": "bitflags"},
           {"id": "core-foundation 0.10.1", "target": "core_foundation"},
           {"id": "core-foundation-sys 0.8.7", "target": "core_foundation_sys"},
-          {"id": "libc 0.2.191", "target": "libc"},
+          {"id": "libc 0.2.192", "target": "libc"},
           {"id": "security-framework-sys 2.17.0", "target": "security_framework_sys"}
         ],
         "edition": "2024"
@@ -4843,7 +4843,7 @@
       "common_attrs": {
         "deps": [
           {"id": "core-foundation-sys 0.8.7", "target": "core_foundation_sys"},
-          {"id": "libc 0.2.191", "target": "libc"}
+          {"id": "libc 0.2.192", "target": "libc"}
         ],
         "edition": "2021"
       },
@@ -5117,7 +5117,7 @@
       "common_attrs": {
         "deps": [
           {"id": "errno 0.3.14", "target": "errno"},
-          {"id": "libc 0.2.191", "target": "libc"}
+          {"id": "libc 0.2.192", "target": "libc"}
         ],
         "edition": "2015"
       },
@@ -5237,7 +5237,7 @@
           "common": [],
           "selects": {
             "cfg(any(unix, target_os = \"wasi\"))": [
-              {"id": "libc 0.2.191", "target": "libc"}
+              {"id": "libc 0.2.192", "target": "libc"}
             ],
             "cfg(windows)": [
               {"id": "windows-sys 0.61.2", "target": "windows_sys"}
@@ -5472,7 +5472,7 @@
       "common_attrs": {
         "deps": [
           {"id": "core-foundation-sys 0.8.7", "target": "core_foundation_sys"},
-          {"id": "libc 0.2.191", "target": "libc"}
+          {"id": "libc 0.2.192", "target": "libc"}
         ],
         "edition": "2021",
         "extra_deps": [":build_script_build"]
@@ -5551,21 +5551,21 @@
         }
       ]
     },
-    "thiserror 2.0.21": {
+    "thiserror 2.0.24": {
       "build_script_attrs": {},
       "common_attrs": {
         "crate_features": ["default", "std"],
         "edition": "2021",
         "extra_deps": [":build_script_build"],
         "proc_macro_deps": [
-          {"id": "thiserror-impl 2.0.21", "target": "thiserror_impl"}
+          {"id": "thiserror-impl 2.0.24", "target": "thiserror_impl"}
         ]
       },
       "license": "MIT OR Apache-2.0",
       "repository": {
         "Http": {
-          "sha256": "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e",
-          "url": "https://static.crates.io/crates/thiserror/2.0.21/download"
+          "sha256": "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6",
+          "url": "https://static.crates.io/crates/thiserror/2.0.24/download"
         }
       },
       "targets": [
@@ -5599,7 +5599,7 @@
         }
       ]
     },
-    "thiserror-impl 2.0.21": {
+    "thiserror-impl 2.0.24": {
       "common_attrs": {
         "deps": [
           {"id": "proc-macro2 1.0.106", "target": "proc_macro2"},
@@ -5611,8 +5611,8 @@
       "license": "MIT OR Apache-2.0",
       "repository": {
         "Http": {
-          "sha256": "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524",
-          "url": "https://static.crates.io/crates/thiserror-impl/2.0.21/download"
+          "sha256": "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1",
+          "url": "https://static.crates.io/crates/thiserror-impl/2.0.24/download"
         }
       },
       "targets": [
@@ -5663,7 +5663,7 @@
         }
       ]
     },
-    "tokio 1.54.2": {
+    "tokio 1.55.0": {
       "common_attrs": {
         "crate_features": [
           "bytes",
@@ -5676,7 +5676,6 @@
           "macros",
           "mio",
           "net",
-          "parking_lot",
           "process",
           "rt",
           "rt-multi-thread",
@@ -5689,9 +5688,8 @@
         ],
         "deps": [
           {"id": "bytes 1.12.1", "target": "bytes"},
-          {"id": "libc 0.2.191", "target": "libc"},
-          {"id": "mio 1.2.2", "target": "mio"},
-          {"id": "parking_lot 0.12.5", "target": "parking_lot"},
+          {"id": "libc 0.2.192", "target": "libc"},
+          {"id": "mio 1.2.6", "target": "mio"},
           {"id": "pin-project-lite 0.2.19", "target": "pin_project_lite"},
           {"id": "signal-hook-registry 1.4.8", "target": "signal_hook_registry"},
           {"id": "socket2 0.6.5", "target": "socket2"}
@@ -5704,8 +5702,8 @@
       "license": "MIT",
       "repository": {
         "Http": {
-          "sha256": "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312",
-          "url": "https://static.crates.io/crates/tokio/1.54.2/download"
+          "sha256": "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e",
+          "url": "https://static.crates.io/crates/tokio/1.55.0/download"
         }
       },
       "targets": [
@@ -5741,7 +5739,7 @@
         "crate_features": ["aws_lc_rs", "tls12"],
         "deps": [
           {"id": "rustls 0.23.49", "target": "rustls"},
-          {"id": "tokio 1.54.2", "target": "tokio"}
+          {"id": "tokio 1.55.0", "target": "tokio"}
         ],
         "edition": "2021"
       },
@@ -5764,7 +5762,7 @@
         "deps": [
           {"id": "futures-core 0.3.34", "target": "futures_core"},
           {"id": "pin-project-lite 0.2.19", "target": "pin_project_lite"},
-          {"id": "tokio 1.54.2", "target": "tokio"}
+          {"id": "tokio 1.55.0", "target": "tokio"}
         ],
         "edition": "2021"
       },
@@ -5788,9 +5786,9 @@
           {"id": "bytes 1.12.1", "target": "bytes"},
           {"id": "futures-core 0.3.34", "target": "futures_core"},
           {"id": "futures-sink 0.3.34", "target": "futures_sink"},
-          {"id": "libc 0.2.191", "target": "libc"},
+          {"id": "libc 0.2.192", "target": "libc"},
           {"id": "pin-project-lite 0.2.19", "target": "pin_project_lite"},
-          {"id": "tokio 1.54.2", "target": "tokio"}
+          {"id": "tokio 1.55.0", "target": "tokio"}
         ],
         "edition": "2021"
       },
@@ -5825,7 +5823,7 @@
           {"id": "pin-project 1.1.13", "target": "pin_project"},
           {"id": "socket2 0.6.5", "target": "socket2"},
           {"id": "sync_wrapper 1.0.2", "target": "sync_wrapper"},
-          {"id": "tokio 1.54.2", "target": "tokio"},
+          {"id": "tokio 1.55.0", "target": "tokio"},
           {"id": "tokio-stream 0.1.19", "target": "tokio_stream"},
           {"id": "tokio-util 0.7.19", "target": "tokio_util"},
           {"id": "tower 0.5.3", "target": "tower"},
@@ -5835,7 +5833,7 @@
         ],
         "edition": "2024",
         "proc_macro_deps": [
-          {"id": "async-trait 0.1.92", "target": "async_trait"}
+          {"id": "async-trait 0.1.95", "target": "async_trait"}
         ]
       },
       "license": "MIT",
@@ -5957,7 +5955,7 @@
           {"id": "pin-project-lite 0.2.19", "target": "pin_project_lite"},
           {"id": "slab 0.4.12", "target": "slab"},
           {"id": "sync_wrapper 1.0.2", "target": "sync_wrapper"},
-          {"id": "tokio 1.54.2", "target": "tokio"},
+          {"id": "tokio 1.55.0", "target": "tokio"},
           {"id": "tokio-util 0.7.19", "target": "tokio_util"},
           {"id": "tower-layer 0.3.3", "target": "tower_layer"},
           {"id": "tower-service 0.3.3", "target": "tower_service"},
@@ -6807,6 +6805,21 @@
         }
       ]
     },
+    "windows-link 0.101.0": {
+      "common_attrs": {"edition": "2024"},
+      "license": "MIT OR Apache-2.0",
+      "repository": {
+        "Http": {
+          "sha256": "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4",
+          "url": "https://static.crates.io/crates/windows-link/0.101.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {"crate_name": "windows_link", "crate_root": "src/lib.rs"}
+        }
+      ]
+    },
     "windows-link 0.2.1": {
       "common_attrs": {"edition": "2021"},
       "license": "MIT OR Apache-2.0",
@@ -7588,7 +7601,7 @@
     "a2a-lf 0.4.4",
     "a2a-pb 0.4.1",
     "a2a-server-lf 0.6.0",
-    "async-trait 0.1.92",
+    "async-trait 0.1.95",
     "aws-lc-rs 1.20.0",
     "aws-lc-sys 0.48.0",
     "axum 0.8.9",
@@ -7601,18 +7614,18 @@
     "hyper-util 0.1.22",
     "instruction-md 0.6.1",
     "k256 0.14.0",
-    "libc 0.2.191",
+    "libc 0.2.192",
     "prost 0.14.6",
     "reqwest 0.13.5",
     "ring 0.17.14",
-    "rmcp 3.16.0",
+    "rmcp 3.17.0",
     "rustls 0.23.49",
     "serde 1.0.230",
     "serde_json 1.0.157",
     "sha3 0.12.0",
     "sse-stream 0.2.6",
-    "thiserror 2.0.21",
-    "tokio 1.54.2",
+    "thiserror 2.0.24",
+    "tokio 1.55.0",
     "tokio-rustls 0.26.6",
     "tokio-stream 0.1.19",
     "tonic 0.14.11",
@@ -7624,10 +7637,10 @@
   "inputs": {
     "cargo_bazel_version": "0.18.0",
     "cargo_config": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-    "cargo_lock": "sha256:97fdabde34a545db193120434f4693a1eda0896b00731cd202cb9490e70e654d",
+    "cargo_lock": "sha256:804d8ae5ff944b296eedd3ad300121852229ed7e0afed47ef5276c3b262e9dde",
     "direct_packages": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "manifests": "sha256:eaaca4a1078343c5e5f942dc618678b24858fecd5a8e2cc3e1cc9ce24044384e",
-    "resolution": "sha256:90d18717f775f368f3cf66b1ab9d94070ee3b47c4bb4186fb208061c4aad616e",
+    "resolution": "sha256:04f281845a38c20759e4af341bde2e4f234a9dabf93529247069ac0643229ff7",
     "resolver_version": "2",
     "rustc_cfgs": "sha256:852a8cd80c14eeef3940b4137c758801f8d6f623a01ba985b4c828c34c28e09a",
     "rustc_release": "1.100.1",

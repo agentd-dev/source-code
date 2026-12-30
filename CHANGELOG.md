@@ -5,6 +5,19 @@ runtime (developed in the `agentd-dev` org). The format is loosely
 [Keep a Changelog](https://keepachangelog.com); versions are the released git tags
 (`vX.Y.Z`) and the published image `ghcr.io/agentd-dev/agentd:X.Y.Z`.
 
+## Unreleased
+
+- **The clients refuse a surface larger than 256 KB.** The web UI and the TUI
+  weigh each A2UI surface, its components and data model together, as the
+  agent's messages left it, so many small updates count too. A larger surface
+  is not drawn; one line says how large it is. A conversation draws at most 64
+  surfaces and 1 MiB of them, as agentd keeps; past that, the newest are refused
+  the same way and the older stay drawn. The official renderer the web UI
+  draws with spends about 150 bytes of memory per byte of a list whose items
+  fail its checks, so an agent that sent a few megabytes of them could stop the
+  browser tab. agentd checks every surface it sends, so it sends no such list;
+  another A2A agent could.
+
 ## v1.36.1
 
 - **An idle agent is idle.** Two faults kept an agent with nothing to do busy

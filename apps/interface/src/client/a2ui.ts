@@ -175,6 +175,73 @@ export interface UiSurface {
    * the same messages applied again give the same generation.
    */
   generation: string;
+  /**
+   * Set when the clients do not draw the surface: the line they draw instead.
+   * It weighs more than {@link MAX_SURFACE_BYTES}, or it would take the
+   * conversation past {@link MAX_CONVERSATION_SURFACES} or
+   * {@link MAX_CONVERSATION_SURFACE_BYTES}. The surface is then kept empty.
+   */
+  refused?: string;
+}
+
+/**
+ * The most one surface may weigh: its components and its data model together,
+ * as UTF-8 JSON. A larger surface is not handed to a renderer. The official
+ * renderer's validator spends about 150 bytes of memory per byte of a list
+ * whose items fail, so an unbounded surface could take the page down.
+ */
+export const MAX_SURFACE_BYTES = 256 << 10;
+/** The most surfaces one conversation draws: agentd keeps no more. */
+export const MAX_CONVERSATION_SURFACES = 64;
+/** The most its drawn surfaces weigh together: agentd keeps no more. */
+export const MAX_CONVERSATION_SURFACE_BYTES = 1 << 20;
+
+/** The UTF-8 length of `text`, without encoding it. */
+function utf8Length(text: string): number {
+  let n = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      n += 4;
+      i++;
+    } else n += 3;
+  }
+  return n;
+}
+
+/** What `s` weighs: its components and data model, as UTF-8 JSON. */
+export function surfaceBytes(s: UiSurface): number {
+  return utf8Length(JSON.stringify({ components: [...s.components.values()], dataModel: s.dataModel }));
+}
+
+/** `s` emptied, with the line drawn in its place. */
+function refuse(s: UiSurface, line: string): UiSurface {
+  return { ...s, components: new Map(), dataModel: {}, refused: line };
+}
+
+/**
+ * A conversation's surfaces (oldest first) as the clients may draw them.
+ * Each is weighed as the messages left it, so many small updates count
+ * together; one over {@link MAX_SURFACE_BYTES} is refused. The rest are drawn
+ * oldest first while the conversation stays within
+ * {@link MAX_CONVERSATION_SURFACES} and {@link MAX_CONVERSATION_SURFACE_BYTES};
+ * past either, the newer ones are refused and the older stay drawn.
+ */
+export function limitSurfaces(surfaces: readonly UiSurface[]): UiSurface[] {
+  let count = 0;
+  let total = 0;
+  return surfaces.map((s) => {
+    const bytes = surfaceBytes(s);
+    const id = inert(s.id);
+    if (bytes > MAX_SURFACE_BYTES) return refuse(s, `the agent's surface ${id} is too large to draw: ${bytes} bytes; the clients take at most ${MAX_SURFACE_BYTES}`);
+    if (count + 1 > MAX_CONVERSATION_SURFACES) return refuse(s, `the agent's surface ${id} is not drawn: the conversation holds ${MAX_CONVERSATION_SURFACES} surfaces already, the most the clients draw`);
+    if (total + bytes > MAX_CONVERSATION_SURFACE_BYTES) return refuse(s, `the agent's surface ${id} is not drawn: with its ${bytes} bytes the conversation's surfaces would weigh ${total + bytes}; the clients take at most ${MAX_CONVERSATION_SURFACE_BYTES}`);
+    count += 1;
+    total += bytes;
+    return s;
+  });
 }
 
 /** Where a batch of A2UI messages was read from. */
@@ -264,7 +331,8 @@ export function surfacesOf(tasks: Iterable<TaskView>, contextId: string | undefi
   for (const t of mine) {
     for (const m of taskA2ui(t)) applyA2ui(surfaces, m, { taskId: t.id, contextId: t.contextId });
   }
-  return [...surfaces.values()];
+  // Weighed once, as the messages left each surface: linear in what they hold.
+  return limitSurfaces([...surfaces.values()]);
 }
 
 /**
@@ -759,6 +827,7 @@ export interface DrawState {
 function walk(s: UiSurface, st: DrawState): { lines: SurfaceLine[]; focusables: Focusable[] } {
   const w: Walk = { s, edits: st.edits ?? new Map(), cursor: st.cursor ?? new Map(), focusables: [], depth: 0, seen: new Set() };
   if (st.focus !== undefined) w.focus = st.focus;
+  if (s.refused !== undefined) return { lines: [{ text: s.refused, error: true }], focusables: [] };
   const out = s.components.has('root') ? draw(w, 'root', '') : [];
   return { lines: out, focusables: w.focusables };
 }

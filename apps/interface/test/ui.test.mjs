@@ -22,7 +22,7 @@ import { build } from 'esbuild';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CREDENTIAL_KEY, ENDPOINT_KEY, LAUNCH_GRANT_TYPE, endpointKey, join as joinUrl, originOf } from '../dist/client/index.js';
+import { BASIC_CATALOG_ID, CREDENTIAL_KEY, ENDPOINT_KEY, LAUNCH_GRANT_TYPE, MAX_SURFACE_BYTES, endpointKey, join as joinUrl, originOf, surfacesOf } from '../dist/client/index.js';
 import { startFakeA2a } from './fake-a2a.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -41,14 +41,14 @@ const out = (() => {
 test.after(() => rmSync(out, { recursive: true, force: true }));
 await build({
   absWorkingDir: root,
-  entryPoints: { app: 'src/ui/app.tsx', main: 'src/ui/main.tsx' },
+  entryPoints: { app: 'src/ui/app.tsx', main: 'src/ui/main.tsx', surfaces: 'src/ui/surfaces.tsx' },
   outdir: out,
   outExtension: { '.js': '.mjs' },
   bundle: true,
   format: 'esm',
   platform: 'browser',
   jsx: 'automatic',
-  external: ['react', 'react/*'],
+  external: ['react', 'react/*', '@a2ui/web_core', '@a2ui/web_core/*'],
   logLevel: 'silent',
   plugins: [
     {
@@ -57,6 +57,19 @@ await build({
         b.onResolve({ filter: /^react-dom\/client$/ }, () => ({ path: 'react-dom/client', namespace: 'capture' }));
         b.onLoad({ filter: /.*/, namespace: 'capture' }, () => ({
           contents: 'export function createRoot() { return { render(el) { globalThis.__uiRendered = el; } }; }',
+          loader: 'js',
+        }));
+      },
+    },
+    {
+      // The official React renderer needs a DOM. In its place, a surface it
+      // is handed is drawn as one span that names it; web_core (external)
+      // still reads every message.
+      name: 'stub-renderer',
+      setup(b) {
+        b.onResolve({ filter: /^@a2ui\/react$/ }, () => ({ path: '@a2ui/react', namespace: 'stub' }));
+        b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
+          contents: "import React from 'react'; export function A2uiSurface({ surface }) { return React.createElement('span', { className: 'drawn' }, `drawn ${surface.id}`); }",
           loader: 'js',
         }));
       },
@@ -691,4 +704,19 @@ test('slash commands the card does not back are not sent, and the debug tab need
   assert.equal(page.all((n) => n.type === 'button' && textOf(n) === 'debug').length, 0, 'no debug tab');
   // Polling may have moved on, but nothing but core reads went out.
   assert.ok(fake.rpcCalls().slice(before).every((c) => ['ListTasks', 'GetTask', 'SubscribeToTask'].includes(c.rpc)));
+});
+
+test('a surface over the clients\' limit shows its problem line, and the other surfaces are still drawn', async (t) => {
+  const { Surfaces } = await import(pathToFileURL(join(out, 'surfaces.mjs')).href);
+  const create = (id, text) => ({ version: '1.0', createSurface: { surfaceId: id, catalogId: BASIC_CATALOG_ID, components: [{ id: 'root', component: 'Text', text }], dataModel: {} } });
+  const tasks = [{ id: 't1', contextId: 'c1', state: 'TASK_STATE_INPUT_REQUIRED', created: 1, updated: 1, a2ui: [{ messageId: 'm1', messages: [create('big', 'x'.repeat(MAX_SURFACE_BYTES)), create('small', 'still here')] }] }];
+  const surfaces = surfacesOf(tasks, 'c1');
+  const h = render(React.createElement(Surfaces, { surfaces, onAction() {} }), t);
+  await until(() => h.text().includes('drawn small'), 'the small surface drawn');
+  const line = h.find((n) => n.props.className === 'row err');
+  assert.ok(line, `the problem line (screen: ${h.text().slice(0, 300)})`);
+  assert.equal(textOf(line), surfaces[0].refused);
+  assert.match(textOf(line), new RegExp(`the agent's surface big is too large to draw: \\d+ bytes; the clients take at most ${MAX_SURFACE_BYTES}`));
+  assert.deepEqual(h.all((n) => n.props.className === 'drawn').map(textOf), ['drawn small'], 'only the small surface reaches the renderer');
+  assert.deepEqual(h.errors, []);
 });

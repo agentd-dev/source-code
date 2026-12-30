@@ -10,7 +10,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-BIN="${AGENTD_BIN:-./target/debug/agentd}"
+# The binary cargo built: AGENTD_BIN names it, else it is under CARGO_TARGET_DIR
+# (where cargo puts it when that is set), else under ./target.
+BIN="${AGENTD_BIN:-${CARGO_TARGET_DIR:-./target}/debug/agentd}"
 [ -x "$BIN" ] || { echo "no agentd binary at $BIN (cargo build -p agentd-cli --all-features)" >&2; exit 1; }
 
 OUT=apps/site/public/schema

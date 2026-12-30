@@ -47,10 +47,27 @@ const MAX_SURFACES: usize = 64;
 #[cfg(feature = "a2a")]
 const MAX_SURFACES_BYTES: usize = 1024 * 1024;
 
+/// The most one surface may weigh, its components and data model with it,
+/// as the store keeps it: agentd's clients draw none larger.
+#[cfg(feature = "a2a")]
+const MAX_SURFACE_BYTES: usize = 256 * 1024;
+
 /// What surfaces weigh, as the store keeps them.
 #[cfg(feature = "a2a")]
 fn surfaces_weight(s: &a2ui::Surfaces) -> usize {
     serde_json::to_vec(s).map(|v| v.len()).unwrap_or(0)
+}
+
+/// The first surface of `next` that is not as `known` holds it and weighs
+/// more than one surface may: its id and its weight.
+#[cfg(feature = "a2a")]
+fn oversized(known: &a2ui::Surfaces, next: &a2ui::Surfaces) -> Option<(String, usize)> {
+    next.iter()
+        .filter(|(sid, s)| known.get(*sid) != Some(*s))
+        .find_map(|(sid, s)| {
+            let weight = serde_json::to_vec(s).map(|v| v.len()).unwrap_or(0);
+            (weight > MAX_SURFACE_BYTES).then(|| (sid.clone(), weight))
+        })
 }
 
 /// One conversation's surfaces as the store keeps them
@@ -293,6 +310,16 @@ impl Runtime {
                 message,
             }])
         };
+        if let Some((sid, weight)) = oversized(known, &next) {
+            return Err(vec![Problem {
+                code: a2ui::VALIDATION_FAILED,
+                surface_id: sid.clone(),
+                path: String::new(),
+                message: format!(
+                    "surface {sid:?} would weigh {weight} bytes, past the {MAX_SURFACE_BYTES} one surface may: paint less on it"
+                ),
+            }]);
+        }
         if next.len() > MAX_SURFACES && next.len() > known.len() {
             return bound(format!(
                 "this conversation holds {MAX_SURFACES} surfaces: deleteSurface one first"
@@ -468,6 +495,12 @@ impl Runtime {
         }
         if taken.is_empty() {
             return None;
+        }
+        if let Some((sid, weight)) = oversized(held, &next) {
+            return Some(Err(format!(
+                "metadata.{}: surface {sid:?} would weigh {weight} bytes with its data model, past the {MAX_SURFACE_BYTES} one surface may",
+                a2ui::DATA_MODEL
+            )));
         }
         let (was, now) = (surfaces_weight(held), surfaces_weight(&next));
         if now > MAX_SURFACES_BYTES && now > was {
